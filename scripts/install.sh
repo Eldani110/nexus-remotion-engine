@@ -124,6 +124,42 @@ EOF
     systemctl --user restart remotion-api.service
     echo "✅ Servicio systemd --user 'remotion-api.service' instalado y activo."
 
+    # Crear lanzador de escritorio / menú de aplicaciones para Remotion Studio (:3000)
+    APP_DIR="$HOME/.local/share/applications"
+    DESKTOP_FILE="$APP_DIR/remotion.desktop"
+    mkdir -p "$APP_DIR"
+    cat > "$DESKTOP_FILE" <<EOF
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Remotion
+GenericName=Remotion Video Studio & API
+Comment=Inicia Remotion API (:$API_PORT) y abre Remotion Studio (:3000)
+Exec=$INSTALL_DIR/start-remotion.sh start
+Icon=$INSTALL_DIR/assets/remotion-icon.svg
+Path=$INSTALL_DIR
+Terminal=false
+StartupNotify=true
+Categories=AudioVideo;Video;Development;
+Keywords=remotion;video;studio;render;nexus;
+Actions=RestartApi;ViewLogs;StopStudio;
+
+[Desktop Action RestartApi]
+Name=Reiniciar Remotion API (:$API_PORT)
+Exec=$INSTALL_DIR/start-remotion.sh restart-api
+
+[Desktop Action ViewLogs]
+Name=Ver logs de Remotion
+Exec=$INSTALL_DIR/start-remotion.sh logs
+
+[Desktop Action StopStudio]
+Name=Detener Remotion Studio (:3000)
+Exec=$INSTALL_DIR/start-remotion.sh stop-studio
+EOF
+    chmod +x "$DESKTOP_FILE"
+    command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$APP_DIR" 2>/dev/null || true
+    echo "✅ Acceso directo de Remotion Studio creado en el menú de aplicaciones."
+
   elif [ "$OS_NAME" = "Darwin" ]; then
     PLIST_DIR="$HOME/Library/LaunchAgents"
     PLIST_FILE="$PLIST_DIR/com.nexus.remotion-api.plist"
@@ -163,6 +199,16 @@ EOF
     launchctl bootout "gui/$UID_NUM" "$PLIST_FILE" 2>/dev/null || true
     launchctl bootstrap "gui/$UID_NUM" "$PLIST_FILE"
     echo "✅ LaunchAgent macOS 'com.nexus.remotion-api' instalado y activo."
+
+    # Crear lanzador clicable para abrir Remotion Studio en macOS
+    MAC_LAUNCHER="$HOME/Applications/Remotion Studio.command"
+    mkdir -p "$HOME/Applications"
+    cat > "$MAC_LAUNCHER" <<EOF
+#!/usr/bin/env bash
+"$INSTALL_DIR/start-remotion.sh" start
+EOF
+    chmod +x "$MAC_LAUNCHER"
+    echo "✅ Lanzador de Remotion Studio creado en $MAC_LAUNCHER"
   fi
 
   # Esperar a que la API responda

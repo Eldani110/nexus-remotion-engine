@@ -38,9 +38,13 @@ case "${1:-start}" in
     ;;
 
   start|*)
-    # 1. Asegurar Remotion API (:3030) activa vía systemd --user
-    if ! systemctl --user is-active --quiet remotion-api.service; then
-      systemctl --user start remotion-api.service || true
+    # 1. Asegurar Remotion API (:3030) activa (systemd en Linux / launchd en macOS)
+    if command -v systemctl >/dev/null 2>&1; then
+      if ! systemctl --user is-active --quiet remotion-api.service; then
+        systemctl --user start remotion-api.service || true
+      fi
+    elif [ "$(uname -s)" = "Darwin" ] && command -v launchctl >/dev/null 2>&1; then
+      launchctl kickstart "gui/$(id -u)/com.nexus.remotion-api" >/dev/null 2>&1 || true
     fi
 
     # 2. Iniciar Remotion Studio (:3000) si no está escuchando
@@ -59,6 +63,10 @@ case "${1:-start}" in
     fi
 
     # 3. Abrir Remotion Studio en el navegador predeterminado
-    xdg-open "$STUDIO_URL" >/dev/null 2>&1 &
+    if [ "$(uname -s)" = "Darwin" ]; then
+      open "$STUDIO_URL" >/dev/null 2>&1 &
+    elif command -v xdg-open >/dev/null 2>&1; then
+      xdg-open "$STUDIO_URL" >/dev/null 2>&1 &
+    fi
     ;;
 esac

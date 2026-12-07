@@ -82,6 +82,31 @@ npm run api >> "%TEMP%\remotion-api.log" 2>&1
   Start-ScheduledTask -TaskName $TaskName
   Write-Host "OK: Tarea de Windows '$TaskName' registrada e iniciada." -ForegroundColor Green
 
+  # Crear lanzador y acceso directo en Menú Inicio para Remotion Studio (:3000)
+  $StudioBat = Join-Path $InstallDir "start-remotion-studio.cmd"
+  @"
+@echo off
+cd /d "$InstallDir"
+schtasks /Run /TN "$TaskName" >nul 2>&1
+start "" /B cmd /c "npx remotion studio --port 3000 >> ""%TEMP%\remotion-studio.log"" 2>&1"
+timeout /t 4 /nobreak >nul
+start "" "http://localhost:3000"
+"@ | Set-Content -Path $StudioBat -Encoding ASCII
+
+  try {
+    $StartMenuDir = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs"
+    $ShortcutPath = Join-Path $StartMenuDir "Remotion Studio.lnk"
+    $WshShell = New-Object -ComObject WScript.Shell
+    $Shortcut = $WshShell.CreateShortcut($ShortcutPath)
+    $Shortcut.TargetPath = $StudioBat
+    $Shortcut.WorkingDirectory = $InstallDir
+    $Shortcut.Description = "Inicia Remotion API y abre Remotion Studio (:3000)"
+    $Shortcut.Save()
+    Write-Host "OK: Acceso directo 'Remotion Studio' creado en el Menú Inicio." -ForegroundColor Green
+  } catch {
+    Write-Host "AVISO: Puedes abrir Remotion Studio ejecutando $StudioBat" -ForegroundColor Yellow
+  }
+
   Write-Host "Esperando a http://localhost:$ApiPort/health ..." -ForegroundColor Cyan
   for ($i = 0; $i -lt 25; $i++) {
     try {

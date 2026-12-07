@@ -588,12 +588,16 @@ async function ensureRemotionStudioRunning(): Promise<boolean> {
 
   studioStartPromise = (async () => {
     try {
-      const outFd = fs.openSync("/tmp/remotion-studio.log", "a");
+      const studioLogPath = path.join(os.tmpdir(), "remotion-studio.log");
+      const outFd = fs.openSync(studioLogPath, "a");
       const childEnv: NodeJS.ProcessEnv = { ...process.env, PORT: STUDIO_PORT, NODE_ENV: "development" };
-      const child = spawn("npx", ["remotion", "studio", "--port", STUDIO_PORT], {
+      const npxCmd = process.platform === "win32" ? "npx.cmd" : "npx";
+      const child = spawn(npxCmd, ["remotion", "studio", "--port", STUDIO_PORT], {
         cwd: PROJECT_ROOT,
         env: childEnv,
         detached: true,
+        shell: process.platform === "win32",
+        windowsHide: true,
         stdio: ["ignore", outFd, outFd],
       });
       child.unref();
