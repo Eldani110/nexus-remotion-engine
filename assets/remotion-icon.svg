@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0b1224"/>
+      <stop offset="100%" stop-color="#111c38"/>
+    </linearGradient>
+    <linearGradient id="playMain" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#2563eb"/>
+    </linearGradient>
+    <linearGradient id="playMid" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#60a5fa" stop-opacity="0.65"/>
+      <stop offset="100%" stop-color="#3b82f6" stop-opacity="0.5"/>
+    </linearGradient>
+    <linearGradient id="playBack" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#93c5fd" stop-opacity="0.35"/>
+      <stop offset="100%" stop-color="#1d4ed8" stop-opacity="0.28"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="54" fill="url(#bg)" stroke="#1e3a8a" stroke-width="4"/>
+  <!-- Outer layered Remotion triangles -->
+  <path d="M62 66 C62 56 73 50 82 55 L196 120 C205 125 205 138 196 143 L82 208 C73 213 62 207 62 197 Z" fill="url(#playBack)"/>
+  <path d="M74 78 C74 70 83 65 90 69 L184 122 C191 126 191 137 184 141 L90 194 C83 198 74 193 74 185 Z" fill="url(#playMid)"/>
+  <path d="M88 92 C88 86 95 82 100 85 L170 124 C176 127 176 136 170 139 L100 178 C95 181 88 177 88 171 Z" fill="url(#playMain)"/>
+  <!-- Live green status dot -->
+  <circle cx="204" cy="54" r="11" fill="#10b981" stroke="#0b1224" stroke-width="4"/>
+</svg>

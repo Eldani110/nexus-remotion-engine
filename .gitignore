@@ -1,0 +1,25 @@
+# Dependencies & build output
+node_modules
+dist
+out
+.DS_Store
+*.log
+
+# Per-PC Secrets (NEVER commit .env!)
+.env
+.env.local
+.env.*.local
+
+# Per-PC User Media, AI Background Vault, Cutouts, Designs & Heavy Models (auto-downloaded on demand!)
+media/
+models/
+
+# Per-PC Agent-Generated Custom Compositions (each PC keeps its own videos/thumbnails with ZERO git pull conflicts!)
+src/custom/*
+!src/custom/.gitkeep
+
+# Local editor/agent caches & OS-generated launcher scripts
+.agents/
+.claude/
+skills-lock.json
+start-remotion-api.cmd

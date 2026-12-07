@@ -1,0 +1,4687 @@
+import cors from "cors";
+import crypto from "node:crypto";
+import { execFile, spawn } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import { promisify } from "node:util";
+import express, { type NextFunction, type Request, type Response } from "express";
+import { bundle } from "@remotion/bundler";
+import {
+  getCompositions,
+  makeCancelSignal,
+  renderMedia,
+  renderStill,
+  selectComposition,
+  type CancelSignal,
+} from "@remotion/renderer";
+import { enableTailwind } from "@remotion/tailwind-v4";
+import { build as esbuildBundle } from "esbuild";
+import { z } from "zod";
+import { buildOpenApiSpec } from "./openapi";
+import { AVAILABLE_ICON_NAMES } from "../src/IconLibrary";
+import {
+  getCustomDir,
+  readCustomRegistry,
+  restoreCustomState,
+  snapshotCustomState,
+  validateAndNormalizeComponentCode,
+  validateCompositionId,
+  withCustomMutationLock,
+  writeCustomRegistryAndIndex,
+  type CustomCompositionMeta,
+} from "./customCompositions";
+import {
+  ensureWhisperModelDownloaded,
+  listWhisperModelsStatus,
+  transcribeMediaFile,
+  type TranscriptSegment,
+} from "./whisperService";
+import {
+  auditRoughCutOutput,
+  buildClipEditorialAudit,
+  type ClipEditorialAudit,
+} from "./editorialAudit";
+import { executeTimelineVisualAudit } from "./timelineAuditService";
+import { buildAssetVisualContactSheet, type VisualAssetPreviewInput } from "./assetPreviewSheet";
+import {
+  getMusicDir,
+  listLocalMusicTracks,
+  MUSIC_MOODS_CATALOG,
+  searchRoyaltyFreeMusic,
+  selectAndCacheMusicTrack,
+} from "./musicService";
+import {
+  ensureStarterSfxPack,
+  getSfxDir,
+  listLocalSfx,
+  searchSfxBank,
+  selectAndCacheSfx,
+  SFX_CATEGORIES_CATALOG,
+} from "./sfxService";
+import {
+  getStockDir,
+  getStockProvidersStatus,
+  listLocalStockMedia,
+  searchStockMedia,
+  selectAndCacheStockMedia,
+  type StockMediaFilter,
+  type StockOrientation,
+  type StockSourceFilter,
+} from "./stockService";
+import {
+  fetchAndCacheWebImages,
+  getWebImagesDir,
+  listLocalWebImages,
+  searchInternetImages,
+  type WebImageOrientation,
+  type WebImageSourceFilter,
+} from "./webImageService";
+import { AVAILABLE_GOOGLE_FONTS } from "../src/FontsLibrary";
+import {
+  detectSpeechSegments,
+  executeAudioEdit,
+  isAudioFileName,
+  normalizeAudioFileInPlace,
+  renderStudioAudioMix,
+} from "./audioMastering";
+import {
+  analyzeClipAudioQuality,
+  executeRoughCut,
+  generateVideoContactSheet,
+  probeFullMediaStreams,
+  replaceVideoAudioTrack,
+  type ContactSheetResult,
+} from "./mediaEditorialService";
+import {
+  renderGraphicDesign,
+  renderGraphicCarousel,
+  renderThumbnailVariants,
+  auditDesignImage,
+  removeImageBackground,
+  enhanceSubjectPhoto,
+  preparePhotoBackground,
+  extractImagePalette,
+  SERVER_DESIGN_PRESETS,
+  type PhotoGradePreset,
+} from "./graphicDesignService";
+import {
+  composeDesign,
+  DESIGN_TEMPLATES_CATALOG,
+  refineDesign,
+  type ComposeDesignRecipe,
+  type DesignTemplateId,
+} from "./designComposerService";
+import {
+  AI_BACKGROUND_CATEGORIES,
+  getAiBackgroundsDir,
+  importAiBackgroundToVault,
+  listLocalAiBackgrounds,
+  searchAiBackgroundBank,
+  selectAiBackground,
+} from "./aiBackgroundBankService";
+import {
+  upscaleImageFile,
+  type UpscaleMode,
+  type UpscaleNoiseLevel,
+  type UpscaleScale,
+} from "./upscaleImageService";
+
+const PROJECT_ROOT = path.resolve(import.meta.dirname, "..");
+const ENV_PATH = path.join(PROJECT_ROOT, ".env");
+if (fs.existsSync(ENV_PATH) && typeof process.loadEnvFile === "function") {
+  process.loadEnvFile(ENV_PATH);
+}
+
+const PORT = Number(process.env.PORT ?? 3030);
+const HOST = process.env.HOST ?? "0.0.0.0";
+const API_KEY = process.env.REMOTION_API_KEY?.trim() || "";
+const PUBLIC_BASE_URL = process.env.PUBLIC_BASE_URL?.replace(/\/$/, "") || "";
+const MAX_CONCURRENT_RENDERS = Math.max(
+  1,
+  Number(process.env.MAX_CONCURRENT_RENDERS ?? 1),
+);
+
+const execFileAsync = promisify(execFile);
+
+const ENGINE_VERSION: string = (() => {
+  try {
+    const raw = fs.readFileSync(path.join(PROJECT_ROOT, "package.json"), "utf-8");
+    const parsed = JSON.parse(raw);
+    return typeof parsed?.version === "string" ? parsed.version : "1.0.0";
+  } catch {
+    return "1.0.0";
+  }
+})();
+
+let currentGitCommit = "unknown";
+async function refreshGitCommit(): Promise<string> {
+  try {
+    const { stdout } = await execFileAsync("git", ["rev-parse", "--short", "HEAD"], {
+      cwd: PROJECT_ROOT,
+      timeout: 4000,
+    });
+    const hash = stdout.trim();
+    if (hash) currentGitCommit = hash;
+  } catch {
+    // Non-git installation or git unavailable
+  }
+  return currentGitCommit;
+}
+void refreshGitCommit();
+
+async function runUpdaterScript(scriptArgs: string[], timeoutMs = 180_000): Promise<Record<string, unknown>> {
+  const scriptPath = path.join(PROJECT_ROOT, "scripts", "update.mjs");
+  if (!fs.existsSync(scriptPath)) {
+    throw new Error("scripts/update.mjs no encontrado en el servidor Remotion.");
+  }
+  try {
+    const { stdout } = await execFileAsync(process.execPath, [scriptPath, ...scriptArgs, "--json"], {
+      cwd: PROJECT_ROOT,
+      timeout: timeoutMs,
+      maxBuffer: 4 * 1024 * 1024,
+    });
+    return JSON.parse(stdout.trim() || "{}");
+  } catch (err: any) {
+    const stdout = typeof err?.stdout === "string" ? err.stdout.trim() : "";
+    if (stdout.startsWith("{")) {
+      try {
+        return JSON.parse(stdout);
+      } catch {
+        // Fall through
+      }
+    }
+    throw new Error(err?.stderr?.trim() || err?.message || "Error ejecutando scripts/update.mjs");
+  }
+}
+
+let updateInProgress = false;
+
+const ENTRY_POINT = path.join(PROJECT_ROOT, "src", "index.ts");
+const OUTPUT_DIR = path.join(PROJECT_ROOT, "out", "api");
+const STILLS_DIR = path.join(OUTPUT_DIR, "stills");
+const MEDIA_DIR = process.env.MEDIA_DIR?.trim() || path.join(PROJECT_ROOT, "media");
+const DESIGNS_DIR = path.join(MEDIA_DIR, "designs");
+const CUTOUTS_DIR = path.join(MEDIA_DIR, "cutouts");
+
+fs.mkdirSync(OUTPUT_DIR, { recursive: true });
+fs.mkdirSync(STILLS_DIR, { recursive: true });
+fs.mkdirSync(MEDIA_DIR, { recursive: true });
+fs.mkdirSync(DESIGNS_DIR, { recursive: true });
+fs.mkdirSync(CUTOUTS_DIR, { recursive: true });
+fs.mkdirSync(path.join(MEDIA_DIR, "ai-backgrounds"), { recursive: true });
+fs.mkdirSync(path.join(MEDIA_DIR, "upscaled"), { recursive: true });
+
+// Ensure src/custom/index.tsx always exists on fresh multi-PC clones without overwriting local registry.json!
+try {
+  const bootEntries = readCustomRegistry(PROJECT_ROOT);
+  writeCustomRegistryAndIndex(PROJECT_ROOT, bootEntries);
+} catch (bootErr) {
+  console.warn("[remotion-api] Bootstrap src/custom warning:", bootErr instanceof Error ? bootErr.message : bootErr);
+}
+
+const MEDIA_MIME_BY_EXT: Record<string, string> = {
+  ".mp4": "video/mp4",
+  ".webm": "video/webm",
+  ".mov": "video/quicktime",
+  ".m4v": "video/mp4",
+  ".mkv": "video/x-matroska",
+  ".avi": "video/x-msvideo",
+  ".mp3": "audio/mpeg",
+  ".wav": "audio/wav",
+  ".m4a": "audio/mp4",
+  ".ogg": "audio/ogg",
+  ".flac": "audio/flac",
+  ".aac": "audio/aac",
+  ".opus": "audio/opus",
+  ".weba": "audio/webm",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+};
+
+async function probeMediaMetadata(filePath: string): Promise<{
+  durationSec?: number;
+  width?: number;
+  height?: number;
+  fps?: number;
+}> {
+  try {
+    const { stdout } = await execFileAsync(
+      "ffprobe",
+      [
+        "-v",
+        "error",
+        "-print_format",
+        "json",
+        "-show_format",
+        "-show_streams",
+        filePath,
+      ],
+      { timeout: 8000 },
+    );
+    const parsed = JSON.parse(stdout || "{}");
+    const videoStream = Array.isArray(parsed.streams)
+      ? parsed.streams.find((s: any) => s.codec_type === "video")
+      : null;
+    const rawDuration = Number(parsed?.format?.duration ?? videoStream?.duration);
+    const durationSec =
+      Number.isFinite(rawDuration) && rawDuration > 0
+        ? Number(rawDuration.toFixed(2))
+        : undefined;
+    let fps: number | undefined;
+    const rawRate = String(videoStream?.avg_frame_rate || videoStream?.r_frame_rate || "");
+    if (rawRate.includes("/")) {
+      const [num, den] = rawRate.split("/").map(Number);
+      if (num > 0 && den > 0) fps = Number((num / den).toFixed(2));
+    }
+    return {
+      durationSec,
+      width: videoStream?.width ? Number(videoStream.width) : undefined,
+      height: videoStream?.height ? Number(videoStream.height) : undefined,
+      fps,
+    };
+  } catch {
+    return {};
+  }
+}
+
+const CODEC_EXT: Record<string, string> = {
+  h264: "mp4",
+  h265: "mp4",
+  vp8: "webm",
+  vp9: "webm",
+  gif: "gif",
+  mp3: "mp3",
+  wav: "wav",
+  aac: "aac",
+};
+
+const renderRequestSchema = z
+  .object({
+    compositionId: z.string().min(1).optional(),
+    composition: z.string().min(1).optional(),
+    id: z.string().min(1).optional(),
+    inputProps: z.record(z.string(), z.unknown()).optional(),
+    props: z.record(z.string(), z.unknown()).optional(),
+    data: z.record(z.string(), z.unknown()).optional(),
+    codec: z
+      .enum(["h264", "h265", "vp8", "vp9", "gif", "mp3", "wav", "aac"])
+      .default("h264"),
+    imageFormat: z.enum(["jpeg", "png"]).default("jpeg"),
+    draft: z.boolean().default(false),
+    wait: z.boolean().default(false),
+    webhookUrl: z.string().url().optional(),
+  })
+  .transform((val) => ({
+    compositionId: val.compositionId ?? val.composition ?? val.id ?? "AgentVideo",
+    inputProps: val.inputProps ?? val.props ?? val.data ?? {},
+    codec: val.codec,
+    imageFormat: val.imageFormat,
+    draft: val.draft,
+    wait: val.wait,
+    webhookUrl: val.webhookUrl,
+  }));
+
+const upsertCompositionSchema = z.object({
+  id: z.string().min(2).max(64).optional(),
+  compositionId: z.string().min(2).max(64).optional(),
+  code: z.string().min(10),
+  width: z.coerce.number().int().min(320).max(3840).default(1080),
+  height: z.coerce.number().int().min(320).max(3840).default(1920),
+  fps: z.coerce.number().int().min(15).max(60).default(30),
+  durationInFrames: z.coerce.number().int().min(1).max(36000).optional(),
+  durationInSeconds: z.coerce.number().min(0.5).max(600).optional(),
+  defaultProps: z.record(z.string(), z.unknown()).default({}),
+  description: z.string().max(400).optional(),
+});
+
+const stillRequestSchema = z
+  .object({
+    compositionId: z.string().min(1).optional(),
+    composition: z.string().min(1).optional(),
+    id: z.string().min(1).optional(),
+    frame: z.coerce.number().int().min(0).default(0),
+    frames: z.array(z.coerce.number().int().min(0)).max(4).optional(),
+    inputProps: z.record(z.string(), z.unknown()).default({}),
+    imageFormat: z.enum(["png", "jpeg"]).default("jpeg"),
+    scale: z.coerce.number().min(0.25).max(1).optional(),
+    jpegQuality: z.coerce.number().int().min(40).max(100).default(82),
+    returnBase64: z.boolean().default(false),
+  })
+  .transform((val) => ({
+    compositionId: val.compositionId ?? val.composition ?? val.id ?? "AgentVideo",
+    frame: val.frame,
+    frames: val.frames && val.frames.length > 0 ? val.frames : undefined,
+    inputProps: val.inputProps,
+    imageFormat: val.imageFormat,
+    scale: val.scale ?? (val.returnBase64 ? 0.65 : 1),
+    jpegQuality: val.jpegQuality,
+    returnBase64: val.returnBase64,
+  }));
+
+type JobStatus = "queued" | "rendering" | "completed" | "failed" | "cancelled";
+
+interface RenderJob {
+  id: string;
+  compositionId: string;
+  codec: keyof typeof CODEC_EXT;
+  imageFormat: "jpeg" | "png";
+  draft?: boolean;
+  inputProps: Record<string, unknown>;
+  webhookUrl?: string;
+  status: JobStatus;
+  progress: number;
+  createdAt: string;
+  startedAt?: string;
+  finishedAt?: string;
+  outputPath?: string;
+  fileSizeBytes?: number;
+  error?: string;
+  cancel?: () => void;
+  cancelSignal?: CancelSignal;
+  completionPromise?: Promise<RenderJob>;
+  resolveCompletion?: (job: RenderJob) => void;
+}
+
+const jobs = new Map<string, RenderJob>();
+const queue: string[] = [];
+let activeRenders = 0;
+
+let serveUrlPromise: Promise<string> | null = null;
+let currentServeUrl: string | null = null;
+
+const PLAYER_ENTRY = path.join(PROJECT_ROOT, "src", "PlayerPreviewApp.tsx");
+const PLAYER_BUNDLE_DIR = path.join(os.tmpdir(), "remotion-player-preview-bundle");
+let playerBundleVersion = Date.now();
+let playerBundlePromise: Promise<void> | null = null;
+
+async function ensurePlayerBundle(forceRebuild = false): Promise<void> {
+  const outJs = path.join(PLAYER_BUNDLE_DIR, "player.js");
+  if (!forceRebuild && fs.existsSync(outJs) && !playerBundlePromise) {
+    return;
+  }
+  if (!forceRebuild && playerBundlePromise) {
+    return playerBundlePromise;
+  }
+  playerBundlePromise = (async () => {
+    try {
+      // Ensure src/custom/index.tsx exports CUSTOM_COMPOSITION_MAP
+      const entries = readCustomRegistry(PROJECT_ROOT);
+      writeCustomRegistryAndIndex(PROJECT_ROOT, entries);
+      fs.mkdirSync(PLAYER_BUNDLE_DIR, { recursive: true });
+      const t0 = Date.now();
+      await esbuildBundle({
+        entryPoints: [PLAYER_ENTRY],
+        bundle: true,
+        format: "iife",
+        platform: "browser",
+        target: ["es2020"],
+        minify: true,
+        jsx: "automatic",
+        define: {
+          "process.env.NODE_ENV": '"production"',
+        },
+        outfile: outJs,
+      });
+      playerBundleVersion = Date.now();
+      console.log(`[remotion-api] Live @remotion/player bundle ready in ${Date.now() - t0}ms`);
+    } catch (err) {
+      console.warn("[remotion-api] Live player bundle build warning:", err instanceof Error ? err.message : err);
+    } finally {
+      playerBundlePromise = null;
+    }
+  })();
+  return playerBundlePromise;
+}
+
+async function ensureBundle(forceRebuild = false): Promise<string> {
+  if (!forceRebuild && currentServeUrl) {
+    return currentServeUrl;
+  }
+  if (!forceRebuild && serveUrlPromise) {
+    return serveUrlPromise;
+  }
+
+  serveUrlPromise = (async () => {
+    console.log(`[remotion-api] Bundling ${ENTRY_POINT}...`);
+    const started = Date.now();
+    // Ensure custom index is always up to date with CUSTOM_COMPOSITION_MAP
+    const entries = readCustomRegistry(PROJECT_ROOT);
+    writeCustomRegistryAndIndex(PROJECT_ROOT, entries);
+    const prevServeUrl = currentServeUrl;
+    const url = await bundle({
+      entryPoint: ENTRY_POINT,
+      rspack: true,
+      bundlerOverride: enableTailwind,
+    });
+    currentServeUrl = url;
+    // Automatically purge stale /tmp/remotion-webpack-bundle-* dirs so tmpfs NEVER fills up (ENOSPC)!
+    try {
+      const tmpRoot = os.tmpdir();
+      const activeBase = path.basename(url);
+      for (const entry of fs.readdirSync(tmpRoot)) {
+        if (entry.startsWith("remotion-webpack-bundle-") && entry !== activeBase) {
+          fs.rmSync(path.join(tmpRoot, entry), { recursive: true, force: true });
+        }
+      }
+      if (prevServeUrl && prevServeUrl !== url && prevServeUrl.startsWith(tmpRoot)) {
+        fs.rmSync(prevServeUrl, { recursive: true, force: true });
+      }
+    } catch {}
+    console.log(
+      `[remotion-api] Bundle ready in ${Date.now() - started}ms -> ${url}`,
+    );
+    void ensurePlayerBundle(true);
+    return url;
+  })();
+
+  try {
+    return await serveUrlPromise;
+  } catch (err) {
+    serveUrlPromise = null;
+    throw err;
+  }
+}
+
+function getBaseUrl(req: Request): string {
+  if (PUBLIC_BASE_URL) {
+    return PUBLIC_BASE_URL;
+  }
+  const proto = req.headers["x-forwarded-proto"]?.toString() || req.protocol;
+  const host = req.headers["x-forwarded-host"]?.toString() || req.get("host");
+  return `${proto}://${host}`;
+}
+
+const STUDIO_BASE_URL = (process.env.REMOTION_STUDIO_URL || "http://localhost:3000").replace(/\/+$/, "");
+const STUDIO_PORT = (() => {
+  try {
+    const u = new URL(STUDIO_BASE_URL);
+    return u.port || (u.protocol === "https:" ? "443" : "3000");
+  } catch {
+    return "3000";
+  }
+})();
+let studioStartPromise: Promise<boolean> | null = null;
+
+async function isRemotionStudioReachable(): Promise<boolean> {
+  try {
+    const resp = await fetch(STUDIO_BASE_URL, { signal: AbortSignal.timeout(1200) });
+    return resp.ok || resp.status < 500;
+  } catch {
+    return false;
+  }
+}
+
+async function ensureRemotionStudioRunning(): Promise<boolean> {
+  if (await isRemotionStudioReachable()) return true;
+  if (studioStartPromise) return studioStartPromise;
+
+  studioStartPromise = (async () => {
+    try {
+      const outFd = fs.openSync("/tmp/remotion-studio.log", "a");
+      const childEnv: NodeJS.ProcessEnv = { ...process.env, PORT: STUDIO_PORT, NODE_ENV: "development" };
+      const child = spawn("npx", ["remotion", "studio", "--port", STUDIO_PORT], {
+        cwd: PROJECT_ROOT,
+        env: childEnv,
+        detached: true,
+        stdio: ["ignore", outFd, outFd],
+      });
+      child.unref();
+      fs.closeSync(outFd);
+      console.log(`[remotion-api] Auto-starting Remotion Studio (${STUDIO_BASE_URL}) in background...`);
+    } catch (err) {
+      console.warn("[remotion-api] Could not auto-start Remotion Studio:", err instanceof Error ? err.message : err);
+      return false;
+    }
+
+    for (let i = 0; i < 35; i++) {
+      await new Promise((r) => setTimeout(r, 450));
+      if (await isRemotionStudioReachable()) {
+        return true;
+      }
+    }
+    return false;
+  })().finally(() => {
+    studioStartPromise = null;
+  });
+
+  return studioStartPromise;
+}
+
+function buildStudioUrls(baseUrl: string, compositionId: string) {
+  const safeId = encodeURIComponent(compositionId);
+  return {
+    studioUrl: `${baseUrl}/studio/${safeId}`,
+    studioDirectUrl: `${STUDIO_BASE_URL}/${safeId}`,
+    playerUrl: `${baseUrl}/player/${safeId}`,
+  };
+}
+
+function serializeJob(job: RenderJob, baseUrl: string) {
+  const readyDownloadUrl =
+    job.status === "completed"
+      ? `${baseUrl}/renders/${job.id}/download`
+      : null;
+  const studioLinks = buildStudioUrls(baseUrl, job.compositionId);
+  return {
+    id: job.id,
+    jobId: job.id,
+    renderId: job.id,
+    compositionId: job.compositionId,
+    codec: job.codec,
+    status: job.status,
+    progress: Number(job.progress.toFixed(4)),
+    progressPercent: Math.round(job.progress * 100),
+    createdAt: job.createdAt,
+    startedAt: job.startedAt ?? null,
+    finishedAt: job.finishedAt ?? null,
+    fileSizeBytes: job.fileSizeBytes ?? null,
+    statusUrl: `${baseUrl}/renders/${job.id}`,
+    downloadUrl: readyDownloadUrl,
+    videoUrl: readyDownloadUrl,
+    ...studioLinks,
+    outputPath: job.status === "completed" ? job.outputPath ?? null : null,
+    error: job.error ?? null,
+  };
+}
+
+function buildCapabilitiesPayload() {
+  const customCompositions = readCustomRegistry(PROJECT_ROOT).map((c) => ({
+    id: c.id,
+    width: c.width,
+    height: c.height,
+    fps: c.fps,
+    durationInFrames: c.durationInFrames,
+    durationInSeconds: Number((c.durationInFrames / c.fps).toFixed(2)),
+    description: c.description || "",
+    updatedAt: c.updatedAt,
+  }));
+
+  return {
+    customCompositionApi: {
+      enabled: true,
+      description:
+        "Permite a los agentes diseñar y programar CUALQUIER composición libre desde cero en React/TSX + CSS + SVG + Tailwind v4, compilarla automáticamente con Remotion/Rspack (con rollback atómico si hay errores) y renderizarla de inmediato.",
+      endpoints: {
+        createOrUpdate: "POST /compositions (o PUT /compositions/:id)",
+        patchComposition: "PATCH /compositions/:id (o POST /compositions/:id/patch — edición quirúrgica find/replace sin reenviar el archivo completo, con rollback atómico)",
+        readSource: "GET /compositions/:id/source",
+        delete: "DELETE /compositions/:id",
+        listMedia: "GET /media (lista clips locales con duración, resolución y URL)",
+        importMedia: "POST /media/import (importa videos/audios desde localPath, url o Google Drive driveFileId)",
+        deleteMedia: "DELETE /media/:fileName",
+        inspectMediaFrames: "POST /media/inspect-frames (genera hoja de contactos visual 3x3 con timestamps impresos para que el modelo de visión inspeccione clips crudos/B-roll)",
+        analyzeClipsBatch: "POST /media/analyze-batch (importa, transcribe con Whisper, mide calidad/energía vocal y genera hojas de contactos de múltiples clips en una sola llamada)",
+        roughCut: "POST /media/rough-cut (ensambla y corta múltiples clips con FFmpeg: normaliza resolución/fps y -14 LUFS, micro-crossfade de audio 35ms, overlays B-roll y re-transcripción alineada)",
+        replaceAudio: "POST /video/replace-audio (o POST /renders/:id/replace-audio — cambia solo el audio de un MP4 ya renderizado en ~1s sin re-renderizar video)",
+        transcribeMedia: "POST /media/:fileName/transcribe (o POST /transcribe — usa Whisper local con selector de modelo, timestamps por palabra, captions karaoke y silencios)",
+        whisperModels: "GET /whisper/models y POST /whisper/models/download",
+        searchMusic: "GET /music/search?mood=...&q=... (busca música 100% libre de derechos CC0/Dominio Público en bóveda local + Openverse + Internet Archive + Wikimedia Commons)",
+        selectMusic: "POST /music/select (descarga/cachea automáticamente una pista CC0 normalizada a -20 LUFS con EQ de hueco vocal — 14 moods)",
+        listSfx: "GET /sfx (lista el banco local de efectos de sonido SFX pre-cargados y cacheados)",
+        searchSfx: "GET /sfx/search?category=...&q=... (busca efectos de sonido CC0 en bóveda local + Openverse)",
+        selectSfx: "POST /sfx/select (devuelve o descarga y normaliza a -16 LUFS un SFX listo para <Sequence from={...}><Audio src={sfxUrl} /></Sequence>)",
+        listStock: "GET /stock?mediaType=image|video|both (lista fotos y videos B-roll de stock ya cacheados en media/stock/)",
+        searchStock: "GET /stock/search?q=...&mediaType=image|video|both&orientation=landscape|portrait|square&source=all|pexels|pixabay|openverse (busca fotos y videos HD en Pexels + Pixabay + Openverse)",
+        selectStock: "POST /stock/select (descarga a media/stock/ 1..N fotos/videos de stock o un LOTE multi-escena 'requests: [{ label, query, mediaType, orientation, count }]' listo para <Img> y <OffthreadVideo>)",
+        listWebImages: "GET /web-images (lista imágenes reales de internet ya descargadas y cacheadas en media/web-images/)",
+        searchWebImages: "GET /web-images/search?q=...&source=all|web|wikimedia|wikipedia&orientation=landscape|portrait|square&minWidth=550 (busca imágenes reales en internet: personas históricas, marcas, logos, lugares específicos, noticias)",
+        downloadWebImage: "POST /web-images/download (descarga a media/web-images/ cualquier URL directa de internet o busca y descarga por query / LOTE 'requests: [{ label, query | url, orientation, count }]' validado para <Img>)",
+        livePlayerPreview: "GET /player/:compositionId (vista previa interactiva en vivo con @remotion/player sin renderizar)",
+        auditTimeline: "POST /audit-timeline (o POST /compositions/:id/audit-timeline — auditoría visual completa sin puntos ciegos de TODA la línea de tiempo: renderiza hojas de contactos 4x4/4x3 con timecode y frame impresos + detector automático de pantallas negras, cuadros vacíos, escenas congeladas y errores de render, con paginación y zoom-in startSec/endSec)",
+        draftRender: "POST /renders/draft (o POST /renders con draft: true — borrador rápido 360p ~6-8x más veloz)",
+        mixAudio: "POST /audio/mix (mezcla estudio FFmpeg con sidechain ducking real: voz a -14 LUFS + música a -20 LUFS que baja automáticamente al hablar + fade-in/out)",
+        editAudio: "POST /audio/edit (edita y limpia pistas de audio MP3/WAV con Smart-Snap PCM 20ms: comprime silencios largos 'removeLongSilences: true', elimina tomas duplicadas/errores 'removeRanges' o ensambla 'segments' en un solo MP3 CBR 48kHz -14 LUFS sin usar <Audio startFrom> en TSX)",
+        normalizeAudio: "POST /audio/normalize (normaliza LUFS y extrae speechSegments de un audio existente)",
+        listAiBackgrounds: "GET /ai-backgrounds (lista los fondos pre-hechos con IA en la bóveda local media/ai-backgrounds/ y las 12 categorías disponibles)",
+        searchAiBackgrounds: "GET /ai-backgrounds/search?category=podcast_studio|rivalry_vs|wealth_luxury|tech_cyber|finance_market|history_vintage|dark_drama|studio_spotlight|abstract_energy|space_epic|mystery_crime|minimal_clean&q=... (busca fondos PRE-HECHOS con IA —CERO generación— en Bóveda Local + Pixabay AI + Wallhaven 16:9 SFW con Hoja Visual #01..#N)",
+        selectAiBackground: "POST /ai-backgrounds/select (descarga/cachea localmente en 16:9 HD un fondo del Banco de Fondos IA listo para compose_design o PhotoBackdrop)",
+        importAiBackground: "POST /ai-backgrounds/import (guarda tus propios fondos hechos con Midjourney/Flux/Leonardo desde el chat attachmentIndex, URL o localPath en la bóveda permanente)",
+        composeDesign: "POST /design/compose (MOTOR DECLARATIVO PRINCIPAL DE DISEÑO GRÁFICO — el agente envía SOLO JSON de dirección creativa sin CSS/TSX: template, fotos reales y copy; acepta background: 'ai:podcast_studio' o aiBackgroundCategory para elegir automáticamente un fondo del Banco de Fondos IA!)",
+        refineDesign: "POST /design/refine (ajustes semánticos sin tocar CSS: cambia template, swapSubjects: true, brillo del fondo, color de acento, titular o reemplaza cualquier foto en ~2s)",
+        listDesignTemplates: "GET /design/templates (lista los 9 templates declarativos de estudio y sus campos JSON exactos)",
+        renderDesign: "POST /design/render (renderiza diseños gráficos estáticos en PNG/JPG/WebP a resolución completa scale: 1 en ~2s + incluye automáticamente designAudit con métricas reales de contraste, oscuridad, márgenes y anti-patrones TSX)",
+        auditDesign: "POST /design/audit (auditoría matemática + TSX de un diseño/miniatura ya creado o renderizado: score 0-100, darkPixelPct, contrastSpread, zona 14:25 y defectos accionables)",
+        renderCarousel: "POST /design/carousel (renderiza en lote las láminas 0..N-1 de un carrusel en PNG/JPG a resolución completa + hoja visual de contactos QA)",
+        renderThumbnailVariants: "POST /design/thumbnail-variants (renderiza 2-4 variantes A/B/C de miniatura desde los frames 0..N-1 + genera Simulador de Feed Real de YouTube Desktop y Móvil 220px con reloj 14:25 + designAudits automáticos)",
+        removeBackground: "POST /image/remove-bg (recorta el fondo localmente en PNG transparente con @imgly/background-removal-node — acepta base64/chat attachmentIndex, url, localPath o mediaFileName)",
+        enhanceSubject: "POST /image/enhance-subject (recorte local + acabado Camera Raw/Clarity + tonos históricos warm_sepia/cinematic_warm/noir + Light Wrap/Rim-Light direccional real en el borde alfa exterior)",
+        prepareBackground: "POST /image/prepare-background (crop inteligente + desenfoque óptico + Color Grading/LUT cinematográfico + viñeta + gradiente protector detrás del texto)",
+        extractPalette: "POST /image/palette (extrae colores dominantes HEX y paleta recomendada accentColor/rimGlowColor/darkBackground de cualquier foto o logo real)",
+      },
+      graphicDesignPresets: Object.values(SERVER_DESIGN_PRESETS),
+      availablePackagesInCode: [
+        "react",
+        "remotion (AbsoluteFill, Sequence, Series, Audio, Img, OffthreadVideo, interpolate, spring, Easing, random, staticFile, useCurrentFrame, useVideoConfig)",
+        "lucide-react (1,500+ iconos vectoriales profesionales: ShieldAlert, Scale, Gavel, Coins, TrendingUp, Rocket, Brain, Sparkles, CheckCircle2, etc.)",
+        "@remotion/transitions (TransitionSeries, linearTiming, springTiming) y @remotion/transitions/fade, /slide, /wipe, /flip",
+        "../DesignBlocks (Lego de Estudio para diseñar CUALQUIER formato desde 0: AutoFitText, PhotoBackdrop, MultiColumnBackdrop, StudioStageBackdrop, MultiSubjectRow, FramedPhoto, MagazineMasthead, OfferBurstBadge, CensoredBar)",
+        "../ThumbnailArchetypes (9 arquetipos cerrados de alto CTR 100% foto real con proporciones y carriles anti-colisión: BrandHistoryBanner, RivalryDualPortrait, PodcastHeroQuote, DocumentaryPoster, CreatorReaction, EditorialCollage, SplitCompare, BrutalStat, ProductShowcase3D + GrungeBrushBanner, FilmGrainOverlay, LightLeakOverlay, PaperTextureOverlay, HighlighterText, TornPaperPhoto)",
+        "../GraphicDesignKit (ThumbnailCanvas, ImpactText, CutoutSubject, AccentBadge, AnnotationArrow, AnnotationCircle, InfographicCanvas, KpiStatCard, TimelineSteps, CompareSplit, GraphicBarChart, GraphicDonutChart, CarouselSlide, DESIGN_PRESETS — también re-exporta todos los ThumbnailArchetypes)",
+        "../ChartsLibrary (AnimatedBarChart, AnimatedLineChart, AnimatedDonutChart, ProgressRing, AnimatedCounter, ComparisonBadge, TimelineSteps)",
+        "../FontsLibrary (loadVideoFont: " + AVAILABLE_GOOGLE_FONTS.join(", ") + ")",
+        "../AudioMixLibrary (AudioMix, SmartBackgroundMusic, VoiceTrack — mezcla con auto-ducking sincronizado con voz + fade-in/out automático)",
+        "../IconLibrary (AnimatedIconBadge — soporta los 54+ iconos propios + los 1,500+ de lucide-react por nombre)",
+        "Tailwind CSS v4 (className) y estilos inline CSS + SVG libre",
+      ],
+      stockMediaProviders: getStockProvidersStatus(),
+      musicMoods: MUSIC_MOODS_CATALOG.map((m) => ({
+        id: m.id,
+        label: m.label,
+        idealFor: m.idealFor,
+        recommendedVolume: m.recommendedVolume,
+      })),
+      sfxCategories: SFX_CATEGORIES_CATALOG.map((c) => ({
+        id: c.id,
+        label: c.label,
+        idealFor: c.idealFor,
+        recommendedVolume: c.recommendedVolume,
+      })),
+      whisper: listWhisperModelsStatus(),
+      installedCustomCompositions: customCompositions,
+    },
+    compositionsRecommended: {
+      ReelPro: "Vertical 1080x1920 con safe zones Instagram/TikTok, iconos SVG animados, karaoke y barra de progreso",
+      AgentVideo: "Horizontal 1920x1080 (acepta format: 'reel' | 'vertical' | 'square' | 'landscape' o width/height custom)",
+      SquareSocial: "Cuadrado 1080x1080 para Feed Instagram / LinkedIn",
+    },
+    videoOptions: {
+      format: ["landscape", "reel", "vertical", "square"],
+      backgroundStyle: ["animated-mesh", "radial-orbs", "grid-glow", "particles", "solid"],
+      captionStyle: ["karaoke", "pill", "highlight", "minimal"],
+      transitionStyle: ["fade", "slide-up", "slide-left", "zoom", "none"],
+      fontFamily: ["inter", "poppins", "montserrat", "mono", "serif"],
+      watermarkPosition: ["top-left", "top-right", "bottom-left", "bottom-right"],
+      audioTracks: ["audioUrl + audioVolume (voz en off)", "musicUrl + musicVolume (música de fondo en loop)"],
+      extras: ["safeZones (boolean)", "showProgressBar (boolean)", "showSceneCounter (boolean)"],
+    },
+    sceneOptions: {
+      layout: ["hero", "icon-focus", "stat", "bullets", "quote", "cta", "split", "comparison"],
+      iconAnimation: ["spring-pop", "pulse", "float", "spin-settle", "bounce"],
+      icons: AVAILABLE_ICON_NAMES,
+      customIconSupport: "También acepta iconEmoji (cualquier emoji) y customSvgPath (string o string[] de SVG path d en viewBox 0 0 24 24)",
+      captionsSupport: [
+        "narration: string (se divide automáticamente en frases karaoke de 2-4 palabras)",
+        "captions: string[] (frases karaoke sincronizadas automáticamente)",
+        "captions: [{ text, startSec?, endSec?, highlightWord? }]",
+      ],
+      mediaSupport: [
+        "imageUrl + imageMode ('background' | 'card' | 'top') + imageKenBurns (boolean)",
+        "videoUrl (B-roll de fondo)",
+      ],
+      dataFields: [
+        "highlightWord (resalta una palabra del título en accentColor)",
+        "statValue + statLabel + statTrend ('up' | 'down' | 'neutral')",
+        "bullets: string[]",
+        "comparisonLeft / comparisonRight: { label, items: string[] }",
+        "ctaText (botón animado CTA)",
+      ],
+    },
+    renderingTips: {
+      synchronousWait: "Envía wait: true en POST /renders para esperar y recibir el videoUrl/outputPath directamente en una sola llamada (ideal para videos de hasta 60-90s).",
+      longPollStatus: "Si usas wait: false, consulta GET /renders/{id}?waitSec=20 para esperar hasta 20s en cada chequeo y evitar bucles rápidos.",
+    },
+  };
+}
+
+async function notifyWebhook(job: RenderJob) {
+  if (!job.webhookUrl) {
+    return;
+  }
+  const fallbackBase = PUBLIC_BASE_URL || `http://localhost:${PORT}`;
+  try {
+    await fetch(job.webhookUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(serializeJob(job, fallbackBase)),
+    });
+  } catch (err) {
+    console.error(`[remotion-api] Webhook failed for job ${job.id}:`, err);
+  }
+}
+
+function processQueue() {
+  while (activeRenders < MAX_CONCURRENT_RENDERS && queue.length > 0) {
+    const jobId = queue.shift();
+    if (!jobId) {
+      continue;
+    }
+    const job = jobs.get(jobId);
+    if (!job || job.status !== "queued") {
+      continue;
+    }
+    void runRenderJob(job);
+  }
+}
+
+async function runRenderJob(job: RenderJob) {
+  activeRenders += 1;
+  job.status = "rendering";
+  job.startedAt = new Date().toISOString();
+
+  const { cancelSignal, cancel } = makeCancelSignal();
+  job.cancel = cancel;
+  job.cancelSignal = cancelSignal;
+
+  try {
+    const serveUrl = await ensureBundle();
+    const composition = await selectComposition({
+      serveUrl,
+      id: job.compositionId,
+      inputProps: job.inputProps,
+    });
+
+    const ext = CODEC_EXT[job.codec] ?? "mp4";
+    const outputLocation = path.join(OUTPUT_DIR, `${job.id}.${ext}`);
+    const renderConcurrency = Number(process.env.REMOTION_CONCURRENCY) || Math.min(4, Math.max(2, Math.floor(os.cpus().length / 2)));
+
+    await renderMedia({
+      composition,
+      serveUrl,
+      codec: job.codec as Parameters<typeof renderMedia>[0]["codec"],
+      imageFormat: job.imageFormat,
+      outputLocation,
+      inputProps: job.inputProps,
+      concurrency: renderConcurrency,
+      ...(job.draft
+        ? {
+            scale: 0.35,
+            crf: 28,
+            jpegQuality: 70,
+          }
+        : {}),
+      cancelSignal,
+      onProgress: ({ progress }) => {
+        job.progress = progress;
+      },
+    });
+
+    if ((job.status as JobStatus) === "cancelled") {
+      if (fs.existsSync(outputLocation)) {
+        fs.unlinkSync(outputLocation);
+      }
+      return;
+    }
+
+    const stat = fs.statSync(outputLocation);
+    job.status = "completed";
+    job.progress = 1;
+    job.outputPath = outputLocation;
+    job.fileSizeBytes = stat.size;
+    job.finishedAt = new Date().toISOString();
+  } catch (err) {
+    if ((job.status as JobStatus) !== "cancelled") {
+      job.status = "failed";
+      job.error = err instanceof Error ? err.message : String(err);
+      job.finishedAt = new Date().toISOString();
+    }
+  } finally {
+    activeRenders -= 1;
+    job.cancel = undefined;
+    job.cancelSignal = undefined;
+    job.resolveCompletion?.(job);
+    void notifyWebhook(job);
+    processQueue();
+  }
+}
+
+function authMiddleware(req: Request, res: Response, next: NextFunction) {
+  if (!API_KEY) {
+    next();
+    return;
+  }
+
+  const authHeader = req.headers.authorization;
+  const bearerToken = authHeader?.startsWith("Bearer ")
+    ? authHeader.slice(7).trim()
+    : "";
+  const apiKeyHeader = req.headers["x-api-key"]?.toString().trim() || "";
+
+  if (bearerToken === API_KEY || apiKeyHeader === API_KEY) {
+    next();
+    return;
+  }
+
+  res.status(401).json({
+    error: "Unauthorized. Provide Authorization: Bearer <API_KEY> or X-API-Key header.",
+  });
+}
+
+const app = express();
+app.use(cors());
+app.use(express.json({ limit: "10mb" }));
+
+app.get("/health", (_req, res) => {
+  res.json({
+    status: "ok",
+    engineVersion: ENGINE_VERSION,
+    gitCommit: currentGitCommit,
+    bundled: Boolean(currentServeUrl),
+    activeRenders,
+    queuedRenders: queue.length,
+    totalJobs: jobs.size,
+    authEnabled: Boolean(API_KEY),
+  });
+});
+
+app.get("/openapi.json", (req, res) => {
+  res.json(buildOpenApiSpec(getBaseUrl(req)));
+});
+
+// Public live interactive @remotion/player bundle & HTML preview route (iframe-ready for Nexus video_preview artifact!)
+app.use("/player-assets", express.static(PLAYER_BUNDLE_DIR, { maxAge: 0 }));
+
+app.get("/player/:compositionId", async (req, res) => {
+  const compositionId = String(req.params.compositionId || "").trim();
+  if (!compositionId) {
+    res.status(400).send("Missing compositionId");
+    return;
+  }
+  await ensurePlayerBundle(false);
+
+  let inputProps: Record<string, unknown> = {};
+  const rawProps = typeof req.query.props === "string" ? req.query.props.trim() : "";
+  if (rawProps) {
+    try {
+      inputProps = JSON.parse(rawProps);
+    } catch {
+      try {
+        inputProps = JSON.parse(Buffer.from(rawProps, "base64").toString("utf-8"));
+      } catch {}
+    }
+  }
+
+  const bootPayload = JSON.stringify({ compositionId, inputProps }).replace(/</g, "\\u003c");
+  res.setHeader("Content-Type", "text/html; charset=utf-8");
+  res.setHeader("Cache-Control", "no-store");
+  res.send(`<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Vista Previa — ${compositionId.replace(/[<>&"]/g, "")}</title>
+  <style>html,body,#root{margin:0;padding:0;width:100%;height:100%;background:#050811;overflow:hidden;}</style>
+</head>
+<body>
+  <div id="root"></div>
+  <script>window.__REMOTION_PREVIEW__=${bootPayload};</script>
+  <script src="/player-assets/player.js?v=${playerBundleVersion}"></script>
+</body>
+</html>`);
+});
+
+// Public smart launcher route for Remotion Studio: auto-starts Studio (:3000) if stopped and opens the exact composition!
+async function handleOpenRemotionStudio(req: Request, res: Response) {
+  const compositionId = String(req.params.compositionId || "").trim();
+  const targetUrl = compositionId
+    ? `${STUDIO_BASE_URL}/${encodeURIComponent(compositionId)}`
+    : `${STUDIO_BASE_URL}/`;
+
+  const ready = await ensureRemotionStudioRunning();
+  if (ready) {
+    res.redirect(302, targetUrl);
+    return;
+  }
+
+  const safeTarget = targetUrl.replace(/[<>&"]/g, "");
+  const safeTitle = (compositionId || "Remotion Studio").replace(/[<>&"]/g, "");
+  res.setHeader("Content-Type", "text/html; charset=utf-8");
+  res.setHeader("Cache-Control", "no-store");
+  res.status(200).send(`<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="refresh" content="2;url=${safeTarget}" />
+  <title>Abriendo Remotion Studio — ${safeTitle}</title>
+  <style>
+    body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#070b14;color:#e2e8f0;font-family:system-ui,-apple-system,sans-serif;}
+    .card{max-width:460px;padding:28px;border-radius:16px;background:#0f172a;border:1px solid #1e293b;text-align:center;}
+    a{color:#38bdf8;text-decoration:none;font-weight:600;}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h2>Iniciando Remotion Studio...</h2>
+    <p>Estamos preparando el proyecto <strong>${safeTitle}</strong> en <code>${safeTarget}</code>.</p>
+    <p><a href="${safeTarget}">Abrir Remotion Studio ahora →</a></p>
+  </div>
+</body>
+</html>`);
+}
+
+app.get("/studio", handleOpenRemotionStudio);
+app.get("/studio/:compositionId", handleOpenRemotionStudio);
+
+// Public Range-capable streaming for local/cached Sound Effects (<Audio src="http://localhost:3030/media/sfx/..." />)
+app.get("/media/sfx/:fileName", (req, res) => {
+  const safeName = path.basename(String(req.params.fileName || ""));
+  if (!safeName || safeName.startsWith(".")) {
+    res.status(400).json({ error: "Nombre de SFX inválido." });
+    return;
+  }
+  const fullPath = path.join(getSfxDir(MEDIA_DIR), safeName);
+  if (!fs.existsSync(fullPath)) {
+    res.status(404).json({ error: "Efecto de sonido no encontrado." });
+    return;
+  }
+  const stat = fs.statSync(fullPath);
+  const ext = path.extname(safeName).toLowerCase();
+  const contentType = MEDIA_MIME_BY_EXT[ext] || "audio/mpeg";
+  const range = req.headers.range;
+
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Accept-Ranges", "bytes");
+  res.setHeader("Content-Type", contentType);
+
+  if (range && range.startsWith("bytes=")) {
+    const [startStr, endStr] = range.replace(/bytes=/, "").split("-");
+    const start = parseInt(startStr, 10);
+    const end = endStr ? parseInt(endStr, 10) : stat.size - 1;
+    const safeStart = Number.isFinite(start) && start >= 0 ? start : 0;
+    const safeEnd = Number.isFinite(end) && end < stat.size ? end : stat.size - 1;
+    if (safeStart >= stat.size || safeStart > safeEnd) {
+      res.status(416).setHeader("Content-Range", `bytes */${stat.size}`).end();
+      return;
+    }
+    res.status(206);
+    res.setHeader("Content-Range", `bytes ${safeStart}-${safeEnd}/${stat.size}`);
+    res.setHeader("Content-Length", safeEnd - safeStart + 1);
+    fs.createReadStream(fullPath, { start: safeStart, end: safeEnd }).pipe(res);
+    return;
+  }
+
+  res.setHeader("Content-Length", stat.size);
+  fs.createReadStream(fullPath).pipe(res);
+});
+
+// Public Range-capable streaming for cached Pexels/Pixabay/Openverse Stock Photos & HD B-Roll Videos
+app.get("/media/stock/:fileName", (req, res) => {
+  const safeName = path.basename(String(req.params.fileName || ""));
+  if (!safeName || safeName.startsWith(".")) {
+    res.status(400).json({ error: "Nombre de recurso de stock inválido." });
+    return;
+  }
+  const fullPath = path.join(getStockDir(MEDIA_DIR), safeName);
+  if (!fs.existsSync(fullPath)) {
+    res.status(404).json({ error: "Recurso de stock no encontrado." });
+    return;
+  }
+  const stat = fs.statSync(fullPath);
+  const ext = path.extname(safeName).toLowerCase();
+  const contentType = MEDIA_MIME_BY_EXT[ext] || "application/octet-stream";
+  const range = req.headers.range;
+
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Accept-Ranges", "bytes");
+  res.setHeader("Content-Type", contentType);
+
+  if (range && range.startsWith("bytes=")) {
+    const [startStr, endStr] = range.replace(/bytes=/, "").split("-");
+    const start = parseInt(startStr, 10);
+    const end = endStr ? parseInt(endStr, 10) : stat.size - 1;
+    const safeStart = Number.isFinite(start) && start >= 0 ? start : 0;
+    const safeEnd = Number.isFinite(end) && end < stat.size ? end : stat.size - 1;
+    if (safeStart >= stat.size || safeStart > safeEnd) {
+      res.status(416).setHeader("Content-Range", `bytes */${stat.size}`).end();
+      return;
+    }
+    res.status(206);
+    res.setHeader("Content-Range", `bytes ${safeStart}-${safeEnd}/${stat.size}`);
+    res.setHeader("Content-Length", safeEnd - safeStart + 1);
+    fs.createReadStream(fullPath, { start: safeStart, end: safeEnd }).pipe(res);
+    return;
+  }
+
+  res.setHeader("Content-Length", stat.size);
+  fs.createReadStream(fullPath).pipe(res);
+});
+
+// Public streaming for downloaded Internet Images (<Img src="http://localhost:3030/media/web-images/..." />)
+app.get("/media/web-images/:fileName", (req, res) => {
+  const safeName = path.basename(String(req.params.fileName || ""));
+  if (!safeName || safeName.startsWith(".")) {
+    res.status(400).json({ error: "Nombre de imagen web inválido." });
+    return;
+  }
+  const fullPath = path.join(getWebImagesDir(MEDIA_DIR), safeName);
+  if (!fs.existsSync(fullPath)) {
+    res.status(404).json({ error: "Imagen web no encontrada." });
+    return;
+  }
+  const stat = fs.statSync(fullPath);
+  const ext = path.extname(safeName).toLowerCase();
+  const contentType = MEDIA_MIME_BY_EXT[ext] || "image/jpeg";
+
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Cache-Control", "public, max-age=86400");
+  res.setHeader("Content-Type", contentType);
+  res.setHeader("Content-Length", stat.size);
+  fs.createReadStream(fullPath).pipe(res);
+});
+
+// Public Range-capable streaming & download for rendered videos/audios (survives server restarts via disk fallback!)
+app.get("/renders/:jobId/download", (req, res) => {
+  const safeId = path.basename(String(req.params.jobId || "")).replace(/[^A-Za-z0-9._-]/g, "");
+  if (!safeId) {
+    res.status(400).json({ error: "Render ID inválido." });
+    return;
+  }
+
+  let outputPath: string | undefined;
+  const job = jobs.get(safeId);
+  if (job) {
+    if (job.status !== "completed" || !job.outputPath || !fs.existsSync(job.outputPath)) {
+      res.status(409).json({ error: `Render file not ready (status: ${job.status})` });
+      return;
+    }
+    outputPath = job.outputPath;
+  } else {
+    // Disk fallback so previously rendered MP4/WEBM/MOV/MP3 files STILL download even after restarting remotion-api!
+    const exts = ["", ".mp4", ".webm", ".mov", ".gif", ".mp3", ".wav"];
+    for (const ext of exts) {
+      const candidate = path.join(OUTPUT_DIR, `${safeId}${ext}`);
+      if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+        outputPath = candidate;
+        break;
+      }
+    }
+  }
+
+  if (!outputPath || !fs.existsSync(outputPath)) {
+    res.status(404).json({ error: "Render file not found" });
+    return;
+  }
+
+  const stat = fs.statSync(outputPath);
+  const ext = path.extname(outputPath).toLowerCase();
+  const contentType = MEDIA_MIME_BY_EXT[ext] || "video/mp4";
+  const downloadName = path.basename(outputPath);
+
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Accept-Ranges", "bytes");
+  res.setHeader("Content-Type", contentType);
+  if (req.query.attachment === "1" || req.query.download === "1") {
+    res.setHeader("Content-Disposition", `attachment; filename="${downloadName}"`);
+  } else {
+    res.setHeader("Content-Disposition", `inline; filename="${downloadName}"`);
+  }
+
+  const range = req.headers.range;
+  if (range) {
+    const parts = range.replace(/bytes=/, "").split("-");
+    const start = parseInt(parts[0], 10);
+    const end = parts[1] ? parseInt(parts[1], 10) : stat.size - 1;
+    if (Number.isNaN(start) || start >= stat.size || end >= stat.size) {
+      res.status(416).setHeader("Content-Range", `bytes */${stat.size}`).end();
+      return;
+    }
+    res.status(206);
+    res.setHeader("Content-Range", `bytes ${start}-${end}/${stat.size}`);
+    res.setHeader("Content-Length", end - start + 1);
+    fs.createReadStream(outputPath, { start, end }).pipe(res);
+    return;
+  }
+
+  res.setHeader("Content-Length", stat.size);
+  fs.createReadStream(outputPath).pipe(res);
+});
+
+// Public serving for Waifu2x ONNX upscaled images (2x/4x HD/4K preserving RGBA transparency!)
+app.get("/media/upscaled/:fileName", (req, res) => {
+  const safeName = path.basename(String(req.params.fileName || ""));
+  if (!safeName || safeName.startsWith(".")) {
+    res.status(400).json({ error: "Nombre de imagen escalada inválido." });
+    return;
+  }
+  const fullPath = path.join(MEDIA_DIR, "upscaled", safeName);
+  if (!fs.existsSync(fullPath)) {
+    res.status(404).json({ error: "Imagen escalada no encontrada." });
+    return;
+  }
+  const stat = fs.statSync(fullPath);
+  const ext = path.extname(safeName).toLowerCase();
+  const contentType = MEDIA_MIME_BY_EXT[ext] || (ext === ".png" ? "image/png" : "image/jpeg");
+
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Cache-Control", "public, max-age=86400");
+  res.setHeader("Content-Type", contentType);
+  res.setHeader("Content-Length", stat.size);
+  fs.createReadStream(fullPath).pipe(res);
+});
+
+// Public serving for pre-made AI Background Bank (local vault + cached Pixabay AI / Wallhaven AI 16:9 backdrops)
+app.get(/^\/media\/ai-backgrounds\/(.+)$/, (req, res) => {
+  const relRaw = decodeURIComponent(String(req.params[0] || ""));
+  const safeRel = relRaw
+    .split("/")
+    .filter((seg) => seg && seg !== "." && seg !== "..")
+    .join(path.sep);
+  if (!safeRel) {
+    res.status(400).json({ error: "Nombre de fondo IA inválido." });
+    return;
+  }
+  const aiBgRoot = getAiBackgroundsDir(MEDIA_DIR);
+  const fullPath = path.resolve(aiBgRoot, safeRel);
+  if (!fullPath.startsWith(aiBgRoot) || !fs.existsSync(fullPath) || fs.statSync(fullPath).isDirectory()) {
+    res.status(404).json({ error: "Fondo IA no encontrado." });
+    return;
+  }
+  const stat = fs.statSync(fullPath);
+  const ext = path.extname(fullPath).toLowerCase();
+  const contentType = MEDIA_MIME_BY_EXT[ext] || (ext === ".png" ? "image/png" : ext === ".webp" ? "image/webp" : "image/jpeg");
+
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Cache-Control", "public, max-age=86400");
+  res.setHeader("Content-Type", contentType);
+  res.setHeader("Content-Length", stat.size);
+  fs.createReadStream(fullPath).pipe(res);
+});
+
+// Public serving for rendered preview stills (so <img> tags in chat load without X-API-Key 401!)
+app.get("/stills/:fileName", (req, res) => {
+  const safeName = path.basename(String(req.params.fileName || ""));
+  if (!safeName || safeName.startsWith(".")) {
+    res.status(400).json({ error: "Nombre de still inválido." });
+    return;
+  }
+  const fullPath = path.join(STILLS_DIR, safeName);
+  if (!fs.existsSync(fullPath)) {
+    res.status(404).json({ error: "Still image not found" });
+    return;
+  }
+  const stat = fs.statSync(fullPath);
+  const ext = path.extname(safeName).toLowerCase();
+  const contentType = MEDIA_MIME_BY_EXT[ext] || (ext === ".png" ? "image/png" : "image/jpeg");
+
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Cache-Control", "public, max-age=86400");
+  res.setHeader("Content-Type", contentType);
+  res.setHeader("Content-Length", stat.size);
+  fs.createReadStream(fullPath).pipe(res);
+});
+
+// Public serving for rendered Graphic Designs (thumbnails, infographics, carousel slides)
+app.get("/media/designs/:fileName", (req, res) => {
+  const safeName = path.basename(String(req.params.fileName || ""));
+  if (!safeName || safeName.startsWith(".")) {
+    res.status(400).json({ error: "Nombre de diseño inválido." });
+    return;
+  }
+  const fullPath = path.join(DESIGNS_DIR, safeName);
+  if (!fs.existsSync(fullPath)) {
+    res.status(404).json({ error: "Diseño gráfico no encontrado." });
+    return;
+  }
+  const stat = fs.statSync(fullPath);
+  const ext = path.extname(safeName).toLowerCase();
+  const contentType = MEDIA_MIME_BY_EXT[ext] || (ext === ".webp" ? "image/webp" : "image/png");
+
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Cache-Control", "public, max-age=86400");
+  res.setHeader("Content-Type", contentType);
+  res.setHeader("Content-Length", stat.size);
+  if (req.query.download === "1") {
+    res.setHeader("Content-Disposition", `attachment; filename="${safeName}"`);
+  }
+  fs.createReadStream(fullPath).pipe(res);
+});
+
+// Public serving for transparent PNG cutouts generated by /image/remove-bg
+app.get("/media/cutouts/:fileName", (req, res) => {
+  const safeName = path.basename(String(req.params.fileName || ""));
+  if (!safeName || safeName.startsWith(".")) {
+    res.status(400).json({ error: "Nombre de recorte inválido." });
+    return;
+  }
+  const fullPath = path.join(CUTOUTS_DIR, safeName);
+  if (!fs.existsSync(fullPath)) {
+    res.status(404).json({ error: "Recorte transparente no encontrado." });
+    return;
+  }
+  const stat = fs.statSync(fullPath);
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Cache-Control", "public, max-age=86400");
+  res.setHeader("Content-Type", "image/png");
+  res.setHeader("Content-Length", stat.size);
+  fs.createReadStream(fullPath).pipe(res);
+});
+
+// Public Range-capable streaming for local/cached royalty-free music tracks (<Audio src="http://localhost:3030/media/music/..." />)
+app.get("/media/music/:fileName", (req, res) => {
+  const safeName = path.basename(String(req.params.fileName || ""));
+  if (!safeName || safeName.startsWith(".")) {
+    res.status(400).json({ error: "Nombre de pista inválido." });
+    return;
+  }
+  const fullPath = path.join(getMusicDir(MEDIA_DIR), safeName);
+  if (!fs.existsSync(fullPath)) {
+    res.status(404).json({ error: "Pista de música no encontrada." });
+    return;
+  }
+  const stat = fs.statSync(fullPath);
+  const ext = path.extname(safeName).toLowerCase();
+  const contentType = MEDIA_MIME_BY_EXT[ext] || "audio/mpeg";
+  const range = req.headers.range;
+
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Accept-Ranges", "bytes");
+  res.setHeader("Content-Type", contentType);
+
+  if (range && range.startsWith("bytes=")) {
+    const [startStr, endStr] = range.replace(/bytes=/, "").split("-");
+    const start = parseInt(startStr, 10);
+    const end = endStr ? parseInt(endStr, 10) : stat.size - 1;
+    const safeStart = Number.isFinite(start) && start >= 0 ? start : 0;
+    const safeEnd = Number.isFinite(end) && end < stat.size ? end : stat.size - 1;
+    if (safeStart >= stat.size || safeStart > safeEnd) {
+      res.status(416).setHeader("Content-Range", `bytes */${stat.size}`).end();
+      return;
+    }
+    res.status(206);
+    res.setHeader("Content-Range", `bytes ${safeStart}-${safeEnd}/${stat.size}`);
+    res.setHeader("Content-Length", safeEnd - safeStart + 1);
+    fs.createReadStream(fullPath, { start: safeStart, end: safeEnd }).pipe(res);
+    return;
+  }
+
+  res.setHeader("Content-Length", stat.size);
+  fs.createReadStream(fullPath).pipe(res);
+});
+
+// Public Range-capable streaming for local/imported media clips so Remotion's Chromium renderer
+// can play <OffthreadVideo src="http://localhost:3030/media/..." /> seamlessly at full disk speed.
+app.get("/media/:fileName", (req, res) => {
+  const safeName = path.basename(String(req.params.fileName || ""));
+  if (!safeName || safeName.startsWith(".")) {
+    res.status(400).json({ error: "Nombre de archivo inválido." });
+    return;
+  }
+  const fullPath = path.join(MEDIA_DIR, safeName);
+  if (!fs.existsSync(fullPath)) {
+    res.status(404).json({ error: "Archivo multimedia no encontrado." });
+    return;
+  }
+  const stat = fs.statSync(fullPath);
+  const ext = path.extname(safeName).toLowerCase();
+  const contentType = MEDIA_MIME_BY_EXT[ext] || "application/octet-stream";
+  const range = req.headers.range;
+
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Accept-Ranges", "bytes");
+  res.setHeader("Content-Type", contentType);
+
+  if (range && range.startsWith("bytes=")) {
+    const [startStr, endStr] = range.replace(/bytes=/, "").split("-");
+    const start = parseInt(startStr, 10);
+    const end = endStr ? parseInt(endStr, 10) : stat.size - 1;
+    const safeStart = Number.isFinite(start) && start >= 0 ? start : 0;
+    const safeEnd = Number.isFinite(end) && end < stat.size ? end : stat.size - 1;
+    if (safeStart >= stat.size || safeStart > safeEnd) {
+      res.status(416).setHeader("Content-Range", `bytes */${stat.size}`).end();
+      return;
+    }
+    res.status(206);
+    res.setHeader("Content-Range", `bytes ${safeStart}-${safeEnd}/${stat.size}`);
+    res.setHeader("Content-Length", safeEnd - safeStart + 1);
+    fs.createReadStream(fullPath, { start: safeStart, end: safeEnd }).pipe(res);
+    return;
+  }
+
+  res.setHeader("Content-Length", stat.size);
+  fs.createReadStream(fullPath).pipe(res);
+});
+
+const apiRouter = express.Router();
+apiRouter.use(authMiddleware);
+
+apiRouter.get("/capabilities", (_req, res) => {
+  res.json(buildCapabilitiesPayload());
+});
+
+apiRouter.get("/compositions", async (req, res) => {
+  try {
+    const baseUrl = getBaseUrl(req);
+    const serveUrl = await ensureBundle();
+    const compositions = await getCompositions(serveUrl);
+    res.json({
+      compositions: compositions.map((c) => ({
+        id: c.id,
+        width: c.width,
+        height: c.height,
+        fps: c.fps,
+        durationInFrames: c.durationInFrames,
+        durationInSeconds: Number((c.durationInFrames / c.fps).toFixed(2)),
+        defaultProps: c.defaultProps,
+        ...buildStudioUrls(baseUrl, c.id),
+      })),
+      capabilities: buildCapabilitiesPayload(),
+    });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+});
+
+apiRouter.post("/rebuild", async (_req, res) => {
+  try {
+    const serveUrl = await ensureBundle(true);
+    const compositions = await getCompositions(serveUrl);
+    res.json({
+      status: "rebuilt",
+      compositions: compositions.map((c) => c.id),
+    });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+});
+
+async function handleUpsertCustomComposition(req: Request, res: Response) {
+  const parsed = upsertCompositionSchema.safeParse({
+    ...req.body,
+    id: req.params.id || req.body?.id || req.body?.compositionId,
+  });
+  if (!parsed.success) {
+    res.status(400).json({
+      error: "Payload inválido para crear/editar composición personalizada.",
+      details: parsed.error.flatten(),
+    });
+    return;
+  }
+
+  const data = parsed.data;
+  const rawId = data.id || data.compositionId || "";
+  const idCheck = validateCompositionId(rawId);
+  if (!idCheck.ok) {
+    res.status(400).json({ error: idCheck.error });
+    return;
+  }
+  const compId = idCheck.id;
+
+  const durationFramesPreview =
+    data.durationInFrames ??
+    (data.durationInSeconds ? Math.max(1, Math.round(data.durationInSeconds * data.fps)) : 150);
+  const codeCheck = validateAndNormalizeComponentCode(compId, data.code, {
+    width: data.width,
+    height: data.height,
+    durationInFrames: durationFramesPreview,
+  });
+  if (!codeCheck.ok) {
+    res.status(400).json({ error: codeCheck.error });
+    return;
+  }
+
+  const fps = data.fps;
+  const durationInFrames =
+    data.durationInFrames ??
+    (data.durationInSeconds
+      ? Math.max(1, Math.round(data.durationInSeconds * fps))
+      : fps * 10);
+
+  const fileName = `${compId}.tsx`;
+
+  await withCustomMutationLock(async () => {
+    const prevServeUrl = currentServeUrl;
+    const snap = snapshotCustomState(PROJECT_ROOT, fileName);
+
+    try {
+      const customDir = getCustomDir(PROJECT_ROOT);
+      fs.mkdirSync(customDir, { recursive: true });
+      fs.writeFileSync(path.join(customDir, fileName), codeCheck.code, "utf-8");
+
+      const currentEntries = readCustomRegistry(PROJECT_ROOT).filter(
+        (item) => item.id !== compId,
+      );
+      const newMeta: CustomCompositionMeta = {
+        id: compId,
+        fileName,
+        width: data.width,
+        height: data.height,
+        fps,
+        durationInFrames,
+        defaultProps: data.defaultProps || {},
+        description: data.description,
+        updatedAt: new Date().toISOString(),
+      };
+      const updatedEntries = [...currentEntries, newMeta];
+      writeCustomRegistryAndIndex(PROJECT_ROOT, updatedEntries);
+
+      // Recompile bundle and verify composition actually mounts cleanly in Remotion
+      const rebuiltServeUrl = await ensureBundle(true);
+      const comps = await getCompositions(rebuiltServeUrl, {
+        inputProps: newMeta.defaultProps,
+      });
+      const verified = comps.find((c) => c.id === compId);
+      if (!verified) {
+        throw new Error(
+          `La composición "${compId}" compiló pero no apareció registrada en Remotion.`,
+        );
+      }
+
+      const baseUrl = getBaseUrl(req);
+      const studioLinks = buildStudioUrls(baseUrl, verified.id);
+      res.json({
+        status: "ready",
+        message: `Composición personalizada "${compId}" creada/actualizada y compilada con éxito. Puedes abrirla en Remotion Studio (${studioLinks.studioUrl}) o renderizarla con POST /renders usando composition: "${compId}".`,
+        ...studioLinks,
+        composition: {
+          id: verified.id,
+          width: verified.width,
+          height: verified.height,
+          fps: verified.fps,
+          durationInFrames: verified.durationInFrames,
+          durationInSeconds: Number((verified.durationInFrames / verified.fps).toFixed(2)),
+          defaultProps: verified.defaultProps,
+          description: newMeta.description || "",
+          updatedAt: newMeta.updatedAt,
+          ...studioLinks,
+        },
+      });
+    } catch (err) {
+      // Atomic rollback so a broken agent TSX never breaks the Remotion server!
+      restoreCustomState(PROJECT_ROOT, snap);
+      currentServeUrl = prevServeUrl;
+      serveUrlPromise = prevServeUrl ? Promise.resolve(prevServeUrl) : null;
+      const errMsg = err instanceof Error ? err.message : String(err);
+      console.warn(`[remotion-api] Custom composition "${compId}" failed to compile (rolled back):`, errMsg);
+      res.status(400).json({
+        status: "compile_error",
+        rolledBack: true,
+        error: `Error compilando la composición "${compId}" (se revirtieron los cambios automáticamente para proteger el servidor): ${errMsg}`,
+      });
+    }
+  });
+}
+
+apiRouter.post("/compositions", handleUpsertCustomComposition);
+apiRouter.put("/compositions/:id", handleUpsertCustomComposition);
+
+async function handlePatchCustomComposition(req: Request, res: Response) {
+  const rawId = String(req.params.id || req.body?.id || req.body?.compositionId || "").trim();
+  const idCheck = validateCompositionId(rawId);
+  if (!idCheck.ok) {
+    res.status(400).json({ error: idCheck.error });
+    return;
+  }
+  const compId = idCheck.id;
+
+  const rawEdits = Array.isArray(req.body?.edits)
+    ? req.body.edits
+    : typeof req.body?.find === "string" && typeof req.body?.replace === "string"
+      ? [{ find: req.body.find, replace: req.body.replace, replaceAll: Boolean(req.body.replaceAll) }]
+      : [];
+
+  const hasMetaUpdate =
+    req.body?.durationInSeconds !== undefined ||
+    req.body?.durationInFrames !== undefined ||
+    req.body?.width !== undefined ||
+    req.body?.height !== undefined ||
+    req.body?.fps !== undefined ||
+    req.body?.description !== undefined ||
+    req.body?.defaultProps !== undefined;
+
+  if (rawEdits.length === 0 && !hasMetaUpdate) {
+    res.status(400).json({
+      error:
+        "Debes enviar 'edits: [{ find, replace }]' (o 'find' + 'replace') o metadatos a actualizar (durationInSeconds, defaultProps, description, etc.).",
+    });
+    return;
+  }
+
+  await withCustomMutationLock(async () => {
+    const existingList = readCustomRegistry(PROJECT_ROOT);
+    const existing = existingList.find((c) => c.id === compId);
+    if (!existing) {
+      res.status(404).json({
+        error: `No existe una composición personalizada con ID "${compId}". Usa POST /compositions para crearla primero.`,
+      });
+      return;
+    }
+
+    const filePath = path.join(getCustomDir(PROJECT_ROOT), existing.fileName);
+    if (!fs.existsSync(filePath)) {
+      res.status(404).json({ error: `Archivo fuente no encontrado para "${compId}".` });
+      return;
+    }
+
+    const currentCode = fs.readFileSync(filePath, "utf-8");
+    let patchedCode = currentCode;
+    let totalReplacements = 0;
+
+    for (let i = 0; i < rawEdits.length; i++) {
+      const ed = rawEdits[i];
+      const findStr = typeof ed?.find === "string" ? ed.find : typeof ed?.target === "string" ? ed.target : "";
+      const replaceStr = typeof ed?.replace === "string" ? ed.replace : typeof ed?.replacement === "string" ? ed.replacement : "";
+      if (!findStr) {
+        res.status(400).json({ error: `edits[${i}] requiere un campo 'find' no vacío.` });
+        return;
+      }
+      if (!patchedCode.includes(findStr)) {
+        res.status(400).json({
+          error: `No se encontró el fragmento edits[${i}].find dentro de "${compId}". Llama primero a GET /compositions/${compId}/source para copiar el texto exacto.`,
+          missingFindPreview: findStr.slice(0, 160),
+        });
+        return;
+      }
+      if (ed.replaceAll) {
+        const parts = patchedCode.split(findStr);
+        totalReplacements += parts.length - 1;
+        patchedCode = parts.join(replaceStr);
+      } else {
+        patchedCode = patchedCode.replace(findStr, replaceStr);
+        totalReplacements += 1;
+      }
+    }
+
+    const patchFps = req.body?.fps !== undefined ? Math.max(15, Math.min(60, Number(req.body.fps))) : existing.fps;
+    const patchWidth = req.body?.width !== undefined ? Math.max(320, Math.min(3840, Number(req.body.width))) : existing.width;
+    const patchHeight = req.body?.height !== undefined ? Math.max(320, Math.min(3840, Number(req.body.height))) : existing.height;
+    const patchDuration =
+      req.body?.durationInFrames !== undefined
+        ? Math.max(1, Math.round(Number(req.body.durationInFrames)))
+        : req.body?.durationInSeconds !== undefined
+          ? Math.max(1, Math.round(Number(req.body.durationInSeconds) * patchFps))
+          : existing.durationInFrames;
+
+    const codeCheck = validateAndNormalizeComponentCode(compId, patchedCode, {
+      width: patchWidth,
+      height: patchHeight,
+      durationInFrames: patchDuration,
+    });
+    if (!codeCheck.ok) {
+      res.status(400).json({ error: codeCheck.error });
+      return;
+    }
+
+    const prevServeUrl = currentServeUrl;
+    const snap = snapshotCustomState(PROJECT_ROOT, existing.fileName);
+
+    try {
+      const fps = req.body?.fps !== undefined ? Math.max(15, Math.min(60, Number(req.body.fps))) : existing.fps;
+      const width = req.body?.width !== undefined ? Math.max(320, Math.min(3840, Number(req.body.width))) : existing.width;
+      const height = req.body?.height !== undefined ? Math.max(320, Math.min(3840, Number(req.body.height))) : existing.height;
+      const durationInFrames =
+        req.body?.durationInFrames !== undefined
+          ? Math.max(1, Math.round(Number(req.body.durationInFrames)))
+          : req.body?.durationInSeconds !== undefined
+            ? Math.max(1, Math.round(Number(req.body.durationInSeconds) * fps))
+            : existing.durationInFrames;
+
+      const updatedMeta: CustomCompositionMeta = {
+        ...existing,
+        width,
+        height,
+        fps,
+        durationInFrames,
+        defaultProps:
+          req.body?.defaultProps && typeof req.body.defaultProps === "object"
+            ? { ...existing.defaultProps, ...req.body.defaultProps }
+            : existing.defaultProps,
+        description:
+          typeof req.body?.description === "string" ? req.body.description.slice(0, 400) : existing.description,
+        updatedAt: new Date().toISOString(),
+      };
+
+      fs.writeFileSync(filePath, codeCheck.code, "utf-8");
+      const nextRegistry = existingList.map((c) => (c.id === compId ? updatedMeta : c));
+      writeCustomRegistryAndIndex(PROJECT_ROOT, nextRegistry);
+
+      const rebuiltServeUrl = await ensureBundle(true);
+      const comps = await getCompositions(rebuiltServeUrl, { inputProps: updatedMeta.defaultProps });
+      const verified = comps.find((c) => c.id === compId);
+      if (!verified) {
+        throw new Error(`La composición "${compId}" compiló pero no apareció registrada en Remotion.`);
+      }
+
+      const baseUrl = getBaseUrl(req);
+      const studioLinks = buildStudioUrls(baseUrl, verified.id);
+      res.json({
+        status: "ready",
+        patched: true,
+        replacementsApplied: totalReplacements,
+        message: `Composición "${compId}" parcheada quirúrgicamente (${totalReplacements} reemplazo(s)) y recompilada con éxito. Enlace en Remotion Studio: ${studioLinks.studioUrl}`,
+        ...studioLinks,
+        composition: {
+          id: verified.id,
+          width: verified.width,
+          height: verified.height,
+          fps: verified.fps,
+          durationInFrames: verified.durationInFrames,
+          durationInSeconds: Number((verified.durationInFrames / verified.fps).toFixed(2)),
+          defaultProps: verified.defaultProps,
+          description: updatedMeta.description || "",
+          updatedAt: updatedMeta.updatedAt,
+          ...studioLinks,
+        },
+      });
+    } catch (err) {
+      restoreCustomState(PROJECT_ROOT, snap);
+      currentServeUrl = prevServeUrl;
+      serveUrlPromise = prevServeUrl ? Promise.resolve(prevServeUrl) : null;
+      const errMsg = err instanceof Error ? err.message : String(err);
+      console.warn(`[remotion-api] Patch on "${compId}" failed to compile (rolled back):`, errMsg);
+      res.status(400).json({
+        status: "compile_error",
+        rolledBack: true,
+        error: `Error compilando el parche en "${compId}" (se revirtieron los cambios automáticamente): ${errMsg}`,
+      });
+    }
+  });
+}
+
+apiRouter.patch("/compositions/:id", handlePatchCustomComposition);
+apiRouter.post("/compositions/:id/patch", handlePatchCustomComposition);
+apiRouter.post("/compositions/patch", handlePatchCustomComposition);
+
+apiRouter.get("/compositions/:id/source", (req, res) => {
+  const idCheck = validateCompositionId(req.params.id || "");
+  if (!idCheck.ok) {
+    res.status(400).json({ error: idCheck.error });
+    return;
+  }
+  const entry = readCustomRegistry(PROJECT_ROOT).find((c) => c.id === idCheck.id);
+  if (!entry) {
+    res.status(404).json({
+      error: `No existe una composición personalizada con ID "${idCheck.id}".`,
+    });
+    return;
+  }
+  const filePath = path.join(getCustomDir(PROJECT_ROOT), entry.fileName);
+  if (!fs.existsSync(filePath)) {
+    res.status(404).json({ error: `Archivo fuente no encontrado para "${idCheck.id}".` });
+    return;
+  }
+  const code = fs.readFileSync(filePath, "utf-8");
+  res.json({
+    ...entry,
+    durationInSeconds: Number((entry.durationInFrames / entry.fps).toFixed(2)),
+    code,
+  });
+});
+
+apiRouter.delete("/compositions/:id", async (req, res) => {
+  const idCheck = validateCompositionId(req.params.id || "");
+  if (!idCheck.ok) {
+    res.status(400).json({ error: idCheck.error });
+    return;
+  }
+  const compId = idCheck.id;
+
+  await withCustomMutationLock(async () => {
+    const existing = readCustomRegistry(PROJECT_ROOT).find((c) => c.id === compId);
+    if (!existing) {
+      res.status(404).json({
+        error: `No existe una composición personalizada con ID "${compId}".`,
+      });
+      return;
+    }
+
+    const prevServeUrl = currentServeUrl;
+    const snap = snapshotCustomState(PROJECT_ROOT, existing.fileName);
+
+    try {
+      const targetPath = path.join(getCustomDir(PROJECT_ROOT), existing.fileName);
+      if (fs.existsSync(targetPath)) {
+        fs.unlinkSync(targetPath);
+      }
+      const remaining = readCustomRegistry(PROJECT_ROOT).filter((c) => c.id !== compId);
+      writeCustomRegistryAndIndex(PROJECT_ROOT, remaining);
+      await ensureBundle(true);
+      res.json({
+        status: "deleted",
+        id: compId,
+        remainingCustomCompositions: remaining.map((c) => c.id),
+      });
+    } catch (err) {
+      restoreCustomState(PROJECT_ROOT, snap);
+      currentServeUrl = prevServeUrl;
+      serveUrlPromise = prevServeUrl ? Promise.resolve(prevServeUrl) : null;
+      res.status(500).json({
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  });
+});
+
+apiRouter.get("/renders", (req, res) => {
+  const baseUrl = getBaseUrl(req);
+  const list = Array.from(jobs.values())
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    .slice(0, 50)
+    .map((job) => serializeJob(job, baseUrl));
+  res.json({ renders: list });
+});
+
+apiRouter.post("/renders", async (req, res) => {
+  const parsed = renderRequestSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({
+      error: "Invalid request payload",
+      details: parsed.error.flatten(),
+    });
+    return;
+  }
+
+  const data = parsed.data;
+  const baseUrl = getBaseUrl(req);
+  const propsFingerprint = `${data.compositionId}::${data.codec}::${data.draft ? "draft" : "hd"}::${JSON.stringify(data.inputProps || {})}`;
+
+  // Anti-duplicate guard: if an identical composition render is already queued or rendering,
+  // return the existing job instead of stacking duplicate renders in the queue!
+  let job: RenderJob | undefined;
+  let deduplicated = false;
+  for (const existing of jobs.values()) {
+    if (existing.status !== "queued" && existing.status !== "rendering") continue;
+    const existingFp = `${existing.compositionId}::${existing.codec}::${existing.draft ? "draft" : "hd"}::${JSON.stringify(existing.inputProps || {})}`;
+    if (existingFp === propsFingerprint) {
+      job = existing;
+      deduplicated = true;
+      break;
+    }
+  }
+
+  if (!job) {
+    const id = crypto.randomUUID();
+    job = {
+      id,
+      compositionId: data.compositionId,
+      codec: data.codec,
+      imageFormat: data.imageFormat,
+      draft: data.draft,
+      inputProps: data.inputProps,
+      webhookUrl: data.webhookUrl,
+      status: "queued",
+      progress: 0,
+      createdAt: new Date().toISOString(),
+    };
+    job.completionPromise = new Promise<RenderJob>((resolve) => {
+      job!.resolveCompletion = resolve;
+    });
+    jobs.set(id, job);
+    queue.push(id);
+    processQueue();
+  }
+
+  // Safe capped synchronous wait (max 45s) so long renders NEVER trigger 5-minute Nginx/proxy timeouts!
+  if (data.wait && job.completionPromise) {
+    const rawMaxWait = Number(req.body?.maxWaitSec ?? 45);
+    const waitMs = Math.min(50_000, Math.max(5_000, Number.isFinite(rawMaxWait) ? Math.round(rawMaxWait * 1000) : 45_000));
+    await Promise.race([
+      job.completionPromise,
+      new Promise((resolve) => setTimeout(resolve, waitMs)),
+    ]);
+
+    if (job.status === "completed") {
+      res.status(200).json({
+        ...serializeJob(job, baseUrl),
+        ...(deduplicated ? { deduplicated: true } : {}),
+      });
+      return;
+    }
+    if (job.status === "failed" || job.status === "cancelled") {
+      res.status(500).json(serializeJob(job, baseUrl));
+      return;
+    }
+
+    // Still rendering smoothly after 45s — return 202 OK so the agent polls GET /renders/:jobId?waitSec=20 instead of retrying POST /renders!
+    res.status(202).json({
+      ...serializeJob(job, baseUrl),
+      ...(deduplicated ? { deduplicated: true } : {}),
+      stillRendering: true,
+      nextAction: `El render sigue avanzando normalmente (${Math.round(job.progress * 100)}%). NO vuelvas a llamar POST /renders. Consulta rpcMethod: 'status' con jobId: "${job.id}" (espera 20s por consulta) hasta que status sea 'completed'.`,
+    });
+    return;
+  }
+
+  res.status(202).json({
+    ...serializeJob(job, baseUrl),
+    ...(deduplicated
+      ? {
+          deduplicated: true,
+          note: "Ya existía un render idéntico en curso; se devolvió el jobId activo sin crear duplicados.",
+        }
+      : {}),
+  });
+});
+
+apiRouter.post("/renders/draft", (req, res, next) => {
+  req.body = { ...(req.body || {}), draft: true, wait: req.body?.wait ?? true };
+  req.url = "/renders";
+  apiRouter(req, res, next);
+});
+
+apiRouter.get("/renders/:jobId", async (req, res) => {
+  const job = jobs.get(req.params.jobId);
+  if (!job) {
+    res.status(404).json({ error: "Render job not found" });
+    return;
+  }
+
+  const waitSecRaw = Number(req.query.waitSec ?? req.query.wait ?? 0);
+  if (
+    Number.isFinite(waitSecRaw) &&
+    waitSecRaw > 0 &&
+    (job.status === "queued" || job.status === "rendering") &&
+    job.completionPromise
+  ) {
+    const waitMs = Math.min(25_000, Math.max(1_000, Math.round(waitSecRaw * 1000)));
+    await Promise.race([
+      job.completionPromise,
+      new Promise((resolve) => setTimeout(resolve, waitMs)),
+    ]);
+  }
+
+  res.json(serializeJob(job, getBaseUrl(req)));
+});
+
+apiRouter.delete("/renders/:jobId", (req, res) => {
+  const job = jobs.get(req.params.jobId);
+  if (!job) {
+    res.status(404).json({ error: "Render job not found" });
+    return;
+  }
+
+  if (job.status === "queued") {
+    const idx = queue.indexOf(job.id);
+    if (idx >= 0) {
+      queue.splice(idx, 1);
+    }
+    job.status = "cancelled";
+    job.finishedAt = new Date().toISOString();
+    job.resolveCompletion?.(job);
+    res.json({ status: "cancelled", id: job.id });
+    return;
+  }
+
+  if (job.status === "rendering" && job.cancel) {
+    job.status = "cancelled";
+    job.finishedAt = new Date().toISOString();
+    job.cancel();
+    res.json({ status: "cancelled", id: job.id });
+    return;
+  }
+
+  if (job.outputPath && fs.existsSync(job.outputPath)) {
+    fs.unlinkSync(job.outputPath);
+  }
+  jobs.delete(job.id);
+  res.json({ status: "deleted", id: job.id });
+});
+
+apiRouter.post("/stills", async (req, res) => {
+  const parsed = stillRequestSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({
+      error: "Invalid request payload",
+      details: parsed.error.flatten(),
+    });
+    return;
+  }
+
+  const data = parsed.data;
+  const baseUrl = getBaseUrl(req);
+  const targetFrames = data.frames && data.frames.length > 0 ? data.frames : [data.frame];
+  const ext = data.imageFormat === "png" ? "png" : "jpg";
+  const mime = data.imageFormat === "png" ? "image/png" : "image/jpeg";
+
+  try {
+    const serveUrl = await ensureBundle();
+    const composition = await selectComposition({
+      serveUrl,
+      id: data.compositionId,
+      inputProps: data.inputProps,
+    });
+
+    const renderedStills: Array<Record<string, unknown>> = [];
+    for (const rawFrame of targetFrames) {
+      const clampedFrame = Math.min(Math.max(0, rawFrame), Math.max(0, composition.durationInFrames - 1));
+      const id = crypto.randomUUID();
+      const fileName = `${id}.${ext}`;
+      const outputPath = path.join(STILLS_DIR, fileName);
+
+      await renderStill({
+        composition,
+        serveUrl,
+        output: outputPath,
+        frame: clampedFrame,
+        imageFormat: data.imageFormat,
+        scale: data.scale,
+        jpegQuality: data.imageFormat === "jpeg" ? data.jpegQuality : undefined,
+        inputProps: data.inputProps,
+      });
+
+      const stat = fs.statSync(outputPath);
+      const item: Record<string, unknown> = {
+        id,
+        compositionId: data.compositionId,
+        frame: clampedFrame,
+        durationInFrames: composition.durationInFrames,
+        width: Math.round(composition.width * data.scale),
+        height: Math.round(composition.height * data.scale),
+        imageFormat: data.imageFormat,
+        fileSizeBytes: stat.size,
+        downloadUrl: `${baseUrl}/stills/${fileName}`,
+        outputPath,
+      };
+
+      if (data.returnBase64) {
+        item.base64 = `data:${mime};base64,${fs.readFileSync(outputPath).toString("base64")}`;
+      }
+      renderedStills.push(item);
+    }
+
+    if (renderedStills.length === 1 && !data.frames) {
+      res.json(renderedStills[0]);
+      return;
+    }
+
+    res.json({
+      compositionId: data.compositionId,
+      durationInFrames: composition.durationInFrames,
+      fps: composition.fps,
+      width: composition.width,
+      height: composition.height,
+      count: renderedStills.length,
+      stills: renderedStills,
+    });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+});
+
+async function handleTimelineVisualAudit(req: Request, res: Response) {
+  try {
+    const body = req.body || {};
+    const compositionId = String(
+      req.params.id || body.compositionId || body.composition || body.id || "",
+    ).trim();
+    if (!compositionId) {
+      res.status(400).json({
+        error: "Debes indicar 'composition' (o 'compositionId') para ejecutar la auditoría visual de la línea de tiempo.",
+      });
+      return;
+    }
+
+    const serveUrl = await ensureBundle();
+    const baseUrl = getBaseUrl(req);
+    const customEntry = readCustomRegistry(PROJECT_ROOT).find((c) => c.id === compositionId);
+    const tsxSourcePath = customEntry
+      ? path.join(getCustomDir(PROJECT_ROOT), customEntry.fileName)
+      : undefined;
+
+    const rawMode = String(body.mode || "hybrid").trim().toLowerCase();
+    const mode: "hybrid" | "uniform" | "scenes" | "explicit" =
+      rawMode === "uniform" || rawMode === "scenes" || rawMode === "explicit"
+        ? rawMode
+        : "hybrid";
+
+    const result = await executeTimelineVisualAudit({
+      serveUrl,
+      compositionId,
+      inputProps: body.inputProps && typeof body.inputProps === "object" ? body.inputProps : undefined,
+      stillsDir: STILLS_DIR,
+      baseUrl,
+      tsxSourcePath,
+      mode,
+      startSec: body.startSec !== undefined ? Number(body.startSec) : undefined,
+      endSec: body.endSec !== undefined ? Number(body.endSec) : undefined,
+      intervalSec:
+        body.intervalSec !== undefined
+          ? Number(body.intervalSec)
+          : body.everyNSeconds !== undefined
+            ? Number(body.everyNSeconds)
+            : undefined,
+      frames: Array.isArray(body.frames) ? body.frames.map(Number) : undefined,
+      timestampsSec: Array.isArray(body.timestampsSec) ? body.timestampsSec.map(Number) : undefined,
+      cols: body.cols !== undefined ? Number(body.cols) : undefined,
+      rows: body.rows !== undefined ? Number(body.rows) : undefined,
+      page: body.page !== undefined ? Number(body.page) : undefined,
+      maxSheets: body.maxSheets !== undefined ? Number(body.maxSheets) : undefined,
+      concurrency: body.concurrency !== undefined ? Number(body.concurrency) : undefined,
+      returnBase64: body.returnBase64 !== false,
+    });
+
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+}
+
+apiRouter.post("/audit-timeline", handleTimelineVisualAudit);
+apiRouter.post("/compositions/:id/audit-timeline", handleTimelineVisualAudit);
+
+// Graphic Design Studio Endpoints: full-res PNG/JPG/WebP still, multi-slide carousel & local background removal
+async function handleRenderGraphicDesign(req: Request, res: Response) {
+  try {
+    const body = req.body || {};
+    const compositionId = String(
+      req.params.id || body.compositionId || body.composition || body.id || "",
+    ).trim();
+    if (!compositionId) {
+      res.status(400).json({ error: "Debes indicar 'composition' (o 'compositionId') para renderizar el diseño gráfico." });
+      return;
+    }
+    const serveUrl = await ensureBundle();
+    const baseUrl = getBaseUrl(req);
+    const fmtRaw = String(body.imageFormat || body.format || "png").toLowerCase();
+    const imageFormat: "png" | "jpeg" | "webp" =
+      fmtRaw === "jpeg" || fmtRaw === "jpg" ? "jpeg" : fmtRaw === "webp" ? "webp" : "png";
+
+    const customEntry = readCustomRegistry(PROJECT_ROOT).find((c) => c.id === compositionId);
+    const tsxSourcePath = customEntry ? path.join(getCustomDir(PROJECT_ROOT), customEntry.fileName) : undefined;
+
+    const result = await renderGraphicDesign({
+      serveUrl,
+      compositionId,
+      tsxSourcePath,
+      inputProps: body.inputProps && typeof body.inputProps === "object" ? body.inputProps : {},
+      frame: body.frame !== undefined ? Number(body.frame) : 0,
+      imageFormat,
+      jpegQuality: body.jpegQuality !== undefined ? Number(body.jpegQuality) : 94,
+      scale: body.scale !== undefined ? Math.min(2, Math.max(0.25, Number(body.scale))) : 1,
+      fileName: typeof body.fileName === "string" ? body.fileName : undefined,
+      preset: typeof body.preset === "string" ? body.preset : undefined,
+      thumbnailLegibilityCheck:
+        body.thumbnailLegibilityCheck !== undefined ? Boolean(body.thumbnailLegibilityCheck) : undefined,
+      returnBase64: body.returnBase64 !== false,
+      designsDir: DESIGNS_DIR,
+      baseUrl,
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+}
+
+apiRouter.post("/design/render", handleRenderGraphicDesign);
+apiRouter.post("/design/still", handleRenderGraphicDesign);
+apiRouter.post("/compositions/:id/design", handleRenderGraphicDesign);
+
+apiRouter.post("/design/audit", async (req, res) => {
+  try {
+    const body = req.body || {};
+    const compositionId = String(body.compositionId || body.composition || body.id || "").trim();
+    const fileName = typeof body.fileName === "string" ? path.basename(body.fileName) : "";
+    const urlStr = typeof body.url === "string" ? body.url : "";
+    const customEntry = compositionId ? readCustomRegistry(PROJECT_ROOT).find((c) => c.id === compositionId) : undefined;
+    const tsxSourcePath = customEntry ? path.join(getCustomDir(PROJECT_ROOT), customEntry.fileName) : undefined;
+
+    let targetPath = "";
+    if (fileName && fs.existsSync(path.join(DESIGNS_DIR, fileName))) {
+      targetPath = path.join(DESIGNS_DIR, fileName);
+    } else if (urlStr) {
+      const m = urlStr.match(/\/media\/designs\/([^/?#]+)$/i);
+      if (m) {
+        const candidate = path.join(DESIGNS_DIR, path.basename(decodeURIComponent(m[1])));
+        if (fs.existsSync(candidate)) targetPath = candidate;
+      }
+    }
+
+    if (!targetPath) {
+      if (!compositionId) {
+        res.status(400).json({ error: "Indica 'composition' (o 'fileName'/'url' de un diseño) para ejecutar audit_design." });
+        return;
+      }
+      const serveUrl = await ensureBundle();
+      const baseUrl = getBaseUrl(req);
+      const rendered = await renderGraphicDesign({
+        serveUrl,
+        compositionId,
+        tsxSourcePath,
+        frame: body.frame !== undefined ? Number(body.frame) : 0,
+        imageFormat: "png",
+        scale: 1,
+        thumbnailLegibilityCheck: body.isThumbnail !== false,
+        returnBase64: body.returnBase64 !== false,
+        designsDir: DESIGNS_DIR,
+        baseUrl,
+      });
+      res.json(rendered);
+      return;
+    }
+
+    const report = await auditDesignImage({
+      imagePath: targetPath,
+      tsxSourcePath,
+      isThumbnail: body.isThumbnail !== false,
+    });
+    res.json({ ok: true, compositionId: compositionId || undefined, fileName: path.basename(targetPath), designAudit: report });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+apiRouter.get("/ai-backgrounds", async (req, res) => {
+  try {
+    const category = typeof req.query.category === "string" ? req.query.category : undefined;
+    const localItems = await listLocalAiBackgrounds({
+      mediaDir: MEDIA_DIR,
+      baseUrl: getBaseUrl(req),
+      category,
+    });
+    res.json({
+      ok: true,
+      vaultDir: getAiBackgroundsDir(MEDIA_DIR),
+      localCount: localItems.length,
+      categories: AI_BACKGROUND_CATEGORIES.map((c) => ({ id: c.id, label: c.label, idealFor: c.idealFor, defaultTint: c.defaultTint })),
+      backgrounds: localItems,
+    });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+apiRouter.get("/ai-backgrounds/search", async (req, res) => {
+  try {
+    const category = typeof req.query.category === "string" ? req.query.category : undefined;
+    const query = typeof req.query.q === "string" ? req.query.q : typeof req.query.query === "string" ? req.query.query : undefined;
+    const sourceRaw = String(req.query.source || "all").toLowerCase();
+    const source: "all" | "local_vault" | "pixabay_ai" | "wallhaven_ai" =
+      sourceRaw === "local_vault" || sourceRaw === "pixabay_ai" || sourceRaw === "wallhaven_ai" ? sourceRaw : "all";
+    const limit = req.query.limit !== undefined ? Number(req.query.limit) : 9;
+    const result = await searchAiBackgroundBank({
+      category,
+      query,
+      source,
+      limit,
+      mediaDir: MEDIA_DIR,
+      baseUrl: getBaseUrl(req),
+      returnContactSheet: req.query.returnContactSheet !== "false",
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+apiRouter.post("/ai-backgrounds/select", async (req, res) => {
+  try {
+    const body = req.body || {};
+    const sourceRaw = String(body.source || "all").toLowerCase();
+    const source: "all" | "local_vault" | "pixabay_ai" | "wallhaven_ai" =
+      sourceRaw === "local_vault" || sourceRaw === "pixabay_ai" || sourceRaw === "wallhaven_ai" ? sourceRaw : "all";
+    const result = await selectAiBackground({
+      category: typeof body.category === "string" ? body.category : undefined,
+      query: typeof body.query === "string" ? body.query : typeof body.q === "string" ? body.q : undefined,
+      url: typeof body.url === "string" ? body.url : undefined,
+      source,
+      pickIndex: body.pickIndex !== undefined ? Number(body.pickIndex) : body.index !== undefined ? Number(body.index) : 1,
+      mediaDir: MEDIA_DIR,
+      baseUrl: getBaseUrl(req),
+      returnBase64: body.returnBase64 !== false,
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+apiRouter.post("/ai-backgrounds/import", async (req, res) => {
+  try {
+    const body = req.body || {};
+    const result = await importAiBackgroundToVault({
+      base64: typeof body.base64 === "string" ? body.base64 : typeof body.imageBase64 === "string" ? body.imageBase64 : typeof body.dataUrl === "string" ? body.dataUrl : undefined,
+      url: typeof body.url === "string" ? body.url : undefined,
+      localPath: typeof body.localPath === "string" ? body.localPath : undefined,
+      category: typeof body.category === "string" ? body.category : undefined,
+      title: typeof body.title === "string" ? body.title : typeof body.name === "string" ? body.name : undefined,
+      tags: typeof body.tags === "string" ? body.tags : undefined,
+      mediaDir: MEDIA_DIR,
+      baseUrl: getBaseUrl(req),
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+apiRouter.get("/design/templates", (_req, res) => {
+  res.json({
+    ok: true,
+    count: DESIGN_TEMPLATES_CATALOG.length,
+    templates: DESIGN_TEMPLATES_CATALOG,
+  });
+});
+
+apiRouter.post("/design/compose", async (req, res) => {
+  try {
+    const body = req.body || {};
+    const templateRaw = String(body.template || body.style || body.archetype || "podcast_hero_quote")
+      .trim()
+      .toLowerCase();
+    const validIds = new Set(DESIGN_TEMPLATES_CATALOG.map((t) => t.id));
+    if (!validIds.has(templateRaw as DesignTemplateId)) {
+      res.status(400).json({
+        error: `Template '${templateRaw}' no reconocido. Usa uno de: ${Array.from(validIds).join(", ")}`,
+        availableTemplates: DESIGN_TEMPLATES_CATALOG,
+      });
+      return;
+    }
+
+    const recipe: ComposeDesignRecipe = {
+      id: String(body.id || body.designId || body.compositionId || body.composition || "").trim(),
+      template: templateRaw as DesignTemplateId,
+      width: body.width !== undefined ? Number(body.width) : 1280,
+      height: body.height !== undefined ? Number(body.height) : 720,
+      prefixText: typeof body.prefixText === "string" ? body.prefixText : undefined,
+      brandName: typeof body.brandName === "string" ? body.brandName : undefined,
+      headline: typeof body.headline === "string" ? body.headline : undefined,
+      topLine: typeof body.topLine === "string" ? body.topLine : undefined,
+      mainStat: typeof body.mainStat === "string" ? body.mainStat : undefined,
+      highlightPill: typeof body.highlightPill === "string" ? body.highlightPill : undefined,
+      bottomHook: typeof body.bottomHook === "string" ? body.bottomHook : undefined,
+      brandBadge: typeof body.brandBadge === "string" ? body.brandBadge : undefined,
+      subBadge: typeof body.subBadge === "string" ? body.subBadge : undefined,
+      footerPrefix: typeof body.footerPrefix === "string" ? body.footerPrefix : undefined,
+      footerBrand: typeof body.footerBrand === "string" ? body.footerBrand : undefined,
+      statText: typeof body.statText === "string" ? body.statText : undefined,
+      trend: body.trend === "down" ? "down" : body.trend === "up" ? "up" : undefined,
+      leftLabel: typeof body.leftLabel === "string" ? body.leftLabel : undefined,
+      rightLabel: typeof body.rightLabel === "string" ? body.rightLabel : undefined,
+      centerBadgeText: typeof body.centerBadgeText === "string" ? body.centerBadgeText : undefined,
+      background: body.background ?? body.backgroundImage,
+      rightBackground: body.rightBackground ?? body.rightBackgroundImage,
+      aiBackgroundCategory: typeof body.aiBackgroundCategory === "string" ? body.aiBackgroundCategory : typeof body.backgroundCategory === "string" ? body.backgroundCategory : undefined,
+      aiBackgroundQuery: typeof body.aiBackgroundQuery === "string" ? body.aiBackgroundQuery : undefined,
+      buildingImage: body.buildingImage ?? body.building,
+      subject: body.subject ?? body.subjectImage,
+      leftSubject: body.leftSubject ?? body.leftSubjectImage,
+      rightSubject: body.rightSubject ?? body.rightSubjectImage,
+      logo: body.logo ?? body.logoImage,
+      productImage: body.productImage ?? body.product,
+      propImage: body.propImage ?? body.prop,
+      photos: Array.isArray(body.photos) ? body.photos : undefined,
+      accentColor: typeof body.accentColor === "string" ? body.accentColor : undefined,
+      highlightColor: typeof body.highlightColor === "string" ? body.highlightColor : undefined,
+      footerBrandColor: typeof body.footerBrandColor === "string" ? body.footerBrandColor : undefined,
+      leftColor: typeof body.leftColor === "string" ? body.leftColor : undefined,
+      rightColor: typeof body.rightColor === "string" ? body.rightColor : undefined,
+      tone:
+        body.tone === "warm_sepia" || body.tone === "cinematic_warm" || body.tone === "noir" || body.tone === "natural"
+          ? body.tone
+          : undefined,
+      font: typeof body.font === "string" ? body.font : undefined,
+      leftScale: body.leftScale !== undefined ? Number(body.leftScale) : undefined,
+      rightScale: body.rightScale !== undefined ? Number(body.rightScale) : undefined,
+      subjectScale: body.subjectScale !== undefined ? Number(body.subjectScale) : body.zoom !== undefined ? Number(body.zoom) : undefined,
+      leftOffsetX: body.leftOffsetX !== undefined ? Number(body.leftOffsetX) : undefined,
+      rightOffsetX: body.rightOffsetX !== undefined ? Number(body.rightOffsetX) : undefined,
+      leftOffsetY: body.leftOffsetY !== undefined ? Number(body.leftOffsetY) : undefined,
+      rightOffsetY: body.rightOffsetY !== undefined ? Number(body.rightOffsetY) : undefined,
+      subjectOffsetX: body.subjectOffsetX !== undefined ? Number(body.subjectOffsetX) : undefined,
+      subjectOffsetY: body.subjectOffsetY !== undefined ? Number(body.subjectOffsetY) : undefined,
+      textScale: body.textScale !== undefined ? Number(body.textScale) : undefined,
+      tintColor: typeof body.tintColor === "string" ? body.tintColor : undefined,
+      backgroundBrightness:
+        typeof body.backgroundBrightness === "number"
+          ? body.backgroundBrightness
+          : body.backgroundBrightness === "brighter" || body.backgroundBrightness === "darker" || body.backgroundBrightness === "normal"
+            ? body.backgroundBrightness
+            : undefined,
+      backgroundBlur: body.backgroundBlur !== undefined ? Number(body.backgroundBlur) : body.blur !== undefined ? Number(body.blur) : undefined,
+      variants: Boolean(body.variants),
+      imageFormat: body.imageFormat === "jpeg" || body.imageFormat === "webp" ? body.imageFormat : "png",
+    };
+
+    const result = await composeDesign({
+      recipe,
+      projectRoot: PROJECT_ROOT,
+      mediaDir: MEDIA_DIR,
+      cutoutsDir: CUTOUTS_DIR,
+      designsDir: DESIGNS_DIR,
+      baseUrl: getBaseUrl(req),
+      ensureBundle,
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+apiRouter.post("/design/refine", async (req, res) => {
+  try {
+    const body = req.body || {};
+    const designId = String(body.designId || body.id || body.compositionId || body.composition || "").trim();
+    if (!designId) {
+      res.status(400).json({ error: "Debes indicar 'designId' (el ID devuelto por 'compose_design') para refinar el diseño." });
+      return;
+    }
+
+    const changes: Record<string, unknown> = { ...body };
+    delete changes.designId;
+    delete changes.id;
+    delete changes.compositionId;
+    delete changes.composition;
+    if (body.backgroundImage !== undefined && body.background === undefined) changes.background = body.backgroundImage;
+    if (body.rightBackgroundImage !== undefined && body.rightBackground === undefined) changes.rightBackground = body.rightBackgroundImage;
+    if (body.leftSubjectImage !== undefined && body.leftSubject === undefined) changes.leftSubject = body.leftSubjectImage;
+    if (body.rightSubjectImage !== undefined && body.rightSubject === undefined) changes.rightSubject = body.rightSubjectImage;
+    if (body.subjectImage !== undefined && body.subject === undefined) changes.subject = body.subjectImage;
+    if (body.logoImage !== undefined && body.logo === undefined) changes.logo = body.logoImage;
+
+    const result = await refineDesign({
+      designId,
+      changes: changes as Partial<ComposeDesignRecipe> & { swapSubjects?: boolean },
+      projectRoot: PROJECT_ROOT,
+      mediaDir: MEDIA_DIR,
+      cutoutsDir: CUTOUTS_DIR,
+      designsDir: DESIGNS_DIR,
+      baseUrl: getBaseUrl(req),
+      ensureBundle,
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+apiRouter.post("/design/carousel", async (req, res) => {
+  try {
+    const body = req.body || {};
+    const compositionId = String(body.compositionId || body.composition || body.id || "").trim();
+    if (!compositionId) {
+      res.status(400).json({ error: "Debes indicar 'composition' (o 'compositionId') para exportar el carrusel." });
+      return;
+    }
+    const serveUrl = await ensureBundle();
+    const baseUrl = getBaseUrl(req);
+    const fmtRaw = String(body.imageFormat || body.format || "png").toLowerCase();
+    const imageFormat: "png" | "jpeg" | "webp" =
+      fmtRaw === "jpeg" || fmtRaw === "jpg" ? "jpeg" : fmtRaw === "webp" ? "webp" : "png";
+
+    const result = await renderGraphicCarousel({
+      serveUrl,
+      compositionId,
+      inputProps: body.inputProps && typeof body.inputProps === "object" ? body.inputProps : {},
+      frames: Array.isArray(body.frames) ? body.frames.map(Number) : undefined,
+      slideCount: body.slideCount !== undefined ? Number(body.slideCount) : body.slides !== undefined ? Number(body.slides) : undefined,
+      imageFormat,
+      jpegQuality: body.jpegQuality !== undefined ? Number(body.jpegQuality) : 94,
+      scale: body.scale !== undefined ? Math.min(2, Math.max(0.25, Number(body.scale))) : 1,
+      filePrefix: typeof body.filePrefix === "string" ? body.filePrefix : typeof body.fileName === "string" ? body.fileName : undefined,
+      returnBase64: body.returnBase64 !== false,
+      designsDir: DESIGNS_DIR,
+      baseUrl,
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+apiRouter.post("/image/upscale", async (req, res) => {
+  try {
+    const body = req.body || {};
+    const scaleRaw = Number(body.scale ?? 2);
+    const scale: UpscaleScale = scaleRaw >= 4 ? 4 : 2;
+    const modeRaw = String(body.mode || body.style || "auto").toLowerCase();
+    const mode: UpscaleMode =
+      modeRaw === "photo" || modeRaw === "art" || modeRaw === "logo" ? modeRaw : "auto";
+    const noiseRaw = body.noise !== undefined ? Number(body.noise) : body.denoise !== undefined ? Number(body.denoise) : 1;
+    const noise: UpscaleNoiseLevel =
+      noiseRaw <= 0 ? 0 : noiseRaw >= 3 ? 3 : noiseRaw >= 2 ? 2 : 1;
+    const sharpen = body.sharpen !== undefined ? Number(body.sharpen) : 0.25;
+    const modelsDir = path.join(PROJECT_ROOT, "models", "waifu2x");
+
+    const result = await upscaleImageFile({
+      base64: typeof body.base64 === "string" ? body.base64 : typeof body.imageBase64 === "string" ? body.imageBase64 : typeof body.dataUrl === "string" ? body.dataUrl : undefined,
+      url: typeof body.url === "string" ? body.url : typeof body.imageUrl === "string" ? body.imageUrl : undefined,
+      localPath: typeof body.localPath === "string" ? body.localPath : undefined,
+      mediaFileName: typeof body.mediaFileName === "string" ? body.mediaFileName : typeof body.sourceFileName === "string" ? body.sourceFileName : undefined,
+      fileName: typeof body.fileName === "string" ? body.fileName : undefined,
+      scale,
+      mode,
+      noise,
+      sharpen,
+      preserveAlpha: body.preserveAlpha !== false,
+      returnBase64: body.returnBase64 !== false,
+      mediaDir: MEDIA_DIR,
+      modelsDir,
+      baseUrl: getBaseUrl(req),
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+apiRouter.post("/image/remove-bg", async (req, res) => {
+  try {
+    const body = req.body || {};
+    const baseUrl = getBaseUrl(req);
+    const result = await removeImageBackground({
+      base64: typeof body.base64 === "string" ? body.base64 : typeof body.imageBase64 === "string" ? body.imageBase64 : typeof body.dataUrl === "string" ? body.dataUrl : undefined,
+      url: typeof body.url === "string" ? body.url : typeof body.imageUrl === "string" ? body.imageUrl : undefined,
+      localPath: typeof body.localPath === "string" ? body.localPath : undefined,
+      mediaFileName: typeof body.mediaFileName === "string" ? body.mediaFileName : typeof body.sourceFileName === "string" ? body.sourceFileName : undefined,
+      fileName: typeof body.fileName === "string" ? body.fileName : undefined,
+      trimTransparent: body.trimTransparent !== false,
+      returnBase64: body.returnBase64 !== false,
+      mediaDir: MEDIA_DIR,
+      cutoutsDir: CUTOUTS_DIR,
+      baseUrl,
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+apiRouter.post("/image/enhance-subject", async (req, res) => {
+  try {
+    const body = req.body || {};
+    const baseUrl = getBaseUrl(req);
+    const rimSideRaw = String(body.rimSide || "both").toLowerCase();
+    const rimSide: "left" | "right" | "both" | "top" =
+      rimSideRaw === "left" || rimSideRaw === "right" || rimSideRaw === "top" ? rimSideRaw : "both";
+    const toneRaw = String(body.tone || "natural").toLowerCase();
+    const tone: "natural" | "warm_sepia" | "cinematic_warm" | "noir" =
+      toneRaw === "warm_sepia" || toneRaw === "cinematic_warm" || toneRaw === "noir" ? toneRaw : "natural";
+    const framingRaw = String(body.framing || "bust").toLowerCase();
+    const framing: "bust" | "head_shoulders" | "full" | "original" =
+      framingRaw === "head_shoulders" || framingRaw === "full" || framingRaw === "original" ? framingRaw : "bust";
+    const result = await enhanceSubjectPhoto({
+      base64: typeof body.base64 === "string" ? body.base64 : typeof body.imageBase64 === "string" ? body.imageBase64 : typeof body.dataUrl === "string" ? body.dataUrl : undefined,
+      url: typeof body.url === "string" ? body.url : typeof body.imageUrl === "string" ? body.imageUrl : undefined,
+      localPath: typeof body.localPath === "string" ? body.localPath : undefined,
+      mediaFileName: typeof body.mediaFileName === "string" ? body.mediaFileName : typeof body.sourceFileName === "string" ? body.sourceFileName : undefined,
+      fileName: typeof body.fileName === "string" ? body.fileName : undefined,
+      removeBg: body.removeBg !== false,
+      framing,
+      clarity: body.clarity !== undefined ? Number(body.clarity) : 0.7,
+      tone,
+      rimColor: typeof body.rimColor === "string" ? body.rimColor : "#facc15",
+      rimSide,
+      rimStrength: body.rimStrength !== undefined ? Number(body.rimStrength) : 0.45,
+      returnBase64: body.returnBase64 !== false,
+      mediaDir: MEDIA_DIR,
+      cutoutsDir: CUTOUTS_DIR,
+      baseUrl,
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+apiRouter.post("/image/prepare-background", async (req, res) => {
+  try {
+    const body = req.body || {};
+    const baseUrl = getBaseUrl(req);
+    const grade = String(body.grade || "clean_cinema").toLowerCase() as PhotoGradePreset;
+    const sideRaw = String(body.textSafeSide || "left").toLowerCase();
+    const textSafeSide: "left" | "right" | "bottom" | "top" | "none" =
+      sideRaw === "right" || sideRaw === "bottom" || sideRaw === "top" || sideRaw === "none" ? sideRaw : "left";
+    const result = await preparePhotoBackground({
+      base64: typeof body.base64 === "string" ? body.base64 : typeof body.imageBase64 === "string" ? body.imageBase64 : typeof body.dataUrl === "string" ? body.dataUrl : undefined,
+      url: typeof body.url === "string" ? body.url : typeof body.imageUrl === "string" ? body.imageUrl : undefined,
+      localPath: typeof body.localPath === "string" ? body.localPath : undefined,
+      mediaFileName: typeof body.mediaFileName === "string" ? body.mediaFileName : typeof body.sourceFileName === "string" ? body.sourceFileName : undefined,
+      fileName: typeof body.fileName === "string" ? body.fileName : undefined,
+      width: body.width !== undefined ? Number(body.width) : 1280,
+      height: body.height !== undefined ? Number(body.height) : 720,
+      blurPx: body.blurPx !== undefined ? Number(body.blurPx) : 3,
+      grade,
+      tintColor: typeof body.tintColor === "string" ? body.tintColor : undefined,
+      textSafeSide,
+      darkness: body.darkness !== undefined ? Number(body.darkness) : 0.42,
+      returnBase64: body.returnBase64 !== false,
+      mediaDir: MEDIA_DIR,
+      designsDir: DESIGNS_DIR,
+      baseUrl,
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+apiRouter.post("/image/palette", async (req, res) => {
+  try {
+    const body = req.body || {};
+    const result = await extractImagePalette({
+      base64: typeof body.base64 === "string" ? body.base64 : typeof body.imageBase64 === "string" ? body.imageBase64 : typeof body.dataUrl === "string" ? body.dataUrl : undefined,
+      url: typeof body.url === "string" ? body.url : typeof body.imageUrl === "string" ? body.imageUrl : undefined,
+      localPath: typeof body.localPath === "string" ? body.localPath : undefined,
+      mediaFileName: typeof body.mediaFileName === "string" ? body.mediaFileName : typeof body.sourceFileName === "string" ? body.sourceFileName : undefined,
+      mediaDir: MEDIA_DIR,
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+apiRouter.post("/design/thumbnail-variants", async (req, res) => {
+  try {
+    const body = req.body || {};
+    const compositionId = String(body.compositionId || body.composition || body.id || "").trim();
+    if (!compositionId) {
+      res.status(400).json({ error: "Debes indicar 'composition' (o 'compositionId') para generar las variantes A/B/C de miniatura." });
+      return;
+    }
+    const serveUrl = await ensureBundle();
+    const baseUrl = getBaseUrl(req);
+    const fmtRaw = String(body.imageFormat || body.format || "png").toLowerCase();
+    const imageFormat: "png" | "jpeg" = fmtRaw === "jpeg" || fmtRaw === "jpg" ? "jpeg" : "png";
+    const customEntry = readCustomRegistry(PROJECT_ROOT).find((c) => c.id === compositionId);
+    const tsxSourcePath = customEntry ? path.join(getCustomDir(PROJECT_ROOT), customEntry.fileName) : undefined;
+    const result = await renderThumbnailVariants({
+      serveUrl,
+      compositionId,
+      tsxSourcePath,
+      inputProps: body.inputProps && typeof body.inputProps === "object" ? body.inputProps : {},
+      frames: Array.isArray(body.frames) ? body.frames.map(Number) : undefined,
+      variantLabels: Array.isArray(body.variantLabels) ? body.variantLabels.map(String) : undefined,
+      imageFormat,
+      scale: body.scale !== undefined ? Math.min(2, Math.max(0.25, Number(body.scale))) : 1,
+      filePrefix: typeof body.filePrefix === "string" ? body.filePrefix : typeof body.fileName === "string" ? body.fileName : undefined,
+      returnBase64: body.returnBase64 !== false,
+      designsDir: DESIGNS_DIR,
+      baseUrl,
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+apiRouter.get("/media", async (req, res) => {
+  try {
+    fs.mkdirSync(MEDIA_DIR, { recursive: true });
+    const baseUrl = getBaseUrl(req);
+    const names = fs.readdirSync(MEDIA_DIR).filter((n) => !n.startsWith("."));
+    const files = await Promise.all(
+      names.map(async (name) => {
+        const fullPath = path.join(MEDIA_DIR, name);
+        const st = fs.statSync(fullPath);
+        if (!st.isFile()) return null;
+        const ext = path.extname(name).toLowerCase();
+        const meta = await probeMediaMetadata(fullPath);
+        return {
+          fileName: name,
+          sizeBytes: st.size,
+          mimeType: MEDIA_MIME_BY_EXT[ext] || "application/octet-stream",
+          url: `${baseUrl}/media/${encodeURIComponent(name)}`,
+          localPath: fullPath,
+          modifiedAt: st.mtime.toISOString(),
+          ...meta,
+        };
+      }),
+    );
+    res.json({
+      mediaDir: MEDIA_DIR,
+      files: files
+        .filter((f): f is NonNullable<typeof f> => Boolean(f))
+        .sort((a, b) => b.modifiedAt.localeCompare(a.modifiedAt)),
+    });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+});
+
+apiRouter.post("/media/import", async (req, res) => {
+  try {
+    const { url, localPath, driveFileId, fileName, authHeader, base64, imageBase64, dataUrl, mimeType } = req.body || {};
+    const rawB64Input = base64 || imageBase64 || dataUrl;
+    if (!url && !localPath && !driveFileId && !rawB64Input) {
+      res.status(400).json({
+        error: "Debes proporcionar 'localPath', 'url', 'driveFileId' o 'base64' para importar un archivo multimedia.",
+      });
+      return;
+    }
+
+    fs.mkdirSync(MEDIA_DIR, { recursive: true });
+    const inferredExtFromMime = (() => {
+      const m = String(mimeType || (typeof rawB64Input === "string" ? rawB64Input.match(/^data:([^;]+);/i)?.[1] : "") || "").toLowerCase();
+      if (m.includes("png")) return ".png";
+      if (m.includes("jpeg") || m.includes("jpg")) return ".jpg";
+      if (m.includes("webp")) return ".webp";
+      if (m.includes("gif")) return ".gif";
+      if (m.includes("mpeg") || m.includes("mp3")) return ".mp3";
+      if (m.includes("wav")) return ".wav";
+      return rawB64Input ? ".png" : ".mp4";
+    })();
+    const rawName = String(
+      fileName ||
+        (localPath ? path.basename(String(localPath)) : "") ||
+        (url ? path.basename(new URL(String(url)).pathname) : "") ||
+        `media_${Date.now()}${inferredExtFromMime}`,
+    ).trim();
+    const safeName =
+      path
+        .basename(rawName)
+        .replace(/[^a-zA-Z0-9._-]/g, "_")
+        .replace(/^_+/, "") || `media_${Date.now()}${inferredExtFromMime}`;
+    const ext = path.extname(safeName) || inferredExtFromMime;
+    const stem = path.basename(safeName, ext).slice(0, 72) || "media";
+    const destName = `${Date.now()}_${stem}${ext}`;
+    const destPath = path.join(MEDIA_DIR, destName);
+
+    if (rawB64Input && typeof rawB64Input === "string") {
+      const cleanB64 = rawB64Input.includes(",") ? rawB64Input.split(",")[1] : rawB64Input;
+      fs.writeFileSync(destPath, Buffer.from(cleanB64, "base64"));
+    } else if (localPath && fs.existsSync(String(localPath)) && fs.statSync(String(localPath)).isFile()) {
+      fs.copyFileSync(String(localPath), destPath);
+    } else {
+      const fetchUrl = driveFileId
+        ? `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(String(driveFileId))}?alt=media&supportsAllDrives=true`
+        : String(url);
+      const fetchHeaders: Record<string, string> = {};
+      if (authHeader && typeof authHeader === "string" && authHeader.trim()) {
+        fetchHeaders["Authorization"] = authHeader.trim();
+      }
+      const resp = await fetch(fetchUrl, {
+        headers: fetchHeaders,
+        redirect: "follow",
+        signal: AbortSignal.timeout(180_000),
+      });
+      if (!resp.ok || !resp.body) {
+        const errText = await resp.text().catch(() => "");
+        res.status(502).json({
+          error: `No se pudo descargar el archivo multimedia (${resp.status}): ${errText.slice(0, 240)}`,
+        });
+        return;
+      }
+      const nodeReadable = Readable.fromWeb(resp.body as any);
+      await pipeline(nodeReadable, fs.createWriteStream(destPath));
+    }
+
+    const shouldNormalize = req.body?.normalize !== false;
+    const audioRole: "voice" | "music" = req.body?.audioRole === "music" ? "music" : "voice";
+    let loudnessInfo: Record<string, unknown> = {};
+    let speechSegments: Array<{ startSec: number; endSec: number }> | undefined;
+
+    if (isAudioFileName(destName)) {
+      if (shouldNormalize) {
+        const norm = await normalizeAudioFileInPlace(destPath, audioRole);
+        loudnessInfo = {
+          normalized: norm.normalized,
+          audioProfile: norm.profile,
+          targetLufs: norm.targetLufs,
+          beforeLufs: norm.beforeLufs,
+          afterLufs: norm.afterLufs,
+        };
+      }
+      if (audioRole === "voice") {
+        speechSegments = await detectSpeechSegments(destPath);
+      }
+    }
+
+    const st = fs.statSync(destPath);
+    const meta = await probeMediaMetadata(destPath);
+    const baseUrl = getBaseUrl(req);
+    const mediaUrl = `${baseUrl}/media/${encodeURIComponent(destName)}`;
+
+    res.json({
+      ok: true,
+      fileName: destName,
+      url: mediaUrl,
+      videoUrl: mediaUrl,
+      audioUrl: isAudioFileName(destName) ? mediaUrl : undefined,
+      localPath: destPath,
+      sizeBytes: st.size,
+      mimeType: MEDIA_MIME_BY_EXT[ext.toLowerCase()] || "video/mp4",
+      ...meta,
+      ...loudnessInfo,
+      ...(speechSegments ? { speechSegments } : {}),
+    });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+});
+
+apiRouter.delete("/media/:fileName", (req, res) => {
+  const safeName = path.basename(String(req.params.fileName || ""));
+  const fullPath = path.join(MEDIA_DIR, safeName);
+  if (!safeName || !fs.existsSync(fullPath)) {
+    res.status(404).json({ error: "Archivo multimedia no encontrado." });
+    return;
+  }
+  fs.unlinkSync(fullPath);
+  res.json({ ok: true, deleted: safeName });
+});
+
+// Local Whisper Transcription Endpoints (selectable model precision, cached JSON, word-level sync + silences)
+const WHISPER_WORKER_SCRIPT = path.join(import.meta.dirname, "whisperWorker.mjs");
+
+apiRouter.get("/whisper/models", (_req, res) => {
+  res.json(listWhisperModelsStatus());
+});
+
+apiRouter.post("/whisper/models/download", async (req, res) => {
+  try {
+    const model = String(req.body?.model || "").trim();
+    if (!model) {
+      res.status(400).json({ error: "Debes indicar el ID del modelo (ej. small, large-v3-turbo-q5, medium, large-v3)." });
+      return;
+    }
+    const result = await ensureWhisperModelDownloaded(model);
+    res.json({
+      ok: true,
+      model: result.spec.id,
+      fileName: result.spec.fileName,
+      modelPath: result.modelPath,
+      downloadedNow: result.downloadedNow,
+    });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+});
+
+async function handleTranscribeRequest(req: Request, res: Response) {
+  try {
+    const {
+      fileName: bodyFileName,
+      localPath,
+      url,
+      driveFileId,
+      authHeader,
+      model,
+      language,
+      wordsPerCaption,
+      prompt,
+      force,
+    } = req.body || {};
+
+    let targetFileName = req.params.fileName
+      ? path.basename(String(req.params.fileName))
+      : bodyFileName
+        ? path.basename(String(bodyFileName))
+        : "";
+    let targetPath = targetFileName ? path.join(MEDIA_DIR, targetFileName) : "";
+
+    // If not already in MEDIA_DIR but caller provided localPath / url / driveFileId, auto-import seamlessly!
+    if (!targetPath || !fs.existsSync(targetPath)) {
+      if (localPath && fs.existsSync(String(localPath)) && fs.statSync(String(localPath)).isFile()) {
+        targetPath = String(localPath);
+        targetFileName = path.basename(targetPath);
+      } else if (url || driveFileId) {
+        fs.mkdirSync(MEDIA_DIR, { recursive: true });
+        const rawName = String(bodyFileName || `clip_${Date.now()}.mp4`).trim();
+        const safeName =
+          path.basename(rawName).replace(/[^a-zA-Z0-9._-]/g, "_").replace(/^_+/, "") ||
+          `clip_${Date.now()}.mp4`;
+        const ext = path.extname(safeName) || ".mp4";
+        const stem = path.basename(safeName, ext).slice(0, 72) || "clip";
+        targetFileName = `${Date.now()}_${stem}${ext}`;
+        targetPath = path.join(MEDIA_DIR, targetFileName);
+
+        const fetchUrl = driveFileId
+          ? `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(String(driveFileId))}?alt=media&supportsAllDrives=true`
+          : String(url);
+        const fetchHeaders: Record<string, string> = {};
+        if (authHeader && typeof authHeader === "string" && authHeader.trim()) {
+          fetchHeaders["Authorization"] = authHeader.trim();
+        }
+        const dlResp = await fetch(fetchUrl, {
+          headers: fetchHeaders,
+          redirect: "follow",
+          signal: AbortSignal.timeout(180_000),
+        });
+        if (!dlResp.ok || !dlResp.body) {
+          const errText = await dlResp.text().catch(() => "");
+          res.status(502).json({
+            error: `No se pudo descargar el archivo para transcribir (${dlResp.status}): ${errText.slice(0, 200)}`,
+          });
+          return;
+        }
+        await pipeline(Readable.fromWeb(dlResp.body as any), fs.createWriteStream(targetPath));
+      } else {
+        res.status(404).json({
+          error: `No se encontró el archivo "${targetFileName || "(vacío)"}" en ${MEDIA_DIR}. Importa el video primero con POST /media/import o pasa localPath/url/driveFileId.`,
+        });
+        return;
+      }
+    }
+
+    const result = await transcribeMediaFile({
+      filePath: targetPath,
+      fileName: targetFileName,
+      mediaDir: MEDIA_DIR,
+      workerScriptPath: WHISPER_WORKER_SCRIPT,
+      model: model ? String(model) : undefined,
+      language: language ? String(language) : "es",
+      wordsPerCaption: wordsPerCaption !== undefined ? Number(wordsPerCaption) : 3,
+      prompt: prompt ? String(prompt) : undefined,
+      force: Boolean(force),
+    });
+
+    const longSilences = (result.silences || []).filter((s) => s.durationSec >= 1.5);
+    const editorialAudit = buildClipEditorialAudit(result.segments || [], result.words);
+
+    res.json({
+      ...result,
+      longSilences,
+      hasErrors: editorialAudit.hasErrors,
+      errorRanges: editorialAudit.errorRanges,
+      cleanRanges: editorialAudit.cleanRanges,
+    });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+}
+
+apiRouter.post("/media/:fileName/transcribe", handleTranscribeRequest);
+apiRouter.post("/transcribe", handleTranscribeRequest);
+
+// Royalty-Free / CC0 Music Vault & Search Endpoints (local media/music/ + Openverse CC0)
+apiRouter.get("/music", async (req, res) => {
+  try {
+    const baseUrl = getBaseUrl(req);
+    const localTracks = await listLocalMusicTracks(MEDIA_DIR, baseUrl);
+    res.json({
+      musicDir: getMusicDir(MEDIA_DIR),
+      moods: MUSIC_MOODS_CATALOG.map((m) => ({
+        id: m.id,
+        label: m.label,
+        idealFor: m.idealFor,
+        recommendedVolume: m.recommendedVolume,
+      })),
+      tracks: localTracks,
+    });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+apiRouter.get("/music/search", async (req, res) => {
+  try {
+    const baseUrl = getBaseUrl(req);
+    const mood = req.query.mood ? String(req.query.mood) : undefined;
+    const query = req.query.q ? String(req.query.q) : req.query.query ? String(req.query.query) : undefined;
+    const sourceRaw = String(req.query.source || "all").toLowerCase();
+    const source =
+      sourceRaw === "local" ||
+      sourceRaw === "openverse" ||
+      sourceRaw === "archive" ||
+      sourceRaw === "wikimedia"
+        ? sourceRaw
+        : "all";
+    const limit = req.query.limit ? Number(req.query.limit) : 6;
+
+    const result = await searchRoyaltyFreeMusic({
+      mediaDir: MEDIA_DIR,
+      baseUrl,
+      mood,
+      query,
+      source,
+      limit,
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+apiRouter.post("/music/select", async (req, res) => {
+  try {
+    const { mood, topic, query, url, title, creator, license, sourceUrl, forceNew } = req.body || {};
+    const track = await selectAndCacheMusicTrack({
+      mediaDir: MEDIA_DIR,
+      baseUrl: getBaseUrl(req),
+      mood: mood ? String(mood) : undefined,
+      topic: topic ? String(topic) : undefined,
+      query: query ? String(query) : undefined,
+      url: url ? String(url) : undefined,
+      title: title ? String(title) : undefined,
+      creator: creator ? String(creator) : undefined,
+      license: license ? String(license) : undefined,
+      sourceUrl: sourceUrl ? String(sourceUrl) : undefined,
+      forceNew: Boolean(forceNew),
+    });
+    res.json({ ok: true, ...track });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+// Sound Effects (SFX) Vault & CC0 Search Endpoints (10 pre-populated studio SFX + live Openverse CC0)
+apiRouter.get("/sfx", async (req, res) => {
+  try {
+    const baseUrl = getBaseUrl(req);
+    const items = await listLocalSfx(MEDIA_DIR, baseUrl);
+    res.json({
+      sfxDir: getSfxDir(MEDIA_DIR),
+      categories: SFX_CATEGORIES_CATALOG.map((c) => ({
+        id: c.id,
+        label: c.label,
+        idealFor: c.idealFor,
+        recommendedVolume: c.recommendedVolume,
+      })),
+      sfx: items,
+    });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+apiRouter.get("/sfx/search", async (req, res) => {
+  try {
+    const baseUrl = getBaseUrl(req);
+    const category = req.query.category ? String(req.query.category) : undefined;
+    const query = req.query.q ? String(req.query.q) : req.query.query ? String(req.query.query) : undefined;
+    const sourceRaw = String(req.query.source || "all").toLowerCase();
+    const source = sourceRaw === "local" || sourceRaw === "openverse" ? sourceRaw : "all";
+    const limit = req.query.limit ? Number(req.query.limit) : 6;
+    const result = await searchSfxBank({
+      mediaDir: MEDIA_DIR,
+      baseUrl,
+      category,
+      query,
+      source,
+      limit,
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+apiRouter.post("/sfx/select", async (req, res) => {
+  try {
+    const { category, query, url, title, forceDownload } = req.body || {};
+    const item = await selectAndCacheSfx({
+      mediaDir: MEDIA_DIR,
+      baseUrl: getBaseUrl(req),
+      category: category ? String(category) : undefined,
+      query: query ? String(query) : undefined,
+      url: url ? String(url) : undefined,
+      title: title ? String(title) : undefined,
+      forceDownload: Boolean(forceDownload),
+    });
+    res.json({ ok: true, ...item });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+// =========================================================================
+// Stock Media Vault & Multi-Source Search (Pexels + Pixabay + Openverse CC0)
+// Supports strict `image`, strict `video`, or balanced `both` (single or batch!)
+// =========================================================================
+apiRouter.get("/stock", (req, res) => {
+  try {
+    const rawType = String(req.query.mediaType || req.query.type || "both").toLowerCase();
+    const mediaType: StockMediaFilter =
+      rawType === "image" || rawType === "video" ? rawType : "both";
+    const items = listLocalStockMedia(MEDIA_DIR, getBaseUrl(req), mediaType);
+    res.json({
+      ok: true,
+      stockDir: getStockDir(MEDIA_DIR),
+      providersActive: getStockProvidersStatus(),
+      count: items.length,
+      items,
+    });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+apiRouter.get("/stock/search", async (req, res) => {
+  try {
+    const q = String(req.query.q || req.query.query || "").trim();
+    if (!q) {
+      res.status(400).json({ error: "Debes pasar 'q' (o 'query') para buscar stock (ej. 'courthouse', 'city night')." });
+      return;
+    }
+    const rawType = String(req.query.mediaType || req.query.type || "both").toLowerCase();
+    const mediaType: StockMediaFilter =
+      rawType === "image" || rawType === "video" ? rawType : "both";
+    const rawOrient = String(req.query.orientation || "any").toLowerCase();
+    const orientation: StockOrientation =
+      rawOrient === "landscape" || rawOrient === "portrait" || rawOrient === "square"
+        ? rawOrient
+        : "any";
+    const rawSource = String(req.query.source || "all").toLowerCase();
+    const source: StockSourceFilter =
+      rawSource === "pexels" || rawSource === "pixabay" || rawSource === "openverse"
+        ? rawSource
+        : "all";
+    const limit = Number(req.query.limit) || 8;
+
+    const result = await searchStockMedia({
+      query: q,
+      mediaType,
+      orientation,
+      source,
+      limit,
+    });
+    const returnVisualSheet = String(req.query.returnVisualSheet || "true").toLowerCase() !== "false";
+    const returnBase64 = String(req.query.returnBase64 || "true").toLowerCase() !== "false";
+    let stills: unknown[] = [];
+    if (returnVisualSheet && Array.isArray(result.results) && result.results.length > 0) {
+      const previewInputs: VisualAssetPreviewInput[] = result.results.slice(0, 12).map((item: any, idx: number) => ({
+        index: idx + 1,
+        label: item.title || item.source || q,
+        mediaType: item.mediaType === "video" ? "video" : "image",
+        previewUrl: item.previewUrl || item.url,
+        durationSec: item.durationSec,
+      }));
+      stills = await buildAssetVisualContactSheet({
+        items: previewInputs,
+        stillsDir: STILLS_DIR,
+        baseUrl: getBaseUrl(req),
+        sheetPrefix: "stock_search",
+        sheetTitle: `Búsqueda Stock "${q}"`,
+        orientation,
+        maxItems: 12,
+        returnBase64,
+      });
+    }
+    res.json({
+      ok: true,
+      ...result,
+      ...(stills.length > 0
+        ? {
+            stills,
+            visualSelectionHint:
+              "Inspecciona la hoja visual de resultados (#01..#N) y elige el candidato que realmente encaje visualmente (puedes descargarlo exacto pasando remoteUrl + title en select_stock).",
+          }
+        : {}),
+    });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+apiRouter.post("/stock/select", async (req, res) => {
+  try {
+    const baseUrl = getBaseUrl(req);
+    const body = req.body || {};
+
+    // Batch mode for multi-scene / long-form videos: { requests: [{ label, query, mediaType, orientation, count }] }
+    if (Array.isArray(body.requests) && body.requests.length > 0) {
+      const capped = body.requests.slice(0, 25);
+      const defaultOrientation = (body.orientation || "any") as StockOrientation;
+      const defaultMediaType = (body.mediaType || "both") as StockMediaFilter;
+      const defaultSource = (body.source || "all") as StockSourceFilter;
+
+      const results: Array<{
+        index: number;
+        label: string;
+        query: string;
+        mediaType: StockMediaFilter;
+        items: unknown[];
+        primary: unknown;
+        error?: string;
+      }> = new Array(capped.length);
+
+      // Process in controlled concurrency batches of 4 to stay fast & respectful of API rate limits
+      const BATCH_CONCURRENCY = 4;
+      for (let start = 0; start < capped.length; start += BATCH_CONCURRENCY) {
+        const slice = capped.slice(start, start + BATCH_CONCURRENCY);
+        await Promise.all(
+          slice.map(async (reqItem: any, offset: number) => {
+            const idx = start + offset;
+            const query = String(reqItem?.query || reqItem?.q || "").trim();
+            const label = String(reqItem?.label || `Escena ${idx + 1}`).trim();
+            const mType = (reqItem?.mediaType || reqItem?.type || defaultMediaType) as StockMediaFilter;
+            const orient = (reqItem?.orientation || defaultOrientation) as StockOrientation;
+            const src = (reqItem?.source || defaultSource) as StockSourceFilter;
+            const count = Number(reqItem?.count) || (mType === "both" ? 2 : 1);
+            try {
+              const selected = await selectAndCacheStockMedia({
+                mediaDir: MEDIA_DIR,
+                baseUrl,
+                query,
+                mediaType: mType,
+                orientation: orient,
+                source: src,
+                count,
+                remoteUrl: reqItem?.remoteUrl || reqItem?.url,
+                itemId: reqItem?.itemId || reqItem?.id,
+                title: reqItem?.title,
+              });
+              results[idx] = {
+                index: idx,
+                label,
+                query,
+                mediaType: selected.mediaType,
+                items: selected.items,
+                primary: selected.primary,
+              };
+            } catch (err) {
+              results[idx] = {
+                index: idx,
+                label,
+                query,
+                mediaType: mType,
+                items: [],
+                primary: null,
+                error: err instanceof Error ? err.message : String(err),
+              };
+            }
+          }),
+        );
+      }
+
+      const totalDownloaded = results.reduce((acc, r) => acc + (r?.items?.length || 0), 0);
+      let stills: unknown[] = [];
+      if (body.returnVisualSheet !== false && totalDownloaded > 0) {
+        const previewInputs: VisualAssetPreviewInput[] = [];
+        for (const r of results) {
+          if (!r || !Array.isArray(r.items)) continue;
+          for (const it of r.items as any[]) {
+            if (!it) continue;
+            previewInputs.push({
+              index: previewInputs.length + 1,
+              label: r.label || it.title || it.fileName || `Escena ${r.index + 1}`,
+              mediaType: it.mediaType === "video" ? "video" : "image",
+              localPath: it.localPath,
+              previewUrl: it.previewUrl || it.url,
+              durationSec: it.durationSec,
+            });
+          }
+        }
+        stills = await buildAssetVisualContactSheet({
+          items: previewInputs,
+          stillsDir: STILLS_DIR,
+          baseUrl,
+          sheetPrefix: "stock_batch",
+          sheetTitle: `Stock descargado (${previewInputs.length} recursos)`,
+          orientation: defaultOrientation,
+          maxItems: 32,
+          returnBase64: body.returnBase64 !== false,
+        });
+      }
+      res.json({
+        ok: true,
+        batch: true,
+        providersActive: getStockProvidersStatus(),
+        scenesCount: results.length,
+        totalDownloaded,
+        results,
+        ...(stills.length > 0
+          ? {
+              stills,
+              visualSelectionHint:
+                "Revisa visualmente CADA miniatura (#01..#N) de esta hoja ANTES de montar el TSX. Si algún clip o foto NO corresponde a su escena, reemplázalo ahora con una búsqueda más específica en search_stock/select_stock o download_web_image.",
+            }
+          : {}),
+      });
+      return;
+    }
+
+    // Single request mode
+    const selected = await selectAndCacheStockMedia({
+      mediaDir: MEDIA_DIR,
+      baseUrl,
+      query: body.query || body.q ? String(body.query || body.q) : undefined,
+      mediaType: (body.mediaType || body.type || "both") as StockMediaFilter,
+      orientation: (body.orientation || "any") as StockOrientation,
+      source: (body.source || "all") as StockSourceFilter,
+      count: body.count !== undefined ? Number(body.count) : undefined,
+      remoteUrl: body.remoteUrl || body.url ? String(body.remoteUrl || body.url) : undefined,
+      itemId: body.itemId || body.id ? String(body.itemId || body.id) : undefined,
+      title: body.title ? String(body.title) : undefined,
+    });
+
+    let stills: unknown[] = [];
+    if (body.returnVisualSheet !== false && selected.items.length > 0) {
+      const previewInputs: VisualAssetPreviewInput[] = selected.items.map((it: any, idx: number) => ({
+        index: idx + 1,
+        label: body.label || it.title || body.query || it.fileName || `Stock ${idx + 1}`,
+        mediaType: it.mediaType === "video" ? "video" : "image",
+        localPath: it.localPath,
+        previewUrl: it.previewUrl || it.url,
+        durationSec: it.durationSec,
+      }));
+      stills = await buildAssetVisualContactSheet({
+        items: previewInputs,
+        stillsDir: STILLS_DIR,
+        baseUrl,
+        sheetPrefix: "stock_sel",
+        sheetTitle: `Stock "${String(body.query || body.q || body.title || "selección")}"`,
+        orientation: (body.orientation || "any") as StockOrientation,
+        maxItems: 16,
+        returnBase64: body.returnBase64 !== false,
+      });
+    }
+
+    res.json({
+      ok: true,
+      providersActive: getStockProvidersStatus(),
+      mediaType: selected.mediaType,
+      count: selected.items.length,
+      url: selected.primary?.url || null,
+      primary: selected.primary,
+      items: selected.items,
+      ...(stills.length > 0
+        ? {
+            stills,
+            visualSelectionHint:
+              "Verifica visualmente la miniatura adjunta: si NO encaja con la escena, descártala y busca una alternativa antes de usarla en el TSX.",
+          }
+        : {}),
+    });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+// =========================================================================
+// Internet Image Search & Direct Downloader (Wikimedia + Wikipedia + Open Web + Direct URL)
+// Ideal for documentaries: real brands, historical figures, landmarks, logos, news photos!
+// =========================================================================
+apiRouter.get("/web-images", (req, res) => {
+  try {
+    const items = listLocalWebImages(MEDIA_DIR, getBaseUrl(req));
+    res.json({
+      ok: true,
+      webImagesDir: getWebImagesDir(MEDIA_DIR),
+      count: items.length,
+      items,
+    });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+apiRouter.get("/web-images/search", async (req, res) => {
+  try {
+    const q = String(req.query.q || req.query.query || "").trim();
+    if (!q) {
+      res.status(400).json({
+        error: "Debes pasar 'q' (o 'query') para buscar imágenes en internet (ej. 'Gerard Adriaan Heineken', 'Heineken brewery 1864').",
+      });
+      return;
+    }
+    const rawSource = String(req.query.source || "all").toLowerCase();
+    const source: WebImageSourceFilter =
+      rawSource === "web" || rawSource === "wikimedia" || rawSource === "wikipedia"
+        ? rawSource
+        : "all";
+    const rawOrient = String(req.query.orientation || "any").toLowerCase();
+    const orientation: WebImageOrientation =
+      rawOrient === "landscape" || rawOrient === "portrait" || rawOrient === "square"
+        ? rawOrient
+        : "any";
+    const minWidth = Number(req.query.minWidth) || 550;
+    const limit = Number(req.query.limit) || 10;
+
+    const result = await searchInternetImages({
+      query: q,
+      source,
+      orientation,
+      minWidth,
+      limit,
+    });
+    const returnVisualSheet = String(req.query.returnVisualSheet || "true").toLowerCase() !== "false";
+    const returnBase64 = String(req.query.returnBase64 || "true").toLowerCase() !== "false";
+    let stills: unknown[] = [];
+    if (returnVisualSheet && Array.isArray(result.results) && result.results.length > 0) {
+      const previewInputs: VisualAssetPreviewInput[] = result.results.slice(0, 12).map((item: any, idx: number) => ({
+        index: idx + 1,
+        label: item.title || item.source || q,
+        mediaType: "image",
+        previewUrl: item.thumbnailUrl || item.url,
+      }));
+      stills = await buildAssetVisualContactSheet({
+        items: previewInputs,
+        stillsDir: STILLS_DIR,
+        baseUrl: getBaseUrl(req),
+        sheetPrefix: "web_search",
+        sheetTitle: `Búsqueda Web "${q}"`,
+        orientation,
+        maxItems: 12,
+        returnBase64,
+      });
+    }
+    res.json({
+      ok: true,
+      ...result,
+      ...(stills.length > 0
+        ? {
+            stills,
+            visualSelectionHint:
+              "Inspecciona la hoja visual de resultados (#01..#N) y descarga la imagen exacta que mejor corresponda pasando su 'url' en download_web_image.",
+          }
+        : {}),
+    });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+apiRouter.post("/web-images/download", async (req, res) => {
+  try {
+    const baseUrl = getBaseUrl(req);
+    const body = req.body || {};
+
+    // Batch multi-scene download: { requests: [{ label, query | url, source, orientation, count }] }
+    if (Array.isArray(body.requests) && body.requests.length > 0) {
+      const capped = body.requests.slice(0, 25);
+      const defaultOrientation = (body.orientation || "any") as WebImageOrientation;
+      const defaultSource = (body.source || "all") as WebImageSourceFilter;
+      const defaultMinWidth = Number(body.minWidth) || 550;
+
+      const results: Array<{
+        index: number;
+        label: string;
+        query?: string;
+        items: unknown[];
+        primary: unknown;
+        error?: string;
+      }> = new Array(capped.length);
+
+      const BATCH_CONCURRENCY = 4;
+      for (let start = 0; start < capped.length; start += BATCH_CONCURRENCY) {
+        const slice = capped.slice(start, start + BATCH_CONCURRENCY);
+        await Promise.all(
+          slice.map(async (item: any, offset: number) => {
+            const idx = start + offset;
+            const label = String(item?.label || `Imagen ${idx + 1}`).trim();
+            const query = item?.query || item?.q ? String(item.query || item.q).trim() : undefined;
+            const url = item?.url || item?.imageUrl ? String(item.url || item.imageUrl).trim() : undefined;
+            try {
+              const fetched = await fetchAndCacheWebImages({
+                mediaDir: MEDIA_DIR,
+                baseUrl,
+                url,
+                query,
+                source: (item?.source || defaultSource) as WebImageSourceFilter,
+                orientation: (item?.orientation || defaultOrientation) as WebImageOrientation,
+                minWidth: Number(item?.minWidth) || defaultMinWidth,
+                count: Number(item?.count) || 1,
+                title: item?.title ? String(item.title) : label,
+                fileName: item?.fileName ? String(item.fileName) : undefined,
+              });
+              results[idx] = {
+                index: idx,
+                label,
+                query,
+                items: fetched.items,
+                primary: fetched.primary,
+              };
+            } catch (err) {
+              results[idx] = {
+                index: idx,
+                label,
+                query,
+                items: [],
+                primary: null,
+                error: err instanceof Error ? err.message : String(err),
+              };
+            }
+          }),
+        );
+      }
+
+      const totalDownloaded = results.reduce((acc, r) => acc + (r?.items?.length || 0), 0);
+      let stills: unknown[] = [];
+      if (body.returnVisualSheet !== false && totalDownloaded > 0) {
+        const previewInputs: VisualAssetPreviewInput[] = [];
+        for (const r of results) {
+          if (!r || !Array.isArray(r.items)) continue;
+          for (const it of r.items as any[]) {
+            if (!it) continue;
+            previewInputs.push({
+              index: previewInputs.length + 1,
+              label: r.label || it.title || it.fileName || `Imagen ${r.index + 1}`,
+              mediaType: "image",
+              localPath: it.localPath,
+              previewUrl: it.thumbnailUrl || it.url,
+            });
+          }
+        }
+        stills = await buildAssetVisualContactSheet({
+          items: previewInputs,
+          stillsDir: STILLS_DIR,
+          baseUrl,
+          sheetPrefix: "web_batch",
+          sheetTitle: `Imágenes Web descargadas (${previewInputs.length})`,
+          orientation: defaultOrientation,
+          maxItems: 32,
+          returnBase64: body.returnBase64 !== false,
+        });
+      }
+      res.json({
+        ok: true,
+        batch: true,
+        scenesCount: results.length,
+        totalDownloaded,
+        results,
+        ...(stills.length > 0
+          ? {
+              stills,
+              visualSelectionHint:
+                "Revisa visualmente CADA imagen descargada (#01..#N) en esta hoja ANTES de usarla en el TSX. Si alguna imagen no coincide con el personaje/marca/tema o tiene marca de agua, descártala y descarga otra.",
+            }
+          : {}),
+      });
+      return;
+    }
+
+    // Single URL or query download
+    const fetched = await fetchAndCacheWebImages({
+      mediaDir: MEDIA_DIR,
+      baseUrl,
+      url: body.url || body.imageUrl ? String(body.url || body.imageUrl).trim() : undefined,
+      query: body.query || body.q ? String(body.query || body.q).trim() : undefined,
+      source: (body.source || "all") as WebImageSourceFilter,
+      orientation: (body.orientation || "any") as WebImageOrientation,
+      minWidth: body.minWidth !== undefined ? Number(body.minWidth) : undefined,
+      count: body.count !== undefined ? Number(body.count) : undefined,
+      title: body.title ? String(body.title) : undefined,
+      fileName: body.fileName ? String(body.fileName) : undefined,
+    });
+
+    let stills: unknown[] = [];
+    if (body.returnVisualSheet !== false && fetched.items.length > 0) {
+      const previewInputs: VisualAssetPreviewInput[] = fetched.items.map((it: any, idx: number) => ({
+        index: idx + 1,
+        label: body.label || it.title || body.query || it.fileName || `Imagen ${idx + 1}`,
+        mediaType: "image",
+        localPath: it.localPath,
+        previewUrl: it.thumbnailUrl || it.url,
+      }));
+      stills = await buildAssetVisualContactSheet({
+        items: previewInputs,
+        stillsDir: STILLS_DIR,
+        baseUrl,
+        sheetPrefix: "web_dl",
+        sheetTitle: `Imagen Web "${String(body.query || body.q || body.title || "descarga")}"`,
+        orientation: (body.orientation || "any") as WebImageOrientation,
+        maxItems: 16,
+        returnBase64: body.returnBase64 !== false,
+      });
+    }
+
+    res.json({
+      ok: true,
+      count: fetched.items.length,
+      url: fetched.primary?.url || null,
+      primary: fetched.primary,
+      items: fetched.items,
+      ...(stills.length > 0
+        ? {
+            stills,
+            visualSelectionHint:
+              "Verifica visualmente la imagen descargada en la hoja adjunta antes de usarla en tu composición.",
+          }
+        : {}),
+    });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+function resolveLocalAudioPath(input: { fileName?: string; url?: string; localPath?: string }): string | null {
+  if (input.localPath && fs.existsSync(input.localPath) && fs.statSync(input.localPath).isFile()) {
+    return input.localPath;
+  }
+  const candidates: string[] = [];
+  if (input.fileName) candidates.push(path.basename(input.fileName));
+  if (input.url) {
+    try {
+      const u = new URL(input.url);
+      const decoded = decodeURIComponent(path.basename(u.pathname));
+      if (decoded) candidates.push(decoded);
+    } catch {
+      // ignore invalid URL
+    }
+  }
+  const musicDir = getMusicDir(MEDIA_DIR);
+  for (const name of candidates) {
+    const inMedia = path.join(MEDIA_DIR, name);
+    if (fs.existsSync(inMedia) && fs.statSync(inMedia).isFile()) return inMedia;
+    const inMusic = path.join(musicDir, name);
+    if (fs.existsSync(inMusic) && fs.statSync(inMusic).isFile()) return inMusic;
+  }
+  return null;
+}
+
+// Studio Audio Mastering & Sidechain Auto-Ducking Mix Endpoints
+apiRouter.post("/audio/mix", async (req, res) => {
+  try {
+    const {
+      voiceFile,
+      voiceUrl,
+      voiceLocalPath,
+      musicFile,
+      musicUrl,
+      musicLocalPath,
+      musicBaseVolume,
+      duckRatio,
+      fadeInSec,
+      fadeOutSec,
+      totalDurationSec,
+      outputName,
+    } = req.body || {};
+
+    const resolvedVoice = resolveLocalAudioPath({
+      fileName: voiceFile ? String(voiceFile) : undefined,
+      url: voiceUrl ? String(voiceUrl) : undefined,
+      localPath: voiceLocalPath ? String(voiceLocalPath) : undefined,
+    });
+    if (!resolvedVoice) {
+      res.status(404).json({
+        error: "No se encontró la pista de voz. Importa la voz con POST /media/import o pasa voiceUrl / voiceFile / voiceLocalPath.",
+      });
+      return;
+    }
+
+    const resolvedMusic = resolveLocalAudioPath({
+      fileName: musicFile ? String(musicFile) : undefined,
+      url: musicUrl ? String(musicUrl) : undefined,
+      localPath: musicLocalPath ? String(musicLocalPath) : undefined,
+    });
+    if (!resolvedMusic) {
+      res.status(404).json({
+        error: "No se encontró la pista musical. Selecciónala con POST /music/select o pasa musicUrl / musicFile / musicLocalPath.",
+      });
+      return;
+    }
+
+    fs.mkdirSync(MEDIA_DIR, { recursive: true });
+    const safeOutStem = String(outputName || `mix_${Date.now()}`)
+      .replace(/\.mp3$/i, "")
+      .replace(/[^a-zA-Z0-9._-]/g, "_")
+      .slice(0, 64);
+    const outFileName = `${safeOutStem}.mp3`;
+    const outPath = path.join(MEDIA_DIR, outFileName);
+
+    const mixed = await renderStudioAudioMix({
+      voicePath: resolvedVoice,
+      musicPath: resolvedMusic,
+      outputPath: outPath,
+      musicBaseVolume: musicBaseVolume !== undefined ? Number(musicBaseVolume) : undefined,
+      duckRatio: duckRatio !== undefined ? Number(duckRatio) : undefined,
+      fadeInSec: fadeInSec !== undefined ? Number(fadeInSec) : undefined,
+      fadeOutSec: fadeOutSec !== undefined ? Number(fadeOutSec) : undefined,
+      totalDurationSec: totalDurationSec !== undefined ? Number(totalDurationSec) : undefined,
+    });
+
+    const st = fs.statSync(outPath);
+    const baseUrl = getBaseUrl(req);
+    const audioUrl = `${baseUrl}/media/${encodeURIComponent(outFileName)}`;
+
+    res.json({
+      ok: true,
+      fileName: outFileName,
+      url: audioUrl,
+      audioUrl,
+      localPath: outPath,
+      sizeBytes: st.size,
+      durationSec: mixed.durationSec,
+      finalLufs: mixed.finalLufs,
+      note: "Mezcla maestra lista con sidechain ducking real (voz -14 LUFS + música atenuada automáticamente al hablar). Úsala directamente como única pista <Audio src={audioUrl} volume={1} />.",
+    });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+apiRouter.post("/audio/normalize", async (req, res) => {
+  try {
+    const { fileName, url, localPath, profile } = req.body || {};
+    const resolved = resolveLocalAudioPath({
+      fileName: fileName ? String(fileName) : undefined,
+      url: url ? String(url) : undefined,
+      localPath: localPath ? String(localPath) : undefined,
+    });
+    if (!resolved) {
+      res.status(404).json({ error: "Archivo de audio no encontrado en media/ ni media/music/." });
+      return;
+    }
+    const audioProfile: "voice" | "music" = profile === "music" ? "music" : "voice";
+    const norm = await normalizeAudioFileInPlace(resolved, audioProfile);
+    const speechSegments = audioProfile === "voice" ? await detectSpeechSegments(resolved) : undefined;
+    res.json({
+      ok: true,
+      fileName: path.basename(resolved),
+      ...norm,
+      ...(speechSegments ? { speechSegments } : {}),
+    });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+// Studio FFmpeg Audio-Only Editor: Smart-Snap PCM cuts, automatic long-silence compression, duplicate/error removal -> single CBR 48kHz -14 LUFS MP3!
+apiRouter.post("/audio/edit", async (req, res) => {
+  try {
+    const baseUrl = getBaseUrl(req);
+    const body = req.body || {};
+    const authHeader = typeof body.authHeader === "string" ? body.authHeader : undefined;
+
+    let sourcePath: string | undefined;
+    let sourceFileName: string | undefined;
+    let resolvedSegments: Array<{
+      filePath: string;
+      fileName: string;
+      startSec: number;
+      endSec: number;
+      label?: string;
+    }> | undefined;
+
+    if (Array.isArray(body.segments) && body.segments.length > 0) {
+      resolvedSegments = [];
+      for (const s of body.segments) {
+        if (!s) continue;
+        const r = await resolveOrImportMediaFile({
+          fileName: s.fileName ? String(s.fileName) : undefined,
+          localPath: s.localPath ? String(s.localPath) : undefined,
+          url: s.url || s.audioUrl ? String(s.url || s.audioUrl) : undefined,
+          driveFileId: s.driveFileId ? String(s.driveFileId) : undefined,
+          authHeader: typeof s.authHeader === "string" ? s.authHeader : authHeader,
+        });
+        resolvedSegments.push({
+          filePath: r.filePath,
+          fileName: r.fileName,
+          startSec: Number(s.startSec ?? 0),
+          endSec: Number(s.endSec ?? 0),
+          label: s.label ? String(s.label) : undefined,
+        });
+      }
+    } else if (body.fileName || body.url || body.audioUrl || body.localPath || body.driveFileId) {
+      const r = await resolveOrImportMediaFile({
+        fileName: body.fileName ? String(body.fileName) : undefined,
+        localPath: body.localPath ? String(body.localPath) : undefined,
+        url: body.url || body.audioUrl ? String(body.url || body.audioUrl) : undefined,
+        driveFileId: body.driveFileId ? String(body.driveFileId) : undefined,
+        authHeader,
+      });
+      sourcePath = r.filePath;
+      sourceFileName = r.fileName;
+    } else {
+      res.status(400).json({
+        error:
+          "Debes proporcionar 'fileName'/'url' (para limpieza automática de silencios y removeRanges) o 'segments: [{ fileName, startSec, endSec }]'.",
+      });
+      return;
+    }
+
+    fs.mkdirSync(MEDIA_DIR, { recursive: true });
+    const safeOutStem = String(body.outputName || `audio_clean_${Date.now()}`)
+      .replace(/\.(mp3|wav|m4a)$/i, "")
+      .replace(/[^a-zA-Z0-9._-]/g, "_")
+      .slice(0, 64);
+    const outFileName = `${safeOutStem}.mp3`;
+    const outPath = path.join(MEDIA_DIR, outFileName);
+
+    const userRemoveRanges: Array<{ startSec: number; endSec: number; reason?: string }> = Array.isArray(
+      body.removeRanges,
+    )
+      ? [...body.removeRanges]
+      : [];
+
+    // Optional one-shot autoRemoveErrors: runs/reads source Whisper transcript + editorialAudit
+    // and automatically adds every detected blooper, duplicate take, and TTS prefix glitch to removeRanges!
+    let autoRemovedErrors: Array<{ startSec: number; endSec: number; text: string; reason: string }> = [];
+    if (body.autoRemoveErrors === true && sourcePath && sourceFileName) {
+      try {
+        const srcTr = await transcribeMediaFile({
+          filePath: sourcePath,
+          fileName: sourceFileName,
+          mediaDir: MEDIA_DIR,
+          workerScriptPath: WHISPER_WORKER_SCRIPT,
+          model: body.model ? String(body.model) : undefined,
+          language: body.language ? String(body.language) : "es",
+          prompt: body.prompt ? String(body.prompt) : undefined,
+        });
+        const srcAudit = buildClipEditorialAudit(srcTr.segments || [], srcTr.words);
+        autoRemovedErrors = srcAudit.errorRanges || [];
+        for (const errRange of autoRemovedErrors) {
+          userRemoveRanges.push({
+            startSec: errRange.startSec,
+            endSec: errRange.endSec,
+            reason: errRange.reason,
+          });
+        }
+      } catch (autoErr) {
+        console.warn("[audio/edit] autoRemoveErrors warning:", autoErr instanceof Error ? autoErr.message : autoErr);
+      }
+    }
+
+    const edited = await executeAudioEdit({
+      sourcePath,
+      sourceFileName,
+      segments: resolvedSegments,
+      removeRanges: userRemoveRanges.length > 0 ? userRemoveRanges : undefined,
+      removeLongSilences: body.removeLongSilences !== false,
+      maxSilenceSec: body.maxSilenceSec !== undefined ? Number(body.maxSilenceSec) : 1.8,
+      keepSilenceSec: body.keepSilenceSec !== undefined ? Number(body.keepSilenceSec) : 0.65,
+      trimEdges: body.trimEdges !== false,
+      gapBetweenCutsSec: body.gapBetweenCutsSec !== undefined ? Number(body.gapBetweenCutsSec) : undefined,
+      normalizeAudio: body.normalizeAudio !== false,
+      smartSnap: body.smartSnap !== false,
+      outputPath: outPath,
+    });
+
+    const st = fs.statSync(outPath);
+    const audioUrl = `${baseUrl}/media/${encodeURIComponent(outFileName)}`;
+
+    let transcriptPayload: Record<string, unknown> = {};
+    if (body.autoTranscribe !== false) {
+      try {
+        const tr = await transcribeMediaFile({
+          filePath: outPath,
+          fileName: outFileName,
+          mediaDir: MEDIA_DIR,
+          workerScriptPath: WHISPER_WORKER_SCRIPT,
+          model: body.model ? String(body.model) : undefined,
+          language: body.language ? String(body.language) : "es",
+          wordsPerCaption: body.wordsPerCaption !== undefined ? Number(body.wordsPerCaption) : 3,
+          prompt: body.prompt ? String(body.prompt) : undefined,
+        });
+        const editorialCheck = auditRoughCutOutput(
+          tr.segments || [],
+          edited.segmentMap.map((m) => ({
+            index: m.index,
+            sourceFile: m.sourceFile,
+            sourceStartSec: m.sourceStartSec,
+            sourceEndSec: m.sourceEndSec,
+            outputStartSec: m.outputStartSec,
+            outputEndSec: m.outputEndSec,
+            durationSec: m.durationSec,
+            label: m.label,
+          })),
+          tr.words,
+        );
+        const longSilences = (tr.silences || []).filter((s) => s.durationSec >= 1.5);
+        transcriptPayload = {
+          model: tr.model,
+          text: tr.text,
+          segments: tr.segments,
+          captions: tr.captions,
+          longSilences,
+          ...editorialCheck,
+        };
+      } catch (trErr) {
+        transcriptPayload = {
+          transcribeWarning: trErr instanceof Error ? trErr.message : String(trErr),
+        };
+      }
+    }
+
+    res.json({
+      ok: true,
+      fileName: outFileName,
+      url: audioUrl,
+      audioUrl,
+      localPath: outPath,
+      sizeBytes: st.size,
+      sourceDurationSec: edited.sourceDurationSec,
+      durationSec: edited.durationSec,
+      durationInFrames: Math.round(edited.durationSec * 30),
+      removedSec: edited.removedSec,
+      finalLufs: edited.finalLufs,
+      segmentMap: edited.segmentMap,
+      speechSegments: edited.speechSegments,
+      spliceAudit: edited.spliceAudit,
+      ...(autoRemovedErrors.length > 0 ? { autoRemovedErrors } : {}),
+      compositionUsageHint:
+        "IMPORTANTE: Esta pista ya está cortada y masterizada. En tu TSX monta UN ÚNICO <Audio src={AUDIO} /> continuo SIN startFrom, SIN endAt y SIN envolverlo en múltiples <Sequence> (y elimina cualquier <Audio startFrom/endAt> antiguo si estás parcheando una composición existente).",
+      ...transcriptPayload,
+    });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+async function resolveOrImportMediaFile(input: {
+  fileName?: string;
+  localPath?: string;
+  url?: string;
+  driveFileId?: string;
+  authHeader?: string;
+}): Promise<{ filePath: string; fileName: string; importedNow: boolean }> {
+  // 1. Direct fileName match in MEDIA_DIR or OUTPUT_DIR
+  if (input.fileName) {
+    const safe = path.basename(input.fileName);
+    const inMedia = path.join(MEDIA_DIR, safe);
+    if (fs.existsSync(inMedia) && fs.statSync(inMedia).isFile()) {
+      return { filePath: inMedia, fileName: safe, importedNow: false };
+    }
+    const inStock = path.join(getStockDir(MEDIA_DIR), safe);
+    if (fs.existsSync(inStock) && fs.statSync(inStock).isFile()) {
+      return { filePath: inStock, fileName: safe, importedNow: false };
+    }
+    const inWebImg = path.join(getWebImagesDir(MEDIA_DIR), safe);
+    if (fs.existsSync(inWebImg) && fs.statSync(inWebImg).isFile()) {
+      return { filePath: inWebImg, fileName: safe, importedNow: false };
+    }
+    const inOut = path.join(OUTPUT_DIR, safe);
+    if (fs.existsSync(inOut) && fs.statSync(inOut).isFile()) {
+      return { filePath: inOut, fileName: safe, importedNow: false };
+    }
+  }
+
+  // 2. URL pointing directly to our own /media/ or /renders/:id/download
+  if (input.url) {
+    try {
+      const u = new URL(input.url);
+      const decoded = decodeURIComponent(path.basename(u.pathname));
+      if (decoded) {
+        const inMedia = path.join(MEDIA_DIR, decoded);
+        if (fs.existsSync(inMedia) && fs.statSync(inMedia).isFile()) {
+          return { filePath: inMedia, fileName: decoded, importedNow: false };
+        }
+        const inStock = path.join(getStockDir(MEDIA_DIR), decoded);
+        if (fs.existsSync(inStock) && fs.statSync(inStock).isFile()) {
+          return { filePath: inStock, fileName: decoded, importedNow: false };
+        }
+        const inWebImg = path.join(getWebImagesDir(MEDIA_DIR), decoded);
+        if (fs.existsSync(inWebImg) && fs.statSync(inWebImg).isFile()) {
+          return { filePath: inWebImg, fileName: decoded, importedNow: false };
+        }
+      }
+      const renderMatch = u.pathname.match(/\/renders\/([^/]+)\/download/i);
+      if (renderMatch) {
+        const j = jobs.get(renderMatch[1]);
+        if (j?.outputPath && fs.existsSync(j.outputPath)) {
+          return { filePath: j.outputPath, fileName: path.basename(j.outputPath), importedNow: false };
+        }
+        const diskMatch = fs
+          .readdirSync(OUTPUT_DIR)
+          .find((f) => f.startsWith(`${renderMatch[1]}.`));
+        if (diskMatch) {
+          return { filePath: path.join(OUTPUT_DIR, diskMatch), fileName: diskMatch, importedNow: false };
+        }
+      }
+    } catch {
+      // continue to import
+    }
+  }
+
+  // 3. Direct existing localPath on disk: DEDUPLICATE + ZERO-COPY SYMLINK (0ms even for 1.5 GB 4K MOVs!)
+  fs.mkdirSync(MEDIA_DIR, { recursive: true });
+  if (input.localPath && fs.existsSync(input.localPath) && fs.statSync(input.localPath).isFile()) {
+    const srcPath = path.resolve(input.localPath);
+    const srcStat = fs.statSync(srcPath);
+    const rawName = path.basename(input.fileName || srcPath);
+    const safeName = rawName.replace(/[^a-zA-Z0-9._-]/g, "_").replace(/^_+/, "") || `clip_${Date.now()}.mp4`;
+
+    // Reuse directly if already inside MEDIA_DIR
+    if (path.resolve(path.dirname(srcPath)) === path.resolve(MEDIA_DIR)) {
+      return { filePath: srcPath, fileName: path.basename(srcPath), importedNow: false };
+    }
+
+    // Check if an identical file (same sanitized suffix + exact same byte size) already exists in MEDIA_DIR!
+    // Reusing it avoids re-copying GBs AND hits the existing Whisper transcript cache immediately!
+    try {
+      const existingNames = fs.readdirSync(MEDIA_DIR);
+      const match = existingNames.find((name) => {
+        if (name !== safeName && !name.endsWith(`_${safeName}`)) return false;
+        try {
+          const st = fs.statSync(path.join(MEDIA_DIR, name));
+          return st.isFile() && st.size === srcStat.size;
+        } catch {
+          return false;
+        }
+      });
+      if (match) {
+        return { filePath: path.join(MEDIA_DIR, match), fileName: match, importedNow: false };
+      }
+    } catch {
+      // fall through
+    }
+
+    const ext = path.extname(safeName) || ".mp4";
+    const stem = path.basename(safeName, ext).slice(0, 72) || "clip";
+    const destName = `${srcStat.size}_${stem}${ext}`;
+    const destPath = path.join(MEDIA_DIR, destName);
+    if (fs.existsSync(destPath)) {
+      return { filePath: destPath, fileName: destName, importedNow: false };
+    }
+
+    // For video files, create an instant zero-copy symlink; for audio files (which may be LUFS-normalized in-place), copy cleanly
+    if (!isAudioFileName(destName)) {
+      try {
+        fs.symlinkSync(srcPath, destPath);
+        return { filePath: destPath, fileName: destName, importedNow: true };
+      } catch {
+        // Fallback to copy if filesystem disallows symlinks
+      }
+    }
+    fs.copyFileSync(srcPath, destPath);
+    return { filePath: destPath, fileName: destName, importedNow: true };
+  }
+
+  // 4. Remote HTTP URL or Google Drive file ID
+  if (input.url || input.driveFileId) {
+    const rawName = String(
+      input.fileName ||
+        (input.url ? path.basename(new URL(input.url).pathname) : "") ||
+        `clip_${Date.now()}.mp4`,
+    ).trim();
+    const safeName =
+      path.basename(rawName).replace(/[^a-zA-Z0-9._-]/g, "_").replace(/^_+/, "") ||
+      `clip_${Date.now()}.mp4`;
+    const ext = path.extname(safeName) || ".mp4";
+    const stem = path.basename(safeName, ext).slice(0, 72) || "clip";
+    const destName = `${Date.now()}_${stem}${ext}`;
+    const destPath = path.join(MEDIA_DIR, destName);
+
+    const fetchUrl = input.driveFileId
+      ? `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(input.driveFileId)}?alt=media&supportsAllDrives=true`
+      : String(input.url);
+    const fetchHeaders: Record<string, string> = {};
+    if (input.authHeader && input.authHeader.trim()) {
+      fetchHeaders["Authorization"] = input.authHeader.trim();
+    }
+    const resp = await fetch(fetchUrl, {
+      headers: fetchHeaders,
+      redirect: "follow",
+      signal: AbortSignal.timeout(180_000),
+    });
+    if (!resp.ok || !resp.body) {
+      throw new Error(`No se pudo descargar "${rawName}" (${resp.status}).`);
+    }
+    await pipeline(Readable.fromWeb(resp.body as any), fs.createWriteStream(destPath));
+    return { filePath: destPath, fileName: destName, importedNow: true };
+  }
+
+  throw new Error(
+    `No se encontró el archivo multimedia "${input.fileName || input.url || input.localPath || "(vacío)"}".`,
+  );
+}
+
+// 1. Visual Contact Sheets for raw clips / B-roll (multimodal vision ready!)
+apiRouter.post("/media/inspect-frames", async (req, res) => {
+  try {
+    const baseUrl = getBaseUrl(req);
+    const body = req.body || {};
+    const authHeader = typeof body.authHeader === "string" ? body.authHeader : undefined;
+    const rawItems: Array<Record<string, any>> = Array.isArray(body.files)
+      ? body.files.slice(0, 4)
+      : Array.isArray(body.clips)
+        ? body.clips.slice(0, 4)
+        : [body];
+
+    const stills: ContactSheetResult[] = [];
+    for (const item of rawItems) {
+      const resolved = await resolveOrImportMediaFile({
+        fileName: item.fileName ? String(item.fileName) : undefined,
+        localPath: item.localPath ? String(item.localPath) : undefined,
+        url: item.url ? String(item.url) : item.videoUrl ? String(item.videoUrl) : undefined,
+        driveFileId: item.driveFileId ? String(item.driveFileId) : undefined,
+        authHeader: typeof item.authHeader === "string" ? item.authHeader : authHeader,
+      });
+
+      const sheet = await generateVideoContactSheet({
+        filePath: resolved.filePath,
+        fileName: resolved.fileName,
+        stillsDir: STILLS_DIR,
+        baseUrl,
+        cols: item.cols !== undefined ? Number(item.cols) : body.cols !== undefined ? Number(body.cols) : 3,
+        rows: item.rows !== undefined ? Number(item.rows) : body.rows !== undefined ? Number(body.rows) : 3,
+        timestampsSec: Array.isArray(item.timestampsSec)
+          ? item.timestampsSec.map(Number)
+          : Array.isArray(body.timestampsSec)
+            ? body.timestampsSec.map(Number)
+            : undefined,
+        returnBase64: body.returnBase64 !== false,
+      });
+      stills.push(sheet);
+    }
+
+    res.json({
+      ok: true,
+      count: stills.length,
+      stills,
+    });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+// 2. Batch Editorial Clip Analyzer (Import + Whisper + Audio Quality + Contact Sheets in 1 call!)
+apiRouter.post("/media/analyze-batch", async (req, res) => {
+  try {
+    const baseUrl = getBaseUrl(req);
+    const body = req.body || {};
+    const rawClips = Array.isArray(body.clips)
+      ? body.clips
+      : Array.isArray(body.files)
+        ? body.files
+        : [];
+    if (rawClips.length === 0) {
+      res.status(400).json({
+        error: "Debes enviar 'clips: [{ fileName | localPath | url | driveFileId }]' con al menos 1 clip.",
+      });
+      return;
+    }
+
+    const authHeader = typeof body.authHeader === "string" ? body.authHeader : undefined;
+    const model = body.model ? String(body.model) : undefined;
+    const language = body.language ? String(body.language) : "es";
+    const prompt = body.prompt ? String(body.prompt) : undefined;
+    // Compact 12-word editorial chunks keep even 8-12 long clips well under 20 KB JSON (zero truncation!)
+    const wordsPerCaption = body.wordsPerCaption !== undefined ? Number(body.wordsPerCaption) : 12;
+    const includeContactSheets = body.includeContactSheets !== false;
+    const maxContactSheets = Math.max(0, Math.min(8, Number(body.maxContactSheets ?? 4)));
+    const includeWords = Boolean(body.includeWords);
+
+    const analyzedClips: Array<Record<string, unknown>> = [];
+    const stills: ContactSheetResult[] = [];
+
+    for (let i = 0; i < Math.min(12, rawClips.length); i++) {
+      const raw = rawClips[i] || {};
+      try {
+        const resolved = await resolveOrImportMediaFile({
+          fileName: raw.fileName ? String(raw.fileName) : undefined,
+          localPath: raw.localPath ? String(raw.localPath) : undefined,
+          url: raw.url ? String(raw.url) : raw.videoUrl ? String(raw.videoUrl) : undefined,
+          driveFileId: raw.driveFileId ? String(raw.driveFileId) : undefined,
+          authHeader: typeof raw.authHeader === "string" ? raw.authHeader : authHeader,
+        });
+
+        const probe = await probeFullMediaStreams(resolved.filePath);
+        const mediaUrl = `${baseUrl}/media/${encodeURIComponent(resolved.fileName)}`;
+
+        let transcriptText = "";
+        let captions: Array<{ text: string; startSec: number; endSec: number }> = [];
+        let rawSegments: TranscriptSegment[] = [];
+        let silences: Array<{ startSec: number; endSec: number; durationSec: number }> = [];
+        let longSilences: Array<{ startSec: number; endSec: number; durationSec: number }> = [];
+        let wordCount = 0;
+        let words: unknown[] | undefined;
+        let editorialAudit: ClipEditorialAudit | undefined;
+
+        if (probe.hasAudio) {
+          const tr = await transcribeMediaFile({
+            filePath: resolved.filePath,
+            fileName: resolved.fileName,
+            mediaDir: MEDIA_DIR,
+            workerScriptPath: WHISPER_WORKER_SCRIPT,
+            model,
+            language,
+            wordsPerCaption,
+            prompt,
+          });
+          transcriptText = tr.text || "";
+          rawSegments = tr.segments || [];
+          captions = (tr.captions || []).map((c) => ({
+            text: c.text,
+            startSec: c.startSec,
+            endSec: c.endSec,
+          }));
+          const allSilences = tr.silences || [];
+          // NEVER hide long silences (>= 1.5s) even on 30-60 minute YouTube tracks!
+          longSilences = allSilences.filter((s) => s.durationSec >= 1.5);
+          silences = [...allSilences].sort((a, b) => b.durationSec - a.durationSec).slice(0, 25).sort((a, b) => a.startSec - b.startSec);
+          wordCount = (tr.words || []).length;
+          if (includeWords) words = tr.words;
+          editorialAudit = buildClipEditorialAudit(rawSegments, tr.words);
+        }
+
+        const audioQuality = await analyzeClipAudioQuality(resolved.filePath, {
+          wordCount,
+          durationSec: probe.durationSec,
+          silences,
+        });
+
+        let contactSheetUrl: string | undefined;
+        if (includeContactSheets && probe.hasVideo && stills.length < maxContactSheets) {
+          const sheet = await generateVideoContactSheet({
+            filePath: resolved.filePath,
+            fileName: resolved.fileName,
+            stillsDir: STILLS_DIR,
+            baseUrl,
+            cols: 3,
+            rows: 2,
+            returnBase64: true,
+          });
+          contactSheetUrl = sheet.downloadUrl;
+          stills.push(sheet);
+        }
+
+        const clipType =
+          !probe.hasVideo
+            ? "audio_only"
+            : !probe.hasAudio || wordCount < 3
+              ? "broll_or_silent"
+              : "talking_head";
+
+        analyzedClips.push({
+          index: i,
+          label: raw.label || `Clip ${i + 1}`,
+          fileName: resolved.fileName,
+          url: mediaUrl,
+          clipType,
+          durationSec: probe.durationSec,
+          width: probe.displayWidth ?? probe.width,
+          height: probe.displayHeight ?? probe.height,
+          rotation: probe.rotation || 0,
+          fps: probe.fps,
+          hasVideo: probe.hasVideo,
+          hasAudio: probe.hasAudio,
+          audioQuality,
+          text: transcriptText,
+          wordCount,
+          timelinePhrases: captions.map((c) => `[${c.startSec}s-${c.endSec}s] ${c.text}`),
+          silences,
+          longSilences,
+          ...(editorialAudit
+            ? {
+                hasErrors: editorialAudit.hasErrors,
+                cleanRanges: editorialAudit.cleanRanges,
+                errorRanges: editorialAudit.errorRanges,
+                takes: editorialAudit.takes,
+              }
+            : {}),
+          ...(words ? { words } : {}),
+          ...(contactSheetUrl ? { contactSheetUrl } : {}),
+        });
+      } catch (clipErr) {
+        analyzedClips.push({
+          index: i,
+          label: raw.label || `Clip ${i + 1}`,
+          error: clipErr instanceof Error ? clipErr.message : String(clipErr),
+        });
+      }
+    }
+
+    res.json({
+      ok: true,
+      count: analyzedClips.length,
+      contactSheetsIncluded: stills.length,
+      clips: analyzedClips,
+      stills,
+      editorialHint:
+        "USA 'cleanRanges' y 'takes' (verdict: CLEAN vs ERROR_BLOOPER / INCOMPLETE_TAKE / DUPLICATE_TAKE) de cada clip para descartar 100% de los errores de grabación y tomas repetidas ANTES de llamar a POST /media/rough-cut. NUNCA incluyas ningún rango listado en 'errorRanges'.",
+    });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+// 3. FFmpeg Multi-Clip Rough-Cut Assembler (normalize res/fps + -14 LUFS + 35ms crossfade + B-roll overlays + aligned transcription)
+apiRouter.post("/media/rough-cut", async (req, res) => {
+  try {
+    const baseUrl = getBaseUrl(req);
+    const body = req.body || {};
+    const authHeader = typeof body.authHeader === "string" ? body.authHeader : undefined;
+    const rawSegments = Array.isArray(body.segments) ? body.segments : [];
+    if (rawSegments.length === 0) {
+      res.status(400).json({
+        error: "Debes enviar 'segments: [{ fileName | url | localPath, startSec, endSec }]' con al menos 1 corte.",
+      });
+      return;
+    }
+
+    const resolvedSegments = [];
+    for (let i = 0; i < rawSegments.length; i++) {
+      const s = rawSegments[i] || {};
+      const r = await resolveOrImportMediaFile({
+        fileName: s.fileName ? String(s.fileName) : undefined,
+        localPath: s.localPath ? String(s.localPath) : undefined,
+        url: s.url ? String(s.url) : s.videoUrl ? String(s.videoUrl) : undefined,
+        driveFileId: s.driveFileId ? String(s.driveFileId) : undefined,
+        authHeader: typeof s.authHeader === "string" ? s.authHeader : authHeader,
+      });
+      resolvedSegments.push({
+        filePath: r.filePath,
+        fileName: r.fileName,
+        startSec: Number(s.startSec ?? 0),
+        endSec: Number(s.endSec ?? 0),
+        mute: Boolean(s.mute),
+        volume: s.volume !== undefined ? Number(s.volume) : undefined,
+        label: s.label ? String(s.label) : undefined,
+      });
+    }
+
+    const rawBroll = Array.isArray(body.brollOverlays) ? body.brollOverlays : [];
+    const resolvedBroll = [];
+    for (const b of rawBroll) {
+      if (!b) continue;
+      const r = await resolveOrImportMediaFile({
+        fileName: b.fileName ? String(b.fileName) : undefined,
+        localPath: b.localPath ? String(b.localPath) : undefined,
+        url: b.url ? String(b.url) : b.videoUrl ? String(b.videoUrl) : undefined,
+        driveFileId: b.driveFileId ? String(b.driveFileId) : undefined,
+        authHeader: typeof b.authHeader === "string" ? b.authHeader : authHeader,
+      });
+      resolvedBroll.push({
+        filePath: r.filePath,
+        fileName: r.fileName,
+        startSec: Number(b.startSec ?? 0),
+        endSec: b.endSec !== undefined ? Number(b.endSec) : undefined,
+        atSec: Number(b.atSec ?? 0),
+        durationSec: b.durationSec !== undefined ? Number(b.durationSec) : undefined,
+      });
+    }
+
+    fs.mkdirSync(MEDIA_DIR, { recursive: true });
+    const safeOutStem = String(body.outputName || `roughcut_${Date.now()}`)
+      .replace(/\.mp4$/i, "")
+      .replace(/[^a-zA-Z0-9._-]/g, "_")
+      .slice(0, 64);
+    const outFileName = `${safeOutStem}.mp4`;
+    const outPath = path.join(MEDIA_DIR, outFileName);
+
+    const cutResult = await executeRoughCut({
+      segments: resolvedSegments,
+      brollOverlays: resolvedBroll,
+      outputPath: outPath,
+      width: body.width !== undefined ? Number(body.width) : 1080,
+      height: body.height !== undefined ? Number(body.height) : 1920,
+      fps: body.fps !== undefined ? Number(body.fps) : 30,
+      audioCrossfadeMs: body.audioCrossfadeMs !== undefined ? Number(body.audioCrossfadeMs) : 20,
+      normalizeAudio: body.normalizeAudio !== false,
+      smartSnap: body.smartSnap !== false,
+    });
+
+    const st = fs.statSync(outPath);
+    const videoUrl = `${baseUrl}/media/${encodeURIComponent(outFileName)}`;
+
+    // Optionally re-transcribe the assembled cut with Whisper so captions are 100% synced to the new timeline
+    let transcriptPayload: Record<string, unknown> = {};
+    if (body.autoTranscribe !== false) {
+      try {
+        const tr = await transcribeMediaFile({
+          filePath: outPath,
+          fileName: outFileName,
+          mediaDir: MEDIA_DIR,
+          workerScriptPath: WHISPER_WORKER_SCRIPT,
+          model: body.model ? String(body.model) : undefined,
+          language: body.language ? String(body.language) : "es",
+          wordsPerCaption: body.wordsPerCaption !== undefined ? Number(body.wordsPerCaption) : 3,
+          prompt: body.prompt ? String(body.prompt) : undefined,
+        });
+        const editorialCheck = auditRoughCutOutput(tr.segments || [], cutResult.segmentMap, tr.words);
+        transcriptPayload = {
+          text: tr.text,
+          segments: tr.segments,
+          captions: tr.captions,
+          words: tr.words,
+          ...editorialCheck,
+        };
+      } catch (trErr) {
+        transcriptPayload = {
+          transcribeWarning: trErr instanceof Error ? trErr.message : String(trErr),
+        };
+      }
+    }
+
+    res.json({
+      ok: true,
+      fileName: outFileName,
+      url: videoUrl,
+      videoUrl,
+      localPath: outPath,
+      sizeBytes: st.size,
+      durationSec: cutResult.durationSec,
+      durationInFrames: Math.round(cutResult.durationSec * cutResult.fps),
+      width: cutResult.width,
+      height: cutResult.height,
+      fps: cutResult.fps,
+      finalLufs: cutResult.finalLufs,
+      segmentMap: cutResult.segmentMap,
+      speechSegments: cutResult.speechSegments,
+      spliceAudit: cutResult.spliceAudit,
+      ...transcriptPayload,
+    });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+// 4. Instant 1-second FFmpeg Audio Swap (-c:v copy, zero video re-encoding!)
+// Updates an existing rendered job in-place by default (no duplicate/extra videos in out/api/ or GET /renders)
+// and blocks accidental raw media/rough_cut targeting unless allowRawMedia: true is explicitly passed.
+async function handleReplaceAudioRequest(req: Request, res: Response) {
+  try {
+    const baseUrl = getBaseUrl(req);
+    const body = req.body || {};
+    const allowRawMedia = Boolean(body.allowRawMedia);
+    const keepOriginal = Boolean(body.keepOriginal);
+    const renderId = String(req.params.id || body.renderId || body.jobId || "").trim();
+
+    let resolvedVideoPath: string | null = null;
+    let targetRenderId: string | null = null;
+    let existingJob: RenderJob | undefined;
+
+    if (renderId) {
+      const j = jobs.get(renderId);
+      if (j?.outputPath && fs.existsSync(j.outputPath)) {
+        resolvedVideoPath = j.outputPath;
+        targetRenderId = renderId;
+        existingJob = j;
+      } else if (fs.existsSync(OUTPUT_DIR)) {
+        const match = fs.readdirSync(OUTPUT_DIR).find((f) => f.startsWith(`${renderId}.`));
+        if (match) {
+          resolvedVideoPath = path.join(OUTPUT_DIR, match);
+          targetRenderId = renderId;
+        }
+      }
+    }
+
+    if (!resolvedVideoPath && (body.videoFile || body.videoUrl || body.videoLocalPath)) {
+      const videoUrlStr = body.videoUrl ? String(body.videoUrl) : "";
+      const renderUrlMatch = videoUrlStr.match(/\/renders\/([^/]+)\/download/i);
+      if (renderUrlMatch) {
+        const extractedId = renderUrlMatch[1];
+        const j = jobs.get(extractedId);
+        if (j?.outputPath && fs.existsSync(j.outputPath)) {
+          resolvedVideoPath = j.outputPath;
+          targetRenderId = extractedId;
+          existingJob = j;
+        } else if (fs.existsSync(OUTPUT_DIR)) {
+          const match = fs.readdirSync(OUTPUT_DIR).find((f) => f.startsWith(`${extractedId}.`));
+          if (match) {
+            resolvedVideoPath = path.join(OUTPUT_DIR, match);
+            targetRenderId = extractedId;
+          }
+        }
+      }
+
+      if (!resolvedVideoPath) {
+        const r = await resolveOrImportMediaFile({
+          fileName: body.videoFile ? String(body.videoFile) : undefined,
+          url: body.videoUrl ? String(body.videoUrl) : undefined,
+          localPath: body.videoLocalPath ? String(body.videoLocalPath) : undefined,
+        });
+        const isInsideMediaDir =
+          path.resolve(path.dirname(r.filePath)) === path.resolve(MEDIA_DIR);
+        if (isInsideMediaDir && !allowRawMedia) {
+          res.status(400).json({
+            error: `Bloqueado para evitar videos duplicados sin subtítulos: "${r.fileName}" está en media/ (clip crudo o rough_cut). Pasa el 'renderId' de un video YA renderizado con subtítulos/gráficos en Remotion (de GET /renders), o si realmente quieres mezclar un clip crudo pasa allowRawMedia: true.`,
+          });
+          return;
+        }
+        resolvedVideoPath = r.filePath;
+      }
+    }
+
+    if (!resolvedVideoPath) {
+      res.status(404).json({
+        error: "No se encontró el video renderizado destino. Pasa 'renderId'/'jobId' de un render completado en Remotion.",
+      });
+      return;
+    }
+
+    const resolvedAudioPath = resolveLocalAudioPath({
+      fileName: body.audioFile ? String(body.audioFile) : undefined,
+      url: body.audioUrl ? String(body.audioUrl) : undefined,
+      localPath: body.audioLocalPath ? String(body.audioLocalPath) : undefined,
+    });
+    if (!resolvedAudioPath) {
+      res.status(404).json({
+        error: "No se encontró la pista de audio nueva. Pasa 'audioUrl', 'audioFile' o 'audioLocalPath' (ej. salida de mix_audio).",
+      });
+      return;
+    }
+
+    fs.mkdirSync(OUTPUT_DIR, { recursive: true });
+    const nowIso = new Date().toISOString();
+
+    // Update existing rendered job IN-PLACE (atomic rename) so we NEVER leave orphaned 85 MB extra videos in out/api/ or GET /renders!
+    if (targetRenderId && !keepOriginal) {
+      const tmpOutPath = path.join(OUTPUT_DIR, `.swap_${targetRenderId}_${Date.now()}.mp4`);
+      try {
+        const swapped = await replaceVideoAudioTrack({
+          videoPath: resolvedVideoPath,
+          audioPath: resolvedAudioPath,
+          outputPath: tmpOutPath,
+          audioVolume: body.audioVolume !== undefined ? Number(body.audioVolume) : 1,
+        });
+        fs.renameSync(tmpOutPath, resolvedVideoPath);
+
+        if (existingJob) {
+          existingJob.fileSizeBytes = swapped.sizeBytes;
+          existingJob.finishedAt = nowIso;
+          existingJob.status = "completed";
+          existingJob.progress = 1;
+        } else {
+          jobs.set(targetRenderId, {
+            id: targetRenderId,
+            compositionId: "UpdatedRenderAudio",
+            codec: "h264",
+            imageFormat: "jpeg",
+            inputProps: {},
+            status: "completed",
+            progress: 1,
+            createdAt: nowIso,
+            startedAt: nowIso,
+            finishedAt: nowIso,
+            outputPath: resolvedVideoPath,
+            fileSizeBytes: swapped.sizeBytes,
+          });
+        }
+
+        const downloadUrl = `${baseUrl}/renders/${targetRenderId}/download`;
+        res.json({
+          ok: true,
+          id: targetRenderId,
+          jobId: targetRenderId,
+          status: "completed",
+          updatedInPlace: true,
+          downloadUrl,
+          videoUrl: downloadUrl,
+          outputPath: resolvedVideoPath,
+          durationSec: swapped.durationSec,
+          sizeBytes: swapped.sizeBytes,
+          finalLufs: swapped.finalLufs,
+          note: "Audio reemplazado al instante sobre el mismo render existente (-c:v copy, sin crear videos duplicados).",
+        });
+        return;
+      } catch (swapErr) {
+        try {
+          if (fs.existsSync(tmpOutPath)) fs.unlinkSync(tmpOutPath);
+        } catch {}
+        throw swapErr;
+      }
+    }
+
+    // Fallback when keepOriginal: true or allowRawMedia: true
+    const newJobId = crypto.randomUUID();
+    const outFileName = `${newJobId}.mp4`;
+    const outPath = path.join(OUTPUT_DIR, outFileName);
+
+    const swapped = await replaceVideoAudioTrack({
+      videoPath: resolvedVideoPath,
+      audioPath: resolvedAudioPath,
+      outputPath: outPath,
+      audioVolume: body.audioVolume !== undefined ? Number(body.audioVolume) : 1,
+    });
+
+    const syntheticJob: RenderJob = {
+      id: newJobId,
+      compositionId: "AudioReplacedVideo",
+      codec: "h264",
+      imageFormat: "jpeg",
+      inputProps: {},
+      status: "completed",
+      progress: 1,
+      createdAt: nowIso,
+      startedAt: nowIso,
+      finishedAt: nowIso,
+      outputPath: outPath,
+      fileSizeBytes: swapped.sizeBytes,
+    };
+    jobs.set(newJobId, syntheticJob);
+
+    const downloadUrl = `${baseUrl}/renders/${newJobId}/download`;
+    res.json({
+      ok: true,
+      id: newJobId,
+      jobId: newJobId,
+      status: "completed",
+      downloadUrl,
+      videoUrl: downloadUrl,
+      outputPath: outPath,
+      durationSec: swapped.durationSec,
+      sizeBytes: swapped.sizeBytes,
+      finalLufs: swapped.finalLufs,
+      note: "Audio reemplazado al instante con FFmpeg (-c:v copy) sin re-renderizar el video.",
+    });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+}
+
+apiRouter.post("/renders/:id/replace-audio", handleReplaceAudioRequest);
+apiRouter.post("/video/replace-audio", handleReplaceAudioRequest);
+
+// ============================================================================
+// SYSTEM VERSION & SAFE ENGINE AUTO-UPDATE (Multi-PC Git Base Sync)
+// ============================================================================
+apiRouter.get("/system/version", async (_req, res) => {
+  try {
+    const status = await runUpdaterScript(["--check"], 20_000);
+    await refreshGitCommit();
+    res.json({
+      ...status,
+      engineVersion: status.engineVersion || ENGINE_VERSION,
+      localCommit: status.localCommit || currentGitCommit,
+      activeRenders,
+      queuedRenders: queue.length,
+      updateInProgress,
+    });
+  } catch (err) {
+    res.status(500).json({
+      ok: false,
+      engineVersion: ENGINE_VERSION,
+      localCommit: currentGitCommit,
+      activeRenders,
+      queuedRenders: queue.length,
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+});
+
+apiRouter.post("/system/update", async (req, res) => {
+  const force = Boolean(req.body?.force);
+  if (updateInProgress) {
+    res.status(409).json({
+      ok: false,
+      error: "Ya hay una actualización del motor Remotion en curso.",
+    });
+    return;
+  }
+  if ((activeRenders > 0 || queue.length > 0) && !force) {
+    res.status(409).json({
+      ok: false,
+      error: `Hay ${activeRenders} render(s) activo(s) y ${queue.length} en cola. Espera a que terminen antes de actualizar (o envía { "force": true }).`,
+      activeRenders,
+      queuedRenders: queue.length,
+    });
+    return;
+  }
+
+  updateInProgress = true;
+  try {
+    const result = await runUpdaterScript(["--no-restart"], 240_000);
+    if (!result.ok) {
+      res.status(500).json(result);
+      return;
+    }
+
+    const updated = Boolean(result.updated);
+    res.json({
+      ...result,
+      restarting: updated,
+      note: updated
+        ? "Motor Remotion actualizado correctamente. Reiniciando el servicio en segundo plano..."
+        : "El motor Remotion ya se encontraba en la última versión.",
+    });
+
+    if (updated) {
+      setTimeout(() => {
+        console.log("[remotion-api] Restarting after base engine update...");
+        if (process.platform === "linux") {
+          const child = spawn("systemctl", ["--user", "restart", "remotion-api.service"], {
+            detached: true,
+            stdio: "ignore",
+          });
+          child.unref();
+        } else if (process.platform === "darwin" && typeof process.getuid === "function") {
+          const child = spawn("launchctl", ["kickstart", "-k", `gui/${process.getuid()}/com.nexus.remotion-api`], {
+            detached: true,
+            stdio: "ignore",
+          });
+          child.unref();
+        } else if (process.platform === "win32") {
+          const child = spawn("cmd.exe", ["/c", "schtasks /End /TN NexusRemotionAPI & schtasks /Run /TN NexusRemotionAPI"], {
+            detached: true,
+            stdio: "ignore",
+          });
+          child.unref();
+        }
+        // Fallback: graceful exit so systemd/LaunchAgent/supervisor restarts process cleanly
+        setTimeout(() => {
+          server.close(() => process.exit(0));
+          setTimeout(() => process.exit(0), 2000).unref();
+        }, 400).unref();
+      }, 600).unref();
+    }
+  } catch (err) {
+    res.status(500).json({
+      ok: false,
+      error: err instanceof Error ? err.message : String(err),
+    });
+  } finally {
+    updateInProgress = false;
+  }
+});
+
+// Soporta tanto las rutas estándar (/renders, /compositions, /stills) como /api/*
+app.use("/api", apiRouter);
+app.use("/", apiRouter);
+
+const server = app.listen(PORT, HOST, () => {
+  console.log(`[remotion-api] Nexus Remotion Engine v${ENGINE_VERSION} listening on http://${HOST}:${PORT}`);
+  console.log(`[remotion-api] OpenAPI spec: http://localhost:${PORT}/openapi.json`);
+  console.log(
+    `[remotion-api] Auth: ${API_KEY ? "ENABLED (REMOTION_API_KEY)" : "DISABLED (set REMOTION_API_KEY to enable)"}`,
+  );
+  void ensureBundle().catch((err) => {
+    console.error("[remotion-api] Initial bundle failed:", err);
+  });
+  void ensureStarterSfxPack(MEDIA_DIR, PUBLIC_BASE_URL || `http://localhost:${PORT}`)
+    .then((n) => {
+      if (n > 0) console.log(`[remotion-api] Pre-populated ${n} studio SFX in ${getSfxDir(MEDIA_DIR)}`);
+    })
+    .catch((err) => console.warn("[remotion-api] Starter SFX pack warning:", err));
+
+  if (String(process.env.AUTO_UPDATE_ON_BOOT || "").toLowerCase() === "true") {
+    setTimeout(() => {
+      if (activeRenders > 0 || queue.length > 0) return;
+      void runUpdaterScript(["--check"], 15_000)
+        .then((status) => {
+          if (status?.ok && status?.updateAvailable) {
+            console.log(
+              `[remotion-api] AUTO_UPDATE_ON_BOOT: update found (${status.localCommit} -> ${status.remoteCommit}), applying...`,
+            );
+            const child = spawn(process.execPath, [path.join(PROJECT_ROOT, "scripts", "update.mjs")], {
+              cwd: PROJECT_ROOT,
+              detached: true,
+              stdio: "ignore",
+            });
+            child.unref();
+          }
+        })
+        .catch((err) => console.warn("[remotion-api] AUTO_UPDATE_ON_BOOT check skipped:", err?.message || err));
+    }, 5000).unref();
+  }
+});
+
+for (const signal of ["SIGINT", "SIGTERM"] as const) {
+  process.on(signal, () => {
+    console.log(`[remotion-api] Received ${signal}, shutting down...`);
+    server.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 3000).unref();
+  });
+}

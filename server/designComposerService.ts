@@ -1,0 +1,1249 @@
+import fs from "node:fs";
+import path from "node:path";
+import sharp from "sharp";
+import {
+  getCustomDir,
+  readCustomRegistry,
+  restoreCustomState,
+  snapshotCustomState,
+  withCustomMutationLock,
+  writeCustomRegistryAndIndex,
+  type CustomCompositionMeta,
+} from "./customCompositions";
+import {
+  analyzeCutoutSilhouette,
+  enhanceSubjectPhoto,
+  extractImagePalette,
+  removeImageBackground,
+  renderGraphicDesign,
+  renderThumbnailVariants,
+  type DesignAuditResult,
+  type PortraitSilhouetteMetrics,
+} from "./graphicDesignService";
+import { selectAiBackground } from "./aiBackgroundBankService";
+
+export type DesignTemplateId =
+  | "podcast_hero_quote"
+  | "rivalry_dual"
+  | "brand_history"
+  | "documentary_poster"
+  | "creator_reaction"
+  | "editorial_collage"
+  | "split_compare"
+  | "brutal_stat"
+  | "product_3d";
+
+export interface DesignAssetInput {
+  url?: string;
+  localPath?: string;
+  mediaFileName?: string;
+  base64?: string;
+  tone?: "natural" | "warm_sepia" | "cinematic_warm" | "noir";
+  framing?: "bust" | "head_shoulders" | "full" | "original";
+  rimColor?: string;
+  rimSide?: "left" | "right" | "both" | "top";
+  rimStrength?: number;
+  removeBg?: boolean;
+}
+
+export type AssetInputOrString = string | DesignAssetInput;
+
+export interface ComposeDesignRecipe {
+  id: string;
+  template: DesignTemplateId;
+  width?: number;
+  height?: number;
+  // High-level copy slots (engine auto-fits typography, zero CSS needed!)
+  prefixText?: string;
+  brandName?: string;
+  headline?: string;
+  topLine?: string;
+  mainStat?: string;
+  highlightPill?: string;
+  bottomHook?: string;
+  brandBadge?: string;
+  subBadge?: string;
+  footerPrefix?: string;
+  footerBrand?: string;
+  statText?: string;
+  trend?: "up" | "down";
+  leftLabel?: string;
+  rightLabel?: string;
+  centerBadgeText?: string;
+  // Real photographic / pre-made AI Bank assets (URLs, base64 from chat attachmentIndex, or "ai:<category>" shortcut!)
+  background?: AssetInputOrString;
+  rightBackground?: AssetInputOrString;
+  aiBackgroundCategory?: string;
+  aiBackgroundQuery?: string;
+  buildingImage?: AssetInputOrString;
+  subject?: AssetInputOrString;
+  leftSubject?: AssetInputOrString;
+  rightSubject?: AssetInputOrString;
+  logo?: AssetInputOrString;
+  productImage?: AssetInputOrString;
+  propImage?: AssetInputOrString;
+  photos?: Array<{ src: string; caption?: string }>;
+  // Visual style knobs (semantic, zero pixel math)
+  accentColor?: string; // hex or "auto"
+  highlightColor?: string;
+  footerBrandColor?: string;
+  leftColor?: string;
+  rightColor?: string;
+  tone?: "natural" | "warm_sepia" | "cinematic_warm" | "noir";
+  font?: string;
+  leftScale?: number;
+  rightScale?: number;
+  subjectScale?: number;
+  leftOffsetX?: number;
+  rightOffsetX?: number;
+  leftOffsetY?: number;
+  rightOffsetY?: number;
+  subjectOffsetX?: number;
+  subjectOffsetY?: number;
+  textScale?: number;
+  tintColor?: string;
+  backgroundBrightness?: "brighter" | "normal" | "darker" | number;
+  backgroundBlur?: number;
+  variants?: boolean;
+  imageFormat?: "png" | "jpeg" | "webp";
+}
+
+export const DESIGN_TEMPLATES_CATALOG = [
+  {
+    id: "podcast_hero_quote",
+    label: "Podcast / Entrevista / Caso de Negocio (Estilo Dinstinto / The Wild Project)",
+    bestFor: "2 protagonistas en extremos + frase central impactante + pill de color + firma inferior (3 carriles anti-colisión)",
+    requiredFields: ["background", "leftSubject", "rightSubject", "topLine", "mainStat", "highlightPill"],
+    optionalFields: ["brandBadge", "footerPrefix", "footerBrand", "accentColor", "footerBrandColor", "font"],
+  },
+  {
+    id: "rivalry_dual",
+    label: "Duelo de Fundadores / Historia de Marca con 2 Rivales (Estilo LA HISTORIA DE SNAPCHAT)",
+    bestFor: "Banner grunge superior + 2 personas cara a cara alineadas 1:1 + logo oficial real al centro + fondo dividido + hook inferior",
+    requiredFields: ["brandName", "background", "leftSubject", "rightSubject"],
+    optionalFields: ["prefixText", "rightBackground", "logo", "centerBadgeText", "bottomHook", "highlightColor"],
+  },
+  {
+    id: "brand_history",
+    label: "Historia de Marca / Fundador + Fachada Real (Estilo LA HISTORIA DE HEINEKEN / WALMART)",
+    bestFor: "1 fundador histórico (en warm_sepia) a gran tamaño + fotografía real de edificio/tienda/fachada + banner grunge superior",
+    requiredFields: ["brandName", "buildingImage", "subject"],
+    optionalFields: ["prefixText", "highlightColor", "tone", "subjectScale"],
+  },
+  {
+    id: "documentary_poster",
+    label: "Documental Cinematográfico (Estilo MagnatesMedia / Netflix)",
+    bestFor: "Foto dramática de fondo + protagonista con iluminación de estudio + titular de 2-3 palabras + subtítulo",
+    requiredFields: ["headline", "background"],
+    optionalFields: ["subject", "subBadge", "accentColor", "font"],
+  },
+  {
+    id: "creator_reaction",
+    label: "YouTube Creator / Reacción Directa",
+    bestFor: "Persona expresiva en primer plano + objeto/logo lateral + titular masivo de 2-4 palabras + flecha",
+    requiredFields: ["headline", "background", "subject"],
+    optionalFields: ["propImage", "accentColor", "subBadge"],
+  },
+  {
+    id: "editorial_collage",
+    label: "Collage Editorial / Periodismo Visual (Estilo Vox / Johnny Harris)",
+    bestFor: "Papel editorial texturizado + fotos reales rasgadas con captions + titular subrayado con marcador",
+    requiredFields: ["headline", "photos"],
+    optionalFields: ["subBadge", "accentColor"],
+  },
+  {
+    id: "split_compare",
+    label: "Comparativa Antes vs Después / A vs B",
+    bestFor: "Dos fotografías reales divididas con línea brillante + badge central VS + etiquetas superiores",
+    requiredFields: ["background", "rightBackground", "leftLabel", "rightLabel"],
+    optionalFields: ["centerBadgeText", "leftColor", "rightColor"],
+  },
+  {
+    id: "brutal_stat",
+    label: "Dato Gigante / Finanzas / Shock Económico",
+    bestFor: "Número gigante (-84%, $3B, 10X) + curva dramática de tendencia + foto real oscura + protagonista opcional",
+    requiredFields: ["statText", "headline", "background"],
+    optionalFields: ["subject", "trend", "accentColor"],
+  },
+  {
+    id: "product_3d",
+    label: "Showcase Tech / Software / Review en 3D",
+    bestFor: "Producto o captura en perspectiva 3D flotante con halo luminoso + titular limpio a la izquierda",
+    requiredFields: ["headline", "productImage"],
+    optionalFields: ["background", "subBadge", "accentColor"],
+  },
+] as const;
+
+function sanitizeId(raw: string): string {
+  // Remotion composition IDs only allow [A-Za-z0-9-] AND JS export names only allow [A-Za-z0-9]
+  // Using pure alphanumeric PascalCase guarantees 100% compatibility with BOTH Remotion & TypeScript!
+  const cleaned = String(raw || "")
+    .replace(/[^A-Za-z0-9]+/g, "")
+    .replace(/^[^A-Za-z]+/, "");
+  if (!cleaned) return `StudioDesign${Date.now().toString().slice(-4)}`;
+  return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+}
+
+function escapeJsStr(val: unknown): string {
+  return JSON.stringify(String(val ?? ""));
+}
+
+function normalizeAssetObj(input?: AssetInputOrString): DesignAssetInput | undefined {
+  if (!input) return undefined;
+  if (typeof input === "string") {
+    const trimmed = input.trim();
+    if (!trimmed) return undefined;
+    if (trimmed.startsWith("data:image/")) return { base64: trimmed };
+    if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) return { url: trimmed };
+    if (trimmed.startsWith("/")) return { localPath: trimmed };
+    return { mediaFileName: trimmed };
+  }
+  if (typeof input === "object") {
+    return input;
+  }
+  return undefined;
+}
+
+function resolveLocalPathFromUrl(urlStr: string, mediaDir: string): string | undefined {
+  const m = urlStr.match(/\/media\/(cutouts|web-images|stock|designs|ai-backgrounds|upscaled)\/([^?#]+)/i);
+  if (!m) return undefined;
+  const sub = m[1];
+  const file = decodeURIComponent(m[2]);
+  const full = path.join(mediaDir, sub, file);
+  return fs.existsSync(full) ? full : undefined;
+}
+
+async function importRawImageIfBase64(params: {
+  asset: DesignAssetInput;
+  label: string;
+  mediaDir: string;
+  baseUrl: string;
+}): Promise<string> {
+  const { asset, label, mediaDir, baseUrl } = params;
+  if (asset.url) return asset.url;
+  if (asset.localPath && fs.existsSync(asset.localPath)) {
+    const rel = path.relative(mediaDir, asset.localPath);
+    if (!rel.startsWith("..")) {
+      return `${baseUrl}/media/${rel.split(path.sep).map(encodeURIComponent).join("/")}`;
+    }
+    const webDir = path.join(mediaDir, "web-images");
+    fs.mkdirSync(webDir, { recursive: true });
+    const ext = path.extname(asset.localPath) || ".png";
+    const fname = `${label}_${Date.now()}${ext}`;
+    fs.copyFileSync(asset.localPath, path.join(webDir, fname));
+    return `${baseUrl}/media/web-images/${encodeURIComponent(fname)}`;
+  }
+  if (asset.mediaFileName) {
+    const candidates = [
+      path.join(mediaDir, asset.mediaFileName),
+      path.join(mediaDir, "web-images", asset.mediaFileName),
+      path.join(mediaDir, "stock", asset.mediaFileName),
+      path.join(mediaDir, "cutouts", asset.mediaFileName),
+    ];
+    for (const c of candidates) {
+      if (fs.existsSync(c)) {
+        const rel = path.relative(mediaDir, c);
+        return `${baseUrl}/media/${rel.split(path.sep).map(encodeURIComponent).join("/")}`;
+      }
+    }
+  }
+  if (asset.base64) {
+    const webDir = path.join(mediaDir, "web-images");
+    fs.mkdirSync(webDir, { recursive: true });
+    const raw = asset.base64.includes(",") ? asset.base64.split(",")[1] : asset.base64;
+    const buf = Buffer.from(raw, "base64");
+    const fname = `${label}_upload_${Date.now()}.png`;
+    await sharp(buf).png().toFile(path.join(webDir, fname));
+    return `${baseUrl}/media/web-images/${encodeURIComponent(fname)}`;
+  }
+  throw new Error(`No se pudo resolver el recurso gráfico '${label}'. Proporciona una URL válida o attachmentIndex.`);
+}
+
+async function prepareSubjectAsset(params: {
+  asset?: AssetInputOrString;
+  label: string;
+  defaultTone: "natural" | "warm_sepia" | "cinematic_warm" | "noir";
+  defaultRimColor: string;
+  defaultRimSide: "left" | "right" | "both" | "top";
+  mediaDir: string;
+  cutoutsDir: string;
+  baseUrl: string;
+}): Promise<{ url: string; metrics?: PortraitSilhouetteMetrics; enhanced: boolean } | undefined> {
+  const norm = normalizeAssetObj(params.asset);
+  if (!norm) return undefined;
+
+  // Fast path: if already an enhanced cutout on disk AND already bust-balanced, reuse instantly!
+  if (norm.url && norm.url.includes("/media/cutouts/") && norm.url.includes("_enhanced_")) {
+    const diskPath = resolveLocalPathFromUrl(norm.url, params.mediaDir);
+    if (diskPath) {
+      try {
+        const m = await analyzeCutoutSilhouette(diskPath);
+        if (!m.isLikelyPortrait || m.headHeightPct >= 47) {
+          return { url: norm.url, metrics: m, enhanced: false };
+        }
+      } catch {}
+    }
+  }
+
+  const res = await enhanceSubjectPhoto({
+    base64: norm.base64,
+    url: norm.url,
+    localPath: norm.localPath,
+    mediaFileName: norm.mediaFileName,
+    fileName: params.label,
+    removeBg: norm.removeBg !== false,
+    framing: norm.framing || "bust",
+    clarity: 0.65,
+    tone: norm.tone || params.defaultTone,
+    rimColor: norm.rimColor || params.defaultRimColor,
+    rimSide: norm.rimSide || params.defaultRimSide,
+    rimStrength: norm.rimStrength ?? 0.34,
+    returnBase64: false,
+    mediaDir: params.mediaDir,
+    cutoutsDir: params.cutoutsDir,
+    baseUrl: params.baseUrl,
+  });
+
+  const diskPath = path.join(params.cutoutsDir, res.fileName);
+  let metrics: PortraitSilhouetteMetrics | undefined;
+  try {
+    metrics = await analyzeCutoutSilhouette(diskPath);
+  } catch {}
+  return { url: res.url, metrics, enhanced: true };
+}
+
+async function prepareLogoAsset(params: {
+  asset?: AssetInputOrString;
+  mediaDir: string;
+  cutoutsDir: string;
+  baseUrl: string;
+}): Promise<string | undefined> {
+  const norm = normalizeAssetObj(params.asset);
+  if (!norm) return undefined;
+  const resolvedUrl = await importRawImageIfBase64({
+    asset: norm,
+    label: "logo",
+    mediaDir: params.mediaDir,
+    baseUrl: params.baseUrl,
+  });
+
+  // If logo is a JPG or lacks alpha transparency, auto-strip background cleanly
+  const diskPath = resolveLocalPathFromUrl(resolvedUrl, params.mediaDir);
+  if (diskPath) {
+    try {
+      const sample = await sharp(diskPath).resize(48, 48, { fit: "fill" }).ensureAlpha().raw().toBuffer();
+      let transparentPx = 0;
+      for (let i = 3; i < sample.length; i += 4) {
+        if (sample[i] < 24) transparentPx++;
+      }
+      if (transparentPx / (sample.length / 4) < 0.08) {
+        const cleaned = await removeImageBackground({
+          localPath: diskPath,
+          fileName: "brand_logo",
+          trimTransparent: true,
+          returnBase64: false,
+          mediaDir: params.mediaDir,
+          cutoutsDir: params.cutoutsDir,
+          baseUrl: params.baseUrl,
+        });
+        return cleaned.url;
+      }
+    } catch {}
+  }
+  return resolvedUrl;
+}
+
+/**
+ * Generates an X-Ray Blueprint QA Sheet (the graphic-design equivalent of video's audit_timeline!):
+ * Stamps live HUD metrics, rule-of-thirds grid, subject/eye-line safe lanes, headline safe lane,
+ * and the YouTube 14:25 danger corner directly over a copy of the rendered thumbnail so the LLM
+ * sees exact spatial layout with ZERO blind spots!
+ */
+export async function buildDesignXRaySheet(params: {
+  imagePath: string;
+  outPath: string;
+  template: DesignTemplateId;
+  audit: DesignAuditResult;
+  leftHeadPct?: number;
+  rightHeadPct?: number;
+}): Promise<{ base64: string; width: number; height: number }> {
+  const { imagePath, outPath, template, audit, leftHeadPct, rightHeadPct } = params;
+  const W = 1280;
+  const H = 720;
+  const hudH = 44;
+  const totalH = H + hudH;
+
+  const baseImg = await sharp(imagePath).resize(W, H, { fit: "cover" }).png().toBuffer();
+
+  const passColor = audit.pass ? "#22c55e" : "#ef4444";
+  const passLabel = audit.pass ? "PASS" : "FAIL — CORREGIR";
+  const balText = audit.metrics.portraitBalanceRatio ? `BAL:${audit.metrics.portraitBalanceRatio}x` : "BAL:N/A";
+  const hudText = `X-RAY QA [${template.toUpperCase()}] · ${passLabel} · SCORE ${audit.score}/100 · ${balText} · DARK ${audit.metrics.darkPixelPct}% · CONTRAST ${audit.metrics.contrastSpread} · ISSUES: ${audit.issues.length}`;
+
+  // Template-specific lane annotations
+  let laneOverlays = "";
+  if (template === "podcast_hero_quote") {
+    laneOverlays = `
+      <rect x="14" y="138" width="376" height="572" fill="none" stroke="#22c55e" stroke-width="2.5" stroke-dasharray="10 6"/>
+      <text x="24" y="160" fill="#4ade80" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" font-weight="700">CARRIL IZQ ${leftHeadPct ? `(cabeza ${leftHeadPct}%)` : ""}</text>
+      <rect x="890" y="138" width="376" height="572" fill="none" stroke="#22c55e" stroke-width="2.5" stroke-dasharray="10 6"/>
+      <text x="900" y="160" fill="#4ade80" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" font-weight="700">CARRIL DER ${rightHeadPct ? `(cabeza ${rightHeadPct}%)` : ""}</text>
+      <line x1="14" y1="292" x2="1266" y2="292" stroke="#facc15" stroke-width="2" stroke-dasharray="6 6" opacity="0.85"/>
+      <text x="640" y="284" text-anchor="middle" fill="#fde047" font-family="DejaVu Sans, Arial, sans-serif" font-size="12" font-weight="700">LÍNEA DE OJOS ALINEADA</text>
+      <rect x="396" y="128" width="488" height="310" fill="none" stroke="#38bdf8" stroke-width="2.5" stroke-dasharray="8 5"/>
+      <text x="406" y="120" fill="#38bdf8" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" font-weight="700">CARRIL TITULAR EXCLUSIVO (CERO COLISIÓN)</text>
+    `;
+  } else if (template === "rivalry_dual") {
+    laneOverlays = `
+      <rect x="16" y="10" width="1248" height="136" fill="none" stroke="#38bdf8" stroke-width="2.5" stroke-dasharray="8 5"/>
+      <text x="28" y="30" fill="#38bdf8" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" font-weight="700">BANNER SUPERIOR (SAFE LINE y=146px)</text>
+      <rect x="16" y="154" width="464" height="492" fill="none" stroke="#22c55e" stroke-width="2.5" stroke-dasharray="10 6"/>
+      <text x="26" y="176" fill="#4ade80" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" font-weight="700">SUJETO IZQ ${leftHeadPct ? `(${leftHeadPct}%)` : ""}</text>
+      <rect x="800" y="154" width="464" height="492" fill="none" stroke="#22c55e" stroke-width="2.5" stroke-dasharray="10 6"/>
+      <text x="810" y="176" fill="#4ade80" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" font-weight="700">SUJETO DER ${rightHeadPct ? `(${rightHeadPct}%)` : ""}</text>
+      <line x1="16" y1="286" x2="1264" y2="286" stroke="#facc15" stroke-width="2" stroke-dasharray="6 6" opacity="0.85"/>
+    `;
+  } else if (template === "brand_history") {
+    laneOverlays = `
+      <rect x="16" y="10" width="1248" height="136" fill="none" stroke="#38bdf8" stroke-width="2.5" stroke-dasharray="8 5"/>
+      <rect x="12" y="154" width="600" height="560" fill="none" stroke="#22c55e" stroke-width="2.5" stroke-dasharray="10 6"/>
+      <text x="24" y="176" fill="#4ade80" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" font-weight="700">FUNDADOR (SAFE LINE y=154px)</text>
+    `;
+  }
+
+  const issueBanner =
+    audit.issues.length > 0
+      ? `<rect x="0" y="${H - 36}" width="${W}" height="36" fill="rgba(185,28,28,0.92)"/>
+         <text x="16" y="${H - 13}" fill="#ffffff" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" font-weight="700">⚠ ${audit.issues.map((i) => `[${i.code}] ${i.message}`).join(" | ").slice(0, 145).replace(/[<>&]/g, "")}</text>`
+      : "";
+
+  const overlaySvg = Buffer.from(
+    `<svg width="${W}" height="${totalH}" xmlns="http://www.w3.org/2000/svg">
+      <!-- Top Telemetry HUD Bar -->
+      <rect x="0" y="0" width="${W}" height="${hudH}" fill="#0b1120"/>
+      <rect x="0" y="0" width="10" height="${hudH}" fill="${passColor}"/>
+      <text x="22" y="28" fill="#f8fafc" font-family="DejaVu Sans, Arial, sans-serif" font-size="15" font-weight="800">${hudText.replace(/[<>&]/g, "")}</text>
+
+      <!-- Rule of Thirds & Center Guides on image area (offset +hudH) -->
+      <g transform="translate(0, ${hudH})">
+        <line x1="427" y1="0" x2="427" y2="${H}" stroke="#ffffff" stroke-width="1" stroke-dasharray="4 6" opacity="0.32"/>
+        <line x1="640" y1="0" x2="640" y2="${H}" stroke="#ffffff" stroke-width="1" stroke-dasharray="2 8" opacity="0.28"/>
+        <line x1="853" y1="0" x2="853" y2="${H}" stroke="#ffffff" stroke-width="1" stroke-dasharray="4 6" opacity="0.32"/>
+        <line x1="0" y1="240" x2="${W}" y2="240" stroke="#ffffff" stroke-width="1" stroke-dasharray="4 6" opacity="0.28"/>
+        <line x1="0" y1="480" x2="${W}" y2="480" stroke="#ffffff" stroke-width="1" stroke-dasharray="4 6" opacity="0.28"/>
+
+        ${laneOverlays}
+
+        <!-- YouTube 14:25 Danger Zone -->
+        <rect x="${W - 196}" y="${H - 72}" width="184" height="60" rx="8" fill="rgba(239,68,68,0.22)" stroke="#ef4444" stroke-width="2.5" stroke-dasharray="6 4"/>
+        <text x="${W - 104}" y="${H - 37}" text-anchor="middle" fill="#fecaca" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" font-weight="800">YT 14:25 ZONE</text>
+
+        ${issueBanner}
+      </g>
+    </svg>`,
+  );
+
+  const overlayBuf = await sharp(overlaySvg).resize(W, totalH, { fit: "fill" }).png().toBuffer();
+
+  const composedBuf = await sharp({
+    create: { width: W, height: totalH, channels: 4, background: { r: 11, g: 17, b: 32, alpha: 1 } },
+  })
+    .composite([
+      { input: baseImg, left: 0, top: hudH },
+      { input: overlayBuf, left: 0, top: 0 },
+    ])
+    .png()
+    .toBuffer();
+
+  await sharp(composedBuf)
+    .resize({ width: 1024, withoutEnlargement: true })
+    .jpeg({ quality: 86, mozjpeg: true })
+    .toFile(outPath);
+
+  const meta = await sharp(outPath).metadata();
+  return {
+    base64: `data:image/jpeg;base64,${fs.readFileSync(outPath).toString("base64")}`,
+    width: meta.width || 1024,
+    height: meta.height || 612,
+  };
+}
+
+function buildArchetypeJsx(params: {
+  template: DesignTemplateId;
+  recipe: ComposeDesignRecipe;
+  resolvedBg?: string;
+  resolvedRightBg?: string;
+  resolvedBuilding?: string;
+  resolvedSubject?: string;
+  resolvedLeft?: string;
+  resolvedRight?: string;
+  resolvedLogo?: string;
+  resolvedProduct?: string;
+  resolvedProp?: string;
+  accentColor: string;
+  highlightColor: string;
+  leftScale: number;
+  rightScale: number;
+  variantOverride?: number;
+}): { imports: string[]; jsx: string } {
+  const {
+    template,
+    recipe,
+    resolvedBg,
+    resolvedRightBg,
+    resolvedBuilding,
+    resolvedSubject,
+    resolvedLeft,
+    resolvedRight,
+    resolvedLogo,
+    resolvedProduct,
+    resolvedProp,
+    accentColor,
+    highlightColor,
+    leftScale,
+    rightScale,
+    variantOverride,
+  } = params;
+
+  const fontProp = recipe.font ? ` font=${escapeJsStr(recipe.font)}` : "";
+  const effectiveAccent = variantOverride === 2 ? "#facc15" : accentColor;
+  const effectiveHighlight = variantOverride === 2 ? "#22d3ee" : highlightColor;
+  const bgBrightNum =
+    typeof recipe.backgroundBrightness === "number" && Number.isFinite(recipe.backgroundBrightness)
+      ? Math.max(0.45, Math.min(1.8, recipe.backgroundBrightness))
+      : recipe.backgroundBrightness === "brighter"
+        ? 1.28
+        : recipe.backgroundBrightness === "darker"
+          ? 0.72
+          : 1;
+  const bgBlurNum =
+    typeof recipe.backgroundBlur === "number" && Number.isFinite(recipe.backgroundBlur)
+      ? Math.max(0, Math.min(12, recipe.backgroundBlur))
+      : undefined;
+  const singleSubjectScale = recipe.subjectScale ?? leftScale ?? 1;
+
+  if (template === "podcast_hero_quote") {
+    const tint =
+      recipe.tintColor !== undefined
+        ? recipe.tintColor
+        : recipe.backgroundBrightness === "brighter" || bgBrightNum > 1.1
+          ? "rgba(6, 10, 18, 0.18)"
+          : recipe.backgroundBrightness === "darker" || bgBrightNum < 0.85
+            ? "rgba(4, 8, 16, 0.56)"
+            : "rgba(6, 10, 18, 0.30)";
+    return {
+      imports: ["PodcastHeroQuote"],
+      jsx: `<PodcastHeroQuote
+        backgroundImage=${escapeJsStr(resolvedBg || "")}
+        leftSubjectImage=${escapeJsStr(resolvedLeft || resolvedSubject || "")}
+        rightSubjectImage=${escapeJsStr(resolvedRight || resolvedSubject || "")}
+        ${recipe.brandBadge ? `brandBadge=${escapeJsStr(recipe.brandBadge)}` : ""}
+        topLine=${escapeJsStr(recipe.topLine || recipe.prefixText || "La historia de")}
+        mainStat=${escapeJsStr(recipe.mainStat || recipe.headline || recipe.brandName || "3.000 millones")}
+        highlightPill=${escapeJsStr(recipe.highlightPill || recipe.bottomHook || "y dijo NO")}
+        ${recipe.footerPrefix ? `footerPrefix=${escapeJsStr(recipe.footerPrefix)}` : ""}
+        ${recipe.footerBrand ? `footerBrand=${escapeJsStr(recipe.footerBrand)}` : ""}
+        accentColor=${escapeJsStr(effectiveAccent)}
+        footerBrandColor=${escapeJsStr(recipe.footerBrandColor || "#FFFC00")}
+        tintColor=${escapeJsStr(tint)}
+        backgroundBrightness={${bgBrightNum}}
+        ${bgBlurNum !== undefined ? `backgroundBlur={${bgBlurNum}}` : ""}
+        leftScale={${leftScale}}
+        rightScale={${rightScale}}
+        ${recipe.leftOffsetX ? `leftOffsetX={${recipe.leftOffsetX}}` : ""}
+        ${recipe.rightOffsetX ? `rightOffsetX={${recipe.rightOffsetX}}` : ""}
+        ${recipe.leftOffsetY ? `leftOffsetY={${recipe.leftOffsetY}}` : ""}
+        ${recipe.rightOffsetY ? `rightOffsetY={${recipe.rightOffsetY}}` : ""}
+        ${recipe.textScale ? `textScale={${recipe.textScale}}` : ""}${fontProp}
+      />`,
+    };
+  }
+
+  if (template === "rivalry_dual") {
+    return {
+      imports: ["RivalryDualPortrait"],
+      jsx: `<RivalryDualPortrait
+        prefixText=${escapeJsStr(recipe.prefixText || "LA HISTORIA DE")}
+        brandName=${escapeJsStr(recipe.brandName || recipe.headline || "LA MARCA")}
+        highlightColor=${escapeJsStr(effectiveHighlight)}
+        leftSubjectImage=${escapeJsStr(resolvedLeft || resolvedSubject || "")}
+        rightSubjectImage=${escapeJsStr(resolvedRight || resolvedSubject || "")}
+        backgroundImage=${escapeJsStr(resolvedBg || "")}
+        ${resolvedRightBg ? `rightBackgroundImage=${escapeJsStr(resolvedRightBg)}` : ""}
+        ${resolvedLogo ? `logoImage=${escapeJsStr(resolvedLogo)}` : ""}
+        ${!resolvedLogo && recipe.centerBadgeText ? `centerBadgeText=${escapeJsStr(recipe.centerBadgeText)}` : ""}
+        ${recipe.bottomHook && variantOverride !== 1 ? `bottomHook=${escapeJsStr(recipe.bottomHook)}` : ""}
+        backgroundBrightness={${bgBrightNum}}
+        ${bgBlurNum !== undefined ? `backgroundBlur={${bgBlurNum}}` : ""}
+        leftScale={${leftScale}}
+        rightScale={${rightScale}}
+        ${recipe.leftOffsetX ? `leftOffsetX={${recipe.leftOffsetX}}` : ""}
+        ${recipe.rightOffsetX ? `rightOffsetX={${recipe.rightOffsetX}}` : ""}
+        ${recipe.leftOffsetY ? `leftOffsetY={${recipe.leftOffsetY}}` : ""}
+        ${recipe.rightOffsetY ? `rightOffsetY={${recipe.rightOffsetY}}` : ""}${fontProp}
+      />`,
+    };
+  }
+
+  if (template === "brand_history") {
+    return {
+      imports: ["BrandHistoryBanner"],
+      jsx: `<BrandHistoryBanner
+        prefixText=${escapeJsStr(recipe.prefixText || "LA HISTORIA DE")}
+        brandName=${escapeJsStr(recipe.brandName || recipe.headline || "LA MARCA")}
+        highlightColor=${escapeJsStr(effectiveHighlight)}
+        buildingImage=${escapeJsStr(resolvedBuilding || resolvedBg || "")}
+        subjectImage=${escapeJsStr(resolvedSubject || resolvedLeft || "")}
+        backgroundBrightness={${bgBrightNum}}
+        ${bgBlurNum !== undefined ? `buildingBlurPx={${bgBlurNum}}` : ""}
+        subjectScale={${singleSubjectScale}}
+        ${recipe.subjectOffsetX !== undefined ? `subjectOffsetX={${recipe.subjectOffsetX}}` : ""}
+        ${recipe.subjectOffsetY !== undefined ? `subjectOffsetY={${recipe.subjectOffsetY}}` : ""}${fontProp}
+      />`,
+    };
+  }
+
+  if (template === "documentary_poster") {
+    return {
+      imports: ["DocumentaryPoster"],
+      jsx: `<DocumentaryPoster
+        backgroundImage=${escapeJsStr(resolvedBg || "")}
+        ${resolvedSubject || resolvedLeft ? `subjectImage=${escapeJsStr(resolvedSubject || resolvedLeft || "")}` : ""}
+        ${resolvedLogo ? `logoImage=${escapeJsStr(resolvedLogo)}` : ""}
+        ${recipe.prefixText ? `headlineTop=${escapeJsStr(recipe.prefixText)}` : ""}
+        headlineMain=${escapeJsStr(recipe.headline || recipe.brandName || "EL SECRETO")}
+        ${recipe.subBadge || recipe.brandBadge ? `tagText=${escapeJsStr(recipe.subBadge || recipe.brandBadge)}` : ""}
+        subjectScale={${singleSubjectScale}}
+        backgroundBrightness={${bgBrightNum}}
+        ${bgBlurNum !== undefined ? `backgroundBlur={${bgBlurNum}}` : ""}
+        accentColor=${escapeJsStr(effectiveAccent)}${fontProp}
+      />`,
+    };
+  }
+
+  if (template === "creator_reaction") {
+    return {
+      imports: ["CreatorReaction"],
+      jsx: `<CreatorReaction
+        backgroundImage=${escapeJsStr(resolvedBg || "")}
+        subjectImage=${escapeJsStr(resolvedSubject || resolvedLeft || "")}
+        ${resolvedProp || resolvedLogo ? `propImage=${escapeJsStr(resolvedProp || resolvedLogo || "")}` : ""}
+        headline=${escapeJsStr(recipe.headline || recipe.brandName || "NO LO CREERÁS")}
+        ${recipe.highlightPill ? `accentWord=${escapeJsStr(recipe.highlightPill)}` : ""}
+        subjectScale={${singleSubjectScale}}
+        backgroundBrightness={${bgBrightNum}}
+        accentColor=${escapeJsStr(effectiveAccent)}${fontProp}
+      />`,
+    };
+  }
+
+  if (template === "editorial_collage") {
+    const photos =
+      Array.isArray(recipe.photos) && recipe.photos.length > 0
+        ? recipe.photos
+        : [
+            ...(resolvedBg ? [{ src: resolvedBg, caption: recipe.leftLabel || "" }] : []),
+            ...(resolvedRightBg ? [{ src: resolvedRightBg, caption: recipe.rightLabel || "" }] : []),
+          ];
+    const pA = photos[0];
+    const pB = photos[1];
+    return {
+      imports: ["EditorialCollage"],
+      jsx: `<EditorialCollage
+        photoA=${escapeJsStr(pA?.src || resolvedBg || resolvedSubject || "")}
+        ${pB?.src ? `photoB=${escapeJsStr(pB.src)}` : ""}
+        ${pA?.caption ? `captionA=${escapeJsStr(pA.caption)}` : ""}
+        ${pB?.caption ? `captionB=${escapeJsStr(pB.caption)}` : ""}
+        headline=${escapeJsStr(recipe.headline || recipe.brandName || "LA VERDAD")}
+        ${recipe.highlightPill || recipe.subBadge ? `highlightWord=${escapeJsStr(recipe.highlightPill || recipe.subBadge)}` : ""}
+        accentColor=${escapeJsStr(effectiveAccent)}${fontProp}
+      />`,
+    };
+  }
+
+  if (template === "split_compare") {
+    return {
+      imports: ["SplitCompare"],
+      jsx: `<SplitCompare
+        leftImage=${escapeJsStr(resolvedBg || resolvedLeft || "")}
+        rightImage=${escapeJsStr(resolvedRightBg || resolvedRight || resolvedBg || "")}
+        leftLabel=${escapeJsStr(recipe.leftLabel || "ANTES")}
+        rightLabel=${escapeJsStr(recipe.rightLabel || "DESPUÉS")}
+        centerBadge=${escapeJsStr(recipe.centerBadgeText || "VS")}
+        ${recipe.leftColor ? `leftColor=${escapeJsStr(recipe.leftColor)}` : ""}
+        ${recipe.rightColor ? `rightColor=${escapeJsStr(recipe.rightColor)}` : ""}${fontProp}
+      />`,
+    };
+  }
+
+  if (template === "brutal_stat") {
+    return {
+      imports: ["BrutalStat"],
+      jsx: `<BrutalStat
+        ${resolvedBg ? `backgroundImage=${escapeJsStr(resolvedBg)}` : ""}
+        ${resolvedSubject || resolvedLeft ? `subjectImage=${escapeJsStr(resolvedSubject || resolvedLeft || "")}` : ""}
+        statText=${escapeJsStr(recipe.statText || recipe.mainStat || "$3B")}
+        headline=${escapeJsStr(recipe.headline || recipe.highlightPill || "EL IMPACTO")}
+        trend=${escapeJsStr(recipe.trend || "up")}
+        subjectScale={${singleSubjectScale}}
+        backgroundBrightness={${bgBrightNum}}
+        accentColor=${escapeJsStr(effectiveAccent)}${fontProp}
+      />`,
+    };
+  }
+
+  // product_3d
+  return {
+    imports: ["ProductShowcase3D"],
+    jsx: `<ProductShowcase3D
+      productImage=${escapeJsStr(resolvedProduct || resolvedLogo || resolvedSubject || "")}
+      ${resolvedBg ? `backgroundImage=${escapeJsStr(resolvedBg)}` : ""}
+      headline=${escapeJsStr(recipe.headline || recipe.brandName || "NUEVO")}
+      ${recipe.subBadge ? `subBadge=${escapeJsStr(recipe.subBadge)}` : ""}
+      subjectScale={${singleSubjectScale}}
+      backgroundBrightness={${bgBrightNum}}
+      accentColor=${escapeJsStr(effectiveAccent)}${fontProp}
+    />`,
+  };
+}
+
+/**
+ * Declarative Graphic Design Studio Composer (ZERO manual CSS/TSX from the LLM!).
+ * Automatically:
+ *  1) Normalizes portrait subjects to bust framing & balances head scales 1:1
+ *  2) Strips opaque logo backgrounds
+ *  3) Extracts authentic brand accent color when accentColor === "auto"
+ *  4) Emits spotless Remotion Studio TSX + saves JSON recipe for semantic `refine_design`
+ *  5) Renders full-res PNG (+ optional 3 A/B/C YouTube Feed Simulator variants)
+ *  6) Generates the X-Ray Blueprint QA Sheet so the Vision Model sees exact layout geometry!
+ */
+export async function composeDesign(params: {
+  recipe: ComposeDesignRecipe;
+  projectRoot: string;
+  mediaDir: string;
+  cutoutsDir: string;
+  designsDir: string;
+  baseUrl: string;
+  ensureBundle: (force?: boolean) => Promise<string>;
+}) {
+  const { recipe, projectRoot, mediaDir, cutoutsDir, designsDir, baseUrl, ensureBundle } = params;
+  fs.mkdirSync(designsDir, { recursive: true });
+  fs.mkdirSync(cutoutsDir, { recursive: true });
+
+  const id = sanitizeId(recipe.id || `${recipe.template}_${Date.now().toString().slice(-4)}`);
+  const width = recipe.width || 1280;
+  const height = recipe.height || 720;
+  const template = recipe.template;
+
+  // 1. Resolve raw backgrounds & building photo (supports "ai:<category>" shortcut or aiBackgroundCategory!)
+  const resolveBackgroundOrAiBank = async (
+    rawAsset: AssetInputOrString | undefined,
+    fallbackCategory?: string,
+    fallbackQuery?: string,
+    label = `${id}_bg`,
+    pickIndex = 1,
+  ): Promise<string | undefined> => {
+    if (typeof rawAsset === "string" && rawAsset.trim().toLowerCase().startsWith("ai:")) {
+      const cat = rawAsset.trim().slice(3).trim();
+      const picked = await selectAiBackground({
+        category: cat || fallbackCategory || "podcast_studio",
+        query: fallbackQuery,
+        pickIndex,
+        mediaDir,
+        baseUrl,
+        returnBase64: false,
+      });
+      return picked.url;
+    }
+    const obj = normalizeAssetObj(rawAsset);
+    if (obj) {
+      return importRawImageIfBase64({ asset: obj, label, mediaDir, baseUrl });
+    }
+    if (fallbackCategory) {
+      try {
+        const picked = await selectAiBackground({
+          category: fallbackCategory,
+          query: fallbackQuery,
+          pickIndex,
+          mediaDir,
+          baseUrl,
+          returnBase64: false,
+        });
+        return picked.url;
+      } catch {}
+    }
+    return undefined;
+  };
+
+  const defaultAiCatByTemplate: Record<DesignTemplateId, string> = {
+    podcast_hero_quote: "podcast_studio",
+    rivalry_dual: "tech_cyber",
+    brand_history: "history_vintage",
+    documentary_poster: "dark_drama",
+    creator_reaction: "abstract_energy",
+    editorial_collage: "minimal_clean",
+    split_compare: "rivalry_vs",
+    brutal_stat: "finance_market",
+    product_3d: "studio_spotlight",
+  };
+
+  const buildingObj = normalizeAssetObj(recipe.buildingImage);
+  const productObj = normalizeAssetObj(recipe.productImage);
+  const propObj = normalizeAssetObj(recipe.propImage);
+
+  const resolvedBg = await resolveBackgroundOrAiBank(
+    recipe.background,
+    recipe.aiBackgroundCategory || (!recipe.background && template !== "brand_history" ? defaultAiCatByTemplate[template] : undefined),
+    recipe.aiBackgroundQuery,
+    `${id}_bg`,
+    1,
+  );
+  const resolvedRightBg = await resolveBackgroundOrAiBank(
+    recipe.rightBackground,
+    undefined,
+    recipe.aiBackgroundQuery,
+    `${id}_bg2`,
+    2,
+  );
+  const resolvedBuilding = buildingObj
+    ? await importRawImageIfBase64({ asset: buildingObj, label: `${id}_building`, mediaDir, baseUrl })
+    : undefined;
+  const resolvedProduct = productObj
+    ? await importRawImageIfBase64({ asset: productObj, label: `${id}_product`, mediaDir, baseUrl })
+    : undefined;
+  const resolvedProp = propObj
+    ? await importRawImageIfBase64({ asset: propObj, label: `${id}_prop`, mediaDir, baseUrl })
+    : undefined;
+
+  // 2. Resolve & clean official brand logo
+  const resolvedLogo = await prepareLogoAsset({
+    asset: recipe.logo,
+    mediaDir,
+    cutoutsDir,
+    baseUrl,
+  });
+
+  // 3. Extract brand accent palette automatically if requested or omitted
+  let accentColor = recipe.accentColor && recipe.accentColor !== "auto" ? recipe.accentColor : "";
+  if (!accentColor) {
+    const paletteSource = resolvedLogo || resolvedBuilding || resolvedBg;
+    if (paletteSource) {
+      try {
+        const pal = await extractImagePalette({ url: paletteSource, mediaDir });
+        accentColor = pal.recommendedPalette?.accentColor || "#1ec8ff";
+      } catch {
+        accentColor = "#1ec8ff";
+      }
+    } else {
+      accentColor = "#1ec8ff";
+    }
+  }
+  const highlightColor = recipe.highlightColor && recipe.highlightColor !== "auto" ? recipe.highlightColor : accentColor;
+
+  // 4. Prepare & bust-normalize subjects in parallel
+  const defaultTone = recipe.tone || (template === "brand_history" ? "warm_sepia" : "natural");
+  const [subjRes, leftRes, rightRes] = await Promise.all([
+    prepareSubjectAsset({
+      asset: recipe.subject,
+      label: `${id}_subject`,
+      defaultTone,
+      defaultRimColor: highlightColor,
+      defaultRimSide: "right",
+      mediaDir,
+      cutoutsDir,
+      baseUrl,
+    }),
+    prepareSubjectAsset({
+      asset: recipe.leftSubject,
+      label: `${id}_left`,
+      defaultTone,
+      defaultRimColor: highlightColor,
+      defaultRimSide: "right",
+      mediaDir,
+      cutoutsDir,
+      baseUrl,
+    }),
+    prepareSubjectAsset({
+      asset: recipe.rightSubject,
+      label: `${id}_right`,
+      defaultTone,
+      defaultRimColor: accentColor,
+      defaultRimSide: "left",
+      mediaDir,
+      cutoutsDir,
+      baseUrl,
+    }),
+  ]);
+
+  // 5. Apply explicit subjectScale to both sides AND auto-balance dual portrait head scales mathematically!
+  const baseScale = recipe.subjectScale !== undefined ? Number(recipe.subjectScale) : 1;
+  let leftScale = recipe.leftScale !== undefined ? Number(recipe.leftScale) : baseScale;
+  let rightScale = recipe.rightScale !== undefined ? Number(recipe.rightScale) : baseScale;
+  if (
+    recipe.leftScale === undefined &&
+    recipe.rightScale === undefined &&
+    leftRes?.metrics?.isLikelyPortrait &&
+    rightRes?.metrics?.isLikelyPortrait
+  ) {
+    const lHead = leftRes.metrics.headHeightPct;
+    const rHead = rightRes.metrics.headHeightPct;
+    if (lHead > 0 && rHead > 0) {
+      const ratio = lHead / rHead;
+      if (ratio > 1.12) {
+        leftScale = Number(Math.max(0.7, baseScale * (rHead / lHead)).toFixed(2));
+      } else if (ratio < 0.89) {
+        rightScale = Number(Math.max(0.7, baseScale * (lHead / rHead)).toFixed(2));
+      }
+    }
+  }
+
+  // 6. Emit clean declarative Remotion Studio TSX (single frame OR 3 A/B/C variants!)
+  const wantsVariants = Boolean(recipe.variants);
+  const primaryBuilt = buildArchetypeJsx({
+    template,
+    recipe,
+    resolvedBg,
+    resolvedRightBg,
+    resolvedBuilding,
+    resolvedSubject: subjRes?.url,
+    resolvedLeft: leftRes?.url,
+    resolvedRight: rightRes?.url,
+    resolvedLogo,
+    resolvedProduct,
+    resolvedProp,
+    accentColor,
+    highlightColor,
+    leftScale,
+    rightScale,
+  });
+
+  let tsxCode = "";
+  let durationInFrames = 1;
+  let variantLabels: string[] = ["Principal"];
+
+  if (wantsVariants) {
+    durationInFrames = 3;
+    // Variant B: complementary dual/style variation; Variant C: alternative high-contrast accent
+    const altTemplate: DesignTemplateId =
+      template === "podcast_hero_quote"
+        ? "rivalry_dual"
+        : template === "rivalry_dual"
+          ? "podcast_hero_quote"
+          : template;
+    const builtB = buildArchetypeJsx({
+      template: altTemplate,
+      recipe,
+      resolvedBg,
+      resolvedRightBg,
+      resolvedBuilding,
+      resolvedSubject: subjRes?.url,
+      resolvedLeft: leftRes?.url,
+      resolvedRight: rightRes?.url,
+      resolvedLogo,
+      resolvedProduct,
+      resolvedProp,
+      accentColor,
+      highlightColor,
+      leftScale,
+      rightScale,
+      variantOverride: 1,
+    });
+    const builtC = buildArchetypeJsx({
+      template,
+      recipe,
+      resolvedBg,
+      resolvedRightBg,
+      resolvedBuilding,
+      resolvedSubject: subjRes?.url,
+      resolvedLeft: leftRes?.url,
+      resolvedRight: rightRes?.url,
+      resolvedLogo,
+      resolvedProduct,
+      resolvedProp,
+      accentColor,
+      highlightColor,
+      leftScale,
+      rightScale,
+      variantOverride: 2,
+    });
+    const allImports = Array.from(new Set([...primaryBuilt.imports, ...builtB.imports, ...builtC.imports]));
+    variantLabels = [
+      `A · ${template}`,
+      altTemplate !== template ? `B · ${altTemplate}` : `B · Limpia`,
+      `C · Alto Contraste`,
+    ];
+    tsxCode = `/* @nexus-design-composer template="${template}" */
+import React from "react";
+import { useCurrentFrame } from "remotion";
+import { ${allImports.join(", ")} } from "../ThumbnailArchetypes";
+
+export const ${id}: React.FC = () => {
+  const frame = useCurrentFrame();
+  if (frame === 1) {
+    return (
+      ${builtB.jsx}
+    );
+  }
+  if (frame === 2) {
+    return (
+      ${builtC.jsx}
+    );
+  }
+  return (
+    ${primaryBuilt.jsx}
+  );
+};
+
+export default ${id};
+`;
+  } else {
+    tsxCode = `/* @nexus-design-composer template="${template}" */
+import React from "react";
+import { ${primaryBuilt.imports.join(", ")} } from "../ThumbnailArchetypes";
+
+export const ${id}: React.FC = () => (
+  ${primaryBuilt.jsx}
+);
+
+export default ${id};
+`;
+  }
+
+  // Persist normalized recipe so `refine_design` can tweak any semantic field cleanly!
+  const persistedRecipe: ComposeDesignRecipe = {
+    ...recipe,
+    id,
+    width,
+    height,
+    accentColor,
+    highlightColor,
+    leftScale,
+    rightScale,
+    background: resolvedBg ?? recipe.background,
+    rightBackground: resolvedRightBg ?? recipe.rightBackground,
+    buildingImage: resolvedBuilding ?? recipe.buildingImage,
+    subject: subjRes?.url ?? recipe.subject,
+    leftSubject: leftRes?.url ?? recipe.leftSubject,
+    rightSubject: rightRes?.url ?? recipe.rightSubject,
+    logo: resolvedLogo ?? recipe.logo,
+    productImage: resolvedProduct ?? recipe.productImage,
+    propImage: resolvedProp ?? recipe.propImage,
+  };
+  const recipePath = path.join(designsDir, `${id}.design.json`);
+  fs.writeFileSync(recipePath, JSON.stringify(persistedRecipe, null, 2), "utf8");
+
+  // Save TSX composition cleanly inside custom mutation lock with atomic rollback if bundling fails!
+  const nowIso = new Date().toISOString();
+  const fileName = `${id}.tsx`;
+  let serveUrl: string;
+  try {
+    serveUrl = await withCustomMutationLock(async () => {
+      const snap = snapshotCustomState(projectRoot, fileName);
+      try {
+        const customDir = getCustomDir(projectRoot);
+        fs.mkdirSync(customDir, { recursive: true });
+        fs.writeFileSync(path.join(customDir, fileName), tsxCode, "utf-8");
+        const existing = readCustomRegistry(projectRoot);
+        const prevMeta = existing.find((e) => e.id === id);
+        const compMeta: CustomCompositionMeta = {
+          id,
+          fileName,
+          exportName: id,
+          width,
+          height,
+          fps: 30,
+          durationInFrames,
+          description: `Diseño declarativo Studio (${template}) generado por compose_design`,
+          createdAt: prevMeta?.createdAt || nowIso,
+          updatedAt: nowIso,
+        };
+        const nextEntries = [...existing.filter((e) => e.id !== id), compMeta];
+        writeCustomRegistryAndIndex(projectRoot, nextEntries);
+        return await ensureBundle(true);
+      } catch (bundleErr) {
+        restoreCustomState(projectRoot, snap);
+        throw bundleErr;
+      }
+    });
+  } catch (err) {
+    throw err;
+  }
+  const tsxSourcePath = path.join(projectRoot, "src", "custom", `${id}.tsx`);
+
+  // 7. Render single design OR 3 A/B/C YouTube Feed Simulator variants
+  if (wantsVariants) {
+    const varRes = await renderThumbnailVariants({
+      serveUrl,
+      compositionId: id,
+      tsxSourcePath,
+      frames: [0, 1, 2],
+      variantLabels,
+      imageFormat: recipe.imageFormat === "jpeg" ? "jpeg" : "png",
+      filePrefix: id,
+      returnBase64: true,
+      designsDir,
+      baseUrl,
+    });
+
+    // Also attach X-Ray Blueprint QA of Variant A!
+    const primaryVariant = varRes.variants[0];
+    const primaryAudit = varRes.designAudits?.[0];
+    let xRayUrl: string | undefined;
+    if (primaryVariant && primaryAudit) {
+      const xrayName = `${id}_xray_${Date.now()}.jpg`;
+      const xrayPath = path.join(designsDir, xrayName);
+      const xray = await buildDesignXRaySheet({
+        imagePath: path.join(designsDir, primaryVariant.fileName),
+        outPath: xrayPath,
+        template,
+        audit: primaryAudit,
+        leftHeadPct: leftRes?.metrics?.headHeightPct,
+        rightHeadPct: rightRes?.metrics?.headHeightPct,
+      });
+      xRayUrl = `${baseUrl}/media/designs/${encodeURIComponent(xrayName)}`;
+      varRes.stills.push({
+        label: `Diseño gráfico — Vista Rayos X de Director de Arte (Variante A · ${primaryAudit.score}/100)`,
+        compositionId: id,
+        width: xray.width,
+        height: xray.height,
+        imageFormat: "jpeg",
+        downloadUrl: xRayUrl,
+        base64: xray.base64,
+      });
+    }
+
+    return {
+      ...varRes,
+      kind: "composed_design_variants",
+      designId: id,
+      template,
+      xRayUrl,
+      appliedPalette: { accentColor, highlightColor },
+      portraitMetrics: {
+        left: leftRes?.metrics ? { headHeightPct: leftRes.metrics.headHeightPct, eyeLinePct: leftRes.metrics.eyeLinePct, scaleApplied: leftScale } : undefined,
+        right: rightRes?.metrics ? { headHeightPct: rightRes.metrics.headHeightPct, eyeLinePct: rightRes.metrics.eyeLinePct, scaleApplied: rightScale } : undefined,
+      },
+      howToRefine: `Para ajustar sin tocar CSS llama 'refine_design' con { "designId": "${id}", ... } (ej. swapSubjects: true, template: "rivalry_dual", backgroundBrightness: "brighter", accentColor: "#FFFC00", headline: "..." ).`,
+    };
+  }
+
+  const singleRes = await renderGraphicDesign({
+    serveUrl,
+    compositionId: id,
+    tsxSourcePath,
+    imageFormat: recipe.imageFormat || "png",
+    preset: "youtube_thumbnail",
+    thumbnailLegibilityCheck: true,
+    returnBase64: true,
+    designsDir,
+    baseUrl,
+  });
+
+  // Generate X-Ray Blueprint QA Sheet so the LLM sees exact spatial lanes & telemetry!
+  const xrayName = `${id}_xray_${Date.now()}.jpg`;
+  const xrayPath = path.join(designsDir, xrayName);
+  const renderedDiskPath = path.join(designsDir, singleRes.fileName);
+  const xray = await buildDesignXRaySheet({
+    imagePath: renderedDiskPath,
+    outPath: xrayPath,
+    template,
+    audit: singleRes.designAudit,
+    leftHeadPct: leftRes?.metrics?.headHeightPct,
+    rightHeadPct: rightRes?.metrics?.headHeightPct,
+  });
+  const xRayUrl = `${baseUrl}/media/designs/${encodeURIComponent(xrayName)}`;
+  singleRes.stills.push({
+    label: `Diseño gráfico — Vista Rayos X de Director de Arte ("${id}" · ${singleRes.designAudit.score}/100)`,
+    compositionId: id,
+    width: xray.width,
+    height: xray.height,
+    imageFormat: "jpeg",
+    downloadUrl: xRayUrl,
+    base64: xray.base64,
+  });
+
+  return {
+    ...singleRes,
+    kind: "composed_design",
+    designId: id,
+    template,
+    xRayUrl,
+    appliedPalette: { accentColor, highlightColor },
+    portraitMetrics: {
+      left: leftRes?.metrics ? { headHeightPct: leftRes.metrics.headHeightPct, eyeLinePct: leftRes.metrics.eyeLinePct, scaleApplied: leftScale } : undefined,
+      right: rightRes?.metrics ? { headHeightPct: rightRes.metrics.headHeightPct, eyeLinePct: rightRes.metrics.eyeLinePct, scaleApplied: rightScale } : undefined,
+    },
+    howToRefine: `Para ajustar cualquier detalle sin escribir CSS llama 'refine_design' con { "designId": "${id}", ... } (ej. swapSubjects: true, template: "rivalry_dual", backgroundBrightness: "brighter", accentColor: "#FFFC00", topLine: "...", mainStat: "...", highlightPill: "..." ).`,
+  };
+}
+
+/**
+ * Semantic Creative Director refinement on an existing composed design (ZERO CSS editing!).
+ */
+export async function refineDesign(params: {
+  designId: string;
+  changes: Partial<ComposeDesignRecipe> & { swapSubjects?: boolean };
+  projectRoot: string;
+  mediaDir: string;
+  cutoutsDir: string;
+  designsDir: string;
+  baseUrl: string;
+  ensureBundle: (force?: boolean) => Promise<string>;
+}) {
+  const id = sanitizeId(params.designId);
+  const recipePath = path.join(params.designsDir, `${id}.design.json`);
+  if (!fs.existsSync(recipePath)) {
+    throw new Error(
+      `No se encontró la receta declarativa '${id}.design.json'. Crea primero el diseño con 'compose_design' antes de usar 'refine_design'.`,
+    );
+  }
+
+  const prev: ComposeDesignRecipe = JSON.parse(fs.readFileSync(recipePath, "utf8"));
+  const { swapSubjects, ...rawUpdates } = params.changes || {};
+  const fieldUpdates: Partial<ComposeDesignRecipe> = { ...rawUpdates };
+
+  // Propagate subjectScale (or zoom) to BOTH leftScale and rightScale unless side-specific scales were sent in this refine call!
+  const anyChanges = rawUpdates as Record<string, unknown>;
+  const requestedUnifiedScale =
+    fieldUpdates.subjectScale !== undefined
+      ? Number(fieldUpdates.subjectScale)
+      : anyChanges.zoom !== undefined
+        ? Number(anyChanges.zoom)
+        : undefined;
+  if (requestedUnifiedScale !== undefined && Number.isFinite(requestedUnifiedScale)) {
+    fieldUpdates.subjectScale = requestedUnifiedScale;
+    if (fieldUpdates.leftScale === undefined) fieldUpdates.leftScale = requestedUnifiedScale;
+    if (fieldUpdates.rightScale === undefined) fieldUpdates.rightScale = requestedUnifiedScale;
+  }
+
+  // Targeted refinements default to a single clean final render unless caller explicitly asks for variants: true!
+  const nextVariants =
+    fieldUpdates.variants !== undefined ? Boolean(fieldUpdates.variants) : false;
+
+  const merged: ComposeDesignRecipe = {
+    ...prev,
+    ...fieldUpdates,
+    variants: nextVariants,
+    id,
+  };
+
+  if (swapSubjects) {
+    const oldL = merged.leftSubject;
+    const oldR = merged.rightSubject;
+    merged.leftSubject = oldR;
+    merged.rightSubject = oldL;
+    const oldLs = merged.leftScale;
+    merged.leftScale = merged.rightScale;
+    merged.rightScale = oldLs;
+  }
+
+  return composeDesign({
+    recipe: merged,
+    projectRoot: params.projectRoot,
+    mediaDir: params.mediaDir,
+    cutoutsDir: params.cutoutsDir,
+    designsDir: params.designsDir,
+    baseUrl: params.baseUrl,
+    ensureBundle: params.ensureBundle,
+  });
+}

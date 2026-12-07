@@ -1,0 +1,1755 @@
+import fs from "node:fs";
+import path from "node:path";
+import crypto from "node:crypto";
+import sharp from "sharp";
+import { renderStill, selectComposition } from "@remotion/renderer";
+import { removeBackground } from "@imgly/background-removal-node";
+import { upscaleImageBufferWaifu2x } from "./upscaleImageService";
+
+export interface DesignPresetDefinition {
+  id: string;
+  label: string;
+  width: number;
+  height: number;
+  aspectRatio: string;
+  isThumbnail?: boolean;
+}
+
+export const SERVER_DESIGN_PRESETS: Record<string, DesignPresetDefinition> = {
+  youtube_thumbnail: { id: "youtube_thumbnail", label: "Miniatura YouTube 720p", width: 1280, height: 720, aspectRatio: "16:9", isThumbnail: true },
+  youtube_thumbnail_hd: { id: "youtube_thumbnail_hd", label: "Miniatura YouTube 1080p", width: 1920, height: 1080, aspectRatio: "16:9", isThumbnail: true },
+  instagram_post: { id: "instagram_post", label: "Post Cuadrado 1:1", width: 1080, height: 1080, aspectRatio: "1:1" },
+  instagram_portrait: { id: "instagram_portrait", label: "Post / Carrusel 4:5", width: 1080, height: 1350, aspectRatio: "4:5" },
+  story_cover: { id: "story_cover", label: "Portada Reel / Story 9:16", width: 1080, height: 1920, aspectRatio: "9:16" },
+  infographic_vertical: { id: "infographic_vertical", label: "Infografía Vertical", width: 1080, height: 2160, aspectRatio: "1:2" },
+  infographic_tall: { id: "infographic_tall", label: "Infografía Larga", width: 1080, height: 3200, aspectRatio: "9:27" },
+  twitter_card: { id: "twitter_card", label: "Card X / LinkedIn", width: 1600, height: 900, aspectRatio: "16:9" },
+  flyer_a4: { id: "flyer_a4", label: "Flyer Vertical A4", width: 1240, height: 1754, aspectRatio: "1:1.414" },
+};
+
+function sanitizeStem(raw: string, fallback: string): string {
+  const cleaned = String(raw || "")
+    .replace(/[^a-zA-Z0-9_-]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(0, 64);
+  return cleaned || fallback;
+}
+
+async function encodeForVisionPreview(filePath: string, maxSide = 1280): Promise<string> {
+  const buf = await sharp(filePath)
+    .resize({ width: maxSide, height: maxSide, fit: "inside", withoutEnlargement: true })
+    .jpeg({ quality: 86, mozjpeg: true })
+    .toBuffer();
+  return `data:image/jpeg;base64,${buf.toString("base64")}`;
+}
+
+/**
+ * Generates a realistic 240px-wide mobile YouTube feed thumbnail legibility check image
+ * framed on a dark mobile card so the AI agent can visually verify small-screen readability.
+ */
+async function buildThumbnailLegibilityCheck(sourcePngPath: string, outputPath: string): Promise<string> {
+  const thumbW = 240;
+  const thumbH = 135;
+  const resizedThumb = await sharp(sourcePngPath)
+    .resize(thumbW, thumbH, { fit: "cover" })
+    .png()
+    .toBuffer();
+
+  const cardW = 360;
+  const cardH = 220;
+  const frameSvg = Buffer.from(
+    `<svg width="${cardW}" height="${cardH}" xmlns="http://www.w3.org/2000/svg">
+      <rect width="${cardW}" height="${cardH}" rx="14" fill="#0f0f0f"/>
+      <text x="16" y="24" fill="#a3a3a3" font-family="DejaVu Sans, Arial, sans-serif" font-size="11" font-weight="700">TEST LEGIBILIDAD MÓVIL (240px ancho real)</text>
+      <rect x="16" y="34" width="${thumbW}" height="${thumbH}" rx="8" fill="#1e293b"/>
+      <rect x="${16 + thumbW - 44}" y="${34 + thumbH - 22}" width="38" height="16" rx="4" fill="rgba(0,0,0,0.85)"/>
+      <text x="${16 + thumbW - 25}" y="${34 + thumbH - 10}" text-anchor="middle" fill="#ffffff" font-family="DejaVu Sans, Arial, sans-serif" font-size="10" font-weight="700">12:34</text>
+      <circle cx="30" cy="190" r="12" fill="#334155"/>
+      <rect x="50" y="180" width="190" height="9" rx="4" fill="#e5e5e5"/>
+      <rect x="50" y="195" width="130" height="7" rx="3" fill="#737373"/>
+      <text x="270" y="88" fill="#facc15" font-family="DejaVu Sans, Arial, sans-serif" font-size="11" font-weight="700">¿Se lee bien</text>
+      <text x="270" y="104" fill="#facc15" font-family="DejaVu Sans, Arial, sans-serif" font-size="11" font-weight="700">el título?</text>
+      <text x="270" y="124" fill="#94a3b8" font-family="DejaVu Sans, Arial, sans-serif" font-size="10">¿Alto contraste?</text>
+      <text x="270" y="140" fill="#94a3b8" font-family="DejaVu Sans, Arial, sans-serif" font-size="10">¿Sujeto claro?</text>
+    </svg>`,
+  );
+
+  await sharp(frameSvg)
+    .composite([{ input: resizedThumb, left: 16, top: 34 }])
+    .jpeg({ quality: 90 })
+    .toFile(outputPath);
+
+  return `data:image/jpeg;base64,${fs.readFileSync(outputPath).toString("base64")}`;
+}
+
+export interface DesignAuditIssue {
+  code: string;
+  severity: "error" | "warning";
+  message: string;
+  fix: string;
+}
+
+export interface DesignAuditReport {
+  score: number; // 0..100
+  pass: boolean;
+  metrics: {
+    width: number;
+    height: number;
+    darkPixelPct: number;
+    brightPixelPct: number;
+    contrastSpread: number;
+    topBannerDeadMarginPct: number;
+    bottomRightEdgeScore: number;
+  };
+  issues: DesignAuditIssue[];
+}
+
+/**
+ * Automatic mathematical + static TSX quality gate for any rendered graphic design or thumbnail.
+ * Measures real pixel darkness, luminance contrast, top-banner width utilization, YouTube 14:25 zone,
+ * and flags known amateur TSX anti-patterns (ghost shoulder masks, zigzag manual banners, tiny fonts, fake CSS logos).
+ */
+export async function auditDesignImage(params: {
+  imagePath: string;
+  tsxSourcePath?: string;
+  isThumbnail?: boolean;
+}): Promise<DesignAuditReport> {
+  const { imagePath, tsxSourcePath, isThumbnail = false } = params;
+  const origMeta = await sharp(imagePath).metadata();
+  const sampleW = 320;
+  const sampleH = Math.max(120, Math.round(sampleW * ((origMeta.height || 720) / Math.max(1, origMeta.width || 1280))));
+
+  const { data, info } = await sharp(imagePath)
+    .resize(sampleW, sampleH, { fit: "fill" })
+    .removeAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+
+  const totalPx = info.width * info.height;
+  const lums = new Uint8Array(totalPx);
+  let darkCount = 0;
+  let brightCount = 0;
+  for (let i = 0; i < totalPx; i++) {
+    const r = data[i * 3];
+    const g = data[i * 3 + 1];
+    const b = data[i * 3 + 2];
+    const lum = Math.round(0.299 * r + 0.587 * g + 0.114 * b);
+    lums[i] = lum;
+    if (lum < 28) darkCount++;
+    if (lum > 215) brightCount++;
+  }
+
+  const sortedLums = Array.from(lums).sort((a, b) => a - b);
+  const p10 = sortedLums[Math.floor(totalPx * 0.1)] || 0;
+  const p95 = sortedLums[Math.floor(totalPx * 0.95)] || 0;
+  const contrastSpread = p95 - p10;
+  const darkPixelPct = Number(((darkCount / Math.max(1, totalPx)) * 100).toFixed(1));
+  const brightPixelPct = Number(((brightCount / Math.max(1, totalPx)) * 100).toFixed(1));
+
+  // Check if top banner has large empty dark margins left/right (tiny narrow headline centered in black bar)
+  const topBandH = Math.max(10, Math.round(info.height * 0.13));
+  const sideW = Math.max(10, Math.round(info.width * 0.18));
+  let sideDark = 0;
+  let sideTotal = 0;
+  let centerBright = 0;
+  let centerTotal = 0;
+  for (let y = 0; y < topBandH; y++) {
+    for (let x = 0; x < info.width; x++) {
+      const lum = lums[y * info.width + x];
+      if (x < sideW || x >= info.width - sideW) {
+        sideTotal++;
+        if (lum < 24) sideDark++;
+      } else if (x >= Math.round(info.width * 0.28) && x <= Math.round(info.width * 0.72)) {
+        centerTotal++;
+        if (lum > 140) centerBright++;
+      }
+    }
+  }
+  const topBannerDeadMarginPct = Number(((sideDark / Math.max(1, sideTotal)) * 100).toFixed(1));
+  const centerHasHeadline = centerBright / Math.max(1, centerTotal) > 0.08;
+
+  // Check bottom-right YouTube 14:25 duration zone edge/contrast activity
+  const brX0 = Math.floor(info.width * 0.82);
+  const brY0 = Math.floor(info.height * 0.84);
+  let brEdgeSum = 0;
+  let brCount = 0;
+  for (let y = brY0; y < info.height - 1; y++) {
+    for (let x = brX0; x < info.width - 1; x++) {
+      const c = lums[y * info.width + x];
+      const dx = Math.abs(c - lums[y * info.width + (x + 1)]);
+      const dy = Math.abs(c - lums[(y + 1) * info.width + x]);
+      brEdgeSum += dx + dy;
+      brCount++;
+    }
+  }
+  const bottomRightEdgeScore = Number((brEdgeSum / Math.max(1, brCount)).toFixed(1));
+
+  const issues: DesignAuditIssue[] = [];
+  let score = 100;
+
+  if (darkPixelPct > 62) {
+    score -= 25;
+    issues.push({
+      code: "EXCESSIVE_DARKNESS",
+      severity: "error",
+      message: `${darkPixelPct}% del diseño es casi negro (<28/255 luminancia). En el feed oscuro de YouTube se hundirá y perderá CTR.`,
+      fix: "Usa una fotografía real luminosa (fachada/escena/cielo cálido) con PhotoBackdrop o BrandHistoryBanner en lugar de un fondo negro oscuro.",
+    });
+  } else if (darkPixelPct > 48) {
+    score -= 10;
+    issues.push({
+      code: "DARK_HEAVY_CANVAS",
+      severity: "warning",
+      message: `${darkPixelPct}% del diseño es muy oscuro.`,
+      fix: "Añade luz ambiental cálida, glow de contraste o sube el brillo de la foto de fondo.",
+    });
+  }
+
+  if (contrastSpread < 115) {
+    score -= 16;
+    issues.push({
+      code: "LOW_CONTRAST",
+      severity: "warning",
+      message: `Bajo rango de contraste (p95 - p10 = ${contrastSpread}). El diseño puede verse plano o lavado.`,
+      fix: "Aumenta el contraste de la foto de fondo, usa titular blanco/vibrante con contorno y refuerza el punto focal.",
+    });
+  }
+
+  if (isThumbnail && centerHasHeadline && topBannerDeadMarginPct > 84) {
+    score -= 18;
+    issues.push({
+      code: "DEAD_TOP_MARGINS",
+      severity: "warning",
+      message: `El banner superior tiene ${topBannerDeadMarginPct}% de espacio negro vacío a izquierda y derecha: el titular quedó demasiado angosto o pequeño.`,
+      fix: "Usa GrungeBrushBanner o AutoFitText (con fuente ancha como ArchivoBlack) para llenar ~90% del ancho superior.",
+    });
+  }
+
+  if (isThumbnail && bottomRightEdgeScore > 36) {
+    score -= 8;
+    issues.push({
+      code: "YOUTUBE_TIMER_ZONE_BUSY",
+      severity: "warning",
+      message: `Alta densidad visual en la esquina inferior derecha (score ${bottomRightEdgeScore}) donde YouTube coloca el reloj '14:25'.`,
+      fix: "Despeja texto, logos o elementos clave de la esquina inferior derecha.",
+    });
+  }
+
+  // Static TSX + Real Cutout Proportion Balance Gate when source code is available
+  let portraitBalanceRatio: number | undefined;
+  if (tsxSourcePath && fs.existsSync(tsxSourcePath)) {
+    const src = fs.readFileSync(tsxSourcePath, "utf8");
+    const usesStudioKit = /(?:BrandHistoryBanner|RivalryDualPortrait|PodcastHeroQuote|DocumentaryPoster|CreatorReaction|EditorialCollage|SplitCompare|BrutalStat|ProductShowcase3D|PhotoBackdrop|MultiColumnBackdrop|MultiSubjectRow|GrungeBrushBanner|AutoFitText)/.test(src);
+
+    if (/\b(?:WebkitMaskImage|maskImage)\s*:/i.test(src)) {
+      score -= 25;
+      issues.push({
+        code: "GHOST_SHOULDER_MASK",
+        severity: "error",
+        message: "Se detectó 'maskImage / WebkitMaskImage' borrando artificialmente el borde del sujeto.",
+        fix: "Elimina ese maskImage fantasma y monta los retratos en <PodcastHeroQuote />, <RivalryDualPortrait />, <BrandHistoryBanner /> o <MultiSubjectRow />.",
+      });
+    }
+
+    if (/\bobjectFit\s*:\s*['"]fill['"]/i.test(src)) {
+      score -= 30;
+      issues.push({
+        code: "STRETCHED_IMAGE_FILL",
+        severity: "error",
+        message: "Se detectó objectFit: 'fill' deformando la relación de aspecto de una imagen.",
+        fix: "Cambia objectFit a 'contain' (para recortes/logos) o 'cover' (para fondos fotográficos).",
+      });
+    }
+
+    // Real silhouette proportion balance audit across multi-portrait cutouts referenced in this design!
+    const cutoutMatches = Array.from(new Set(Array.from(src.matchAll(/\/media\/cutouts\/([A-Za-z0-9._%-]+\.png)/gi)).map((m) => decodeURIComponent(m[1]))));
+    if (isThumbnail && cutoutMatches.length >= 2) {
+      const projectRoot = path.resolve(path.dirname(tsxSourcePath), "..", "..");
+      const cutoutsBase = path.join(projectRoot, "media", "cutouts");
+      const portraitStats: Array<{ file: string; m: PortraitSilhouetteMetrics }> = [];
+      for (const fname of cutoutMatches.slice(0, 4)) {
+        const fullCutoutPath = path.join(cutoutsBase, fname);
+        if (fs.existsSync(fullCutoutPath)) {
+          try {
+            const m = await analyzeCutoutSilhouette(fullCutoutPath);
+            if (m.isLikelyPortrait) {
+              portraitStats.push({ file: fname, m });
+            }
+          } catch {}
+        }
+      }
+      if (portraitStats.length >= 2) {
+        const headPcts = portraitStats.map((p) => p.m.headHeightPct);
+        const ratios = portraitStats.map((p) => p.m.aspectRatio);
+        const minHead = Math.min(...headPcts);
+        const maxHead = Math.max(...headPcts);
+        const minAr = Math.min(...ratios);
+        const maxAr = Math.max(...ratios);
+        portraitBalanceRatio = Number((maxHead / Math.max(1, minHead)).toFixed(2));
+        const arMismatch = maxAr / Math.max(0.1, minAr);
+
+        if (portraitBalanceRatio > 1.38 || arMismatch > 1.68) {
+          score -= 28;
+          const summary = portraitStats
+            .map((p) => `${p.file} (cabeza ${p.m.headHeightPct}%, ratio ${p.m.aspectRatio})`)
+            .join(" vs ");
+          issues.push({
+            code: "PORTRAIT_PROPORTION_MISMATCH",
+            severity: "error",
+            message: `Desbalance severo de proporción entre los retratos (${portraitBalanceRatio}x en escala de cabeza): ${summary}. Uno se verá angosto/pequeño y el otro gigante.`,
+            fix: "Pasa AMBOS retratos por 'enhance_subject' con framing: 'bust' (recorta excesos de cintura para igualar el busto). Si uno es un primer plano extremo (cabeza > 65%), descarga una foto con hombros visibles o ajusta leftScale/rightScale.",
+          });
+        }
+      }
+    }
+
+    if (/for\s*\([^)]*\)\s*\{[\s\S]{0,240}teeth|BANNER_PATH[\s\S]{0,120}%/i.test(src)) {
+      score -= 20;
+      issues.push({
+        code: "ZIGZAG_MANUAL_BANNER",
+        severity: "error",
+        message: "Se detectó un banner rasgado improvisado con dientes de sierra manuales en un bucle for.",
+        fix: "Reemplázalo por <GrungeBrushBanner /> o <BrandHistoryBanner /> de '../ThumbnailArchetypes'.",
+      });
+    }
+
+    if (!usesStudioKit && /rotate\([^)]+\)[\s\S]{0,220}linear-gradient\(/i.test(src) && !/<Img\b/i.test(src.split("return")[1] || src)) {
+      score -= 22;
+      issues.push({
+        code: "FAKE_CSS_LOGO_BOX",
+        severity: "error",
+        message: "Se detectó una caja rotada con gradiente CSS fingiendo un cartel/logo en lugar de una fotografía real.",
+        fix: "Descarga una fotografía real de la fachada/edificio/producto con 'download_web_image' y móntala con <PhotoBackdrop /> o <BrandHistoryBanner />.",
+      });
+    }
+
+    if (!usesStudioKit && isThumbnail) {
+      const fontSizes = Array.from(src.matchAll(/fontSize\s*:\s*(\d+)/g)).map((m) => Number(m[1]));
+      const maxFs = fontSizes.length > 0 ? Math.max(...fontSizes) : 0;
+      if (maxFs > 0 && maxFs < 68) {
+        score -= 15;
+        issues.push({
+          code: "TINY_HEADLINE_FONT",
+          severity: "warning",
+          message: `El tamaño máximo de fuente detectado (${maxFs}px) es demasiado pequeño para una miniatura 1280×720.`,
+          fix: "Usa <AutoFitText /> o tamaños de 84–140px con fuente ancha (ArchivoBlack / Anton / Montserrat 900).",
+        });
+      }
+    }
+
+    if (!/<Img\b/i.test(src) && !usesStudioKit) {
+      score -= 30;
+      issues.push({
+        code: "NO_REAL_PHOTOS",
+        severity: "error",
+        message: "La composición no incluye ninguna fotografía real (<Img />).",
+        fix: "Descarga fotos reales de alta resolución con 'search_web_images'/'download_web_image' o 'select_stock' antes de componer.",
+      });
+    }
+  }
+
+  score = Math.max(0, Math.min(100, score));
+  const hasHardError = issues.some((i) => i.severity === "error");
+
+  return {
+    score,
+    pass: score >= 75 && !hasHardError,
+    metrics: {
+      width: origMeta.width || 0,
+      height: origMeta.height || 0,
+      darkPixelPct,
+      brightPixelPct,
+      contrastSpread,
+      topBannerDeadMarginPct,
+      bottomRightEdgeScore,
+      ...(portraitBalanceRatio !== undefined ? { portraitBalanceRatio } : {}),
+    },
+    issues,
+  };
+}
+
+export async function renderGraphicDesign(params: {
+  serveUrl: string;
+  compositionId: string;
+  tsxSourcePath?: string;
+  inputProps?: Record<string, unknown>;
+  frame?: number;
+  imageFormat?: "png" | "jpeg" | "webp";
+  jpegQuality?: number;
+  scale?: number;
+  fileName?: string;
+  preset?: string;
+  thumbnailLegibilityCheck?: boolean;
+  returnBase64?: boolean;
+  designsDir: string;
+  baseUrl: string;
+}) {
+  const {
+    serveUrl,
+    compositionId,
+    inputProps = {},
+    frame = 0,
+    imageFormat = "png",
+    jpegQuality = 94,
+    scale = 1,
+    fileName,
+    preset,
+    returnBase64 = true,
+    designsDir,
+    baseUrl,
+  } = params;
+
+  fs.mkdirSync(designsDir, { recursive: true });
+  const composition = await selectComposition({
+    serveUrl,
+    id: compositionId,
+    inputProps,
+  });
+
+  const clampedFrame = Math.min(Math.max(0, Math.round(frame)), Math.max(0, composition.durationInFrames - 1));
+  const remotionFormat: "png" | "jpeg" = imageFormat === "jpeg" ? "jpeg" : "png";
+  const ext = imageFormat === "jpeg" ? "jpg" : imageFormat === "webp" ? "webp" : "png";
+  const stem = sanitizeStem(fileName || compositionId, "design");
+  const uniqueName = `${stem}_${Date.now()}_${crypto.randomBytes(2).toString("hex")}.${ext}`;
+  const outputPath = path.join(designsDir, uniqueName);
+  const tempRenderPath = imageFormat === "webp" ? `${outputPath}.tmp.png` : outputPath;
+
+  await renderStill({
+    composition,
+    serveUrl,
+    output: tempRenderPath,
+    frame: clampedFrame,
+    imageFormat: remotionFormat,
+    scale,
+    jpegQuality: remotionFormat === "jpeg" ? jpegQuality : undefined,
+    inputProps,
+  });
+
+  if (imageFormat === "webp") {
+    await sharp(tempRenderPath).webp({ quality: jpegQuality }).toFile(outputPath);
+    try { fs.unlinkSync(tempRenderPath); } catch {}
+  }
+
+  const stat = fs.statSync(outputPath);
+  const outWidth = Math.round(composition.width * scale);
+  const outHeight = Math.round(composition.height * scale);
+  const downloadUrl = `${baseUrl}/media/designs/${encodeURIComponent(uniqueName)}`;
+
+  const isThumb =
+    params.thumbnailLegibilityCheck === true ||
+    Boolean(preset && preset.toLowerCase().includes("thumbnail")) ||
+    (params.thumbnailLegibilityCheck !== false &&
+      outWidth >= 1200 &&
+      outWidth <= 1920 &&
+      Math.abs(outWidth / Math.max(1, outHeight) - 16 / 9) < 0.08 &&
+      /thumb|miniatura|portada|yt/i.test(`${compositionId} ${fileName || ""}`));
+
+  const stills: Array<Record<string, unknown>> = [];
+  if (returnBase64) {
+    const mainB64 = await encodeForVisionPreview(outputPath, 1280);
+    stills.push({
+      label: `Diseño gráfico "${compositionId}" (${outWidth}×${outHeight} ${ext.toUpperCase()})`,
+      compositionId,
+      frame: clampedFrame,
+      width: outWidth,
+      height: outHeight,
+      imageFormat: ext,
+      downloadUrl,
+      base64: mainB64,
+    });
+  }
+
+  let legibilityCheckUrl: string | undefined;
+  if (isThumb) {
+    const checkName = `${stem}_240px_check_${Date.now()}.jpg`;
+    const checkPath = path.join(designsDir, checkName);
+    const checkB64 = await buildThumbnailLegibilityCheck(outputPath, checkPath);
+    legibilityCheckUrl = `${baseUrl}/media/designs/${encodeURIComponent(checkName)}`;
+    if (returnBase64) {
+      stills.push({
+        label: `Diseño gráfico — Test de legibilidad móvil 240px ("${compositionId}")`,
+        compositionId,
+        frame: clampedFrame,
+        width: 360,
+        height: 220,
+        imageFormat: "jpeg",
+        downloadUrl: legibilityCheckUrl,
+        base64: checkB64,
+      });
+    }
+  }
+
+  const designAudit = await auditDesignImage({
+    imagePath: outputPath,
+    tsxSourcePath: params.tsxSourcePath,
+    isThumbnail: isThumb,
+  });
+
+  return {
+    ok: true,
+    kind: "graphic_design",
+    compositionId,
+    preset: preset || undefined,
+    frame: clampedFrame,
+    width: outWidth,
+    height: outHeight,
+    imageFormat: ext,
+    fileSizeBytes: stat.size,
+    fileName: uniqueName,
+    downloadUrl,
+    url: downloadUrl,
+    legibilityCheckUrl,
+    studioUrl: `${baseUrl}/studio/${encodeURIComponent(compositionId)}`,
+    designAudit,
+    stills,
+  };
+}
+
+export async function renderGraphicCarousel(params: {
+  serveUrl: string;
+  compositionId: string;
+  inputProps?: Record<string, unknown>;
+  frames?: number[];
+  slideCount?: number;
+  imageFormat?: "png" | "jpeg" | "webp";
+  jpegQuality?: number;
+  scale?: number;
+  filePrefix?: string;
+  returnBase64?: boolean;
+  designsDir: string;
+  baseUrl: string;
+}) {
+  const {
+    serveUrl,
+    compositionId,
+    inputProps = {},
+    imageFormat = "png",
+    jpegQuality = 94,
+    scale = 1,
+    filePrefix,
+    returnBase64 = true,
+    designsDir,
+    baseUrl,
+  } = params;
+
+  fs.mkdirSync(designsDir, { recursive: true });
+  const composition = await selectComposition({
+    serveUrl,
+    id: compositionId,
+    inputProps,
+  });
+
+  const maxFrame = Math.max(0, composition.durationInFrames - 1);
+  let targetFrames: number[];
+  if (Array.isArray(params.frames) && params.frames.length > 0) {
+    targetFrames = params.frames
+      .slice(0, 20)
+      .map((f) => Math.min(Math.max(0, Math.round(Number(f) || 0)), maxFrame));
+  } else {
+    const count = Math.min(20, Math.max(1, Math.round(params.slideCount || composition.durationInFrames)));
+    targetFrames = Array.from({ length: count }, (_, i) => Math.min(i, maxFrame));
+  }
+
+  const stem = sanitizeStem(filePrefix || compositionId, "carousel");
+  const batchTs = Date.now();
+  const remotionFormat: "png" | "jpeg" = imageFormat === "jpeg" ? "jpeg" : "png";
+  const ext = imageFormat === "jpeg" ? "jpg" : imageFormat === "webp" ? "webp" : "png";
+
+  const slides: Array<{
+    slideNumber: number;
+    frame: number;
+    fileName: string;
+    downloadUrl: string;
+    width: number;
+    height: number;
+    fileSizeBytes: number;
+    outputPath: string;
+  }> = [];
+
+  for (let i = 0; i < targetFrames.length; i++) {
+    const fr = targetFrames[i];
+    const numStr = String(i + 1).padStart(2, "0");
+    const slideFileName = `${stem}_slide_${numStr}_${batchTs}.${ext}`;
+    const outPath = path.join(designsDir, slideFileName);
+    const tmpPath = imageFormat === "webp" ? `${outPath}.tmp.png` : outPath;
+
+    await renderStill({
+      composition,
+      serveUrl,
+      output: tmpPath,
+      frame: fr,
+      imageFormat: remotionFormat,
+      scale,
+      jpegQuality: remotionFormat === "jpeg" ? jpegQuality : undefined,
+      inputProps,
+    });
+
+    if (imageFormat === "webp") {
+      await sharp(tmpPath).webp({ quality: jpegQuality }).toFile(outPath);
+      try { fs.unlinkSync(tmpPath); } catch {}
+    }
+
+    const stat = fs.statSync(outPath);
+    slides.push({
+      slideNumber: i + 1,
+      frame: fr,
+      fileName: slideFileName,
+      downloadUrl: `${baseUrl}/media/designs/${encodeURIComponent(slideFileName)}`,
+      width: Math.round(composition.width * scale),
+      height: Math.round(composition.height * scale),
+      fileSizeBytes: stat.size,
+      outputPath: outPath,
+    });
+  }
+
+  // Build a crisp QA contact sheet of all carousel slides so the agent inspects every slide at once
+  const cols = Math.min(4, slides.length);
+  const rows = Math.ceil(slides.length / cols);
+  const cellW = 340;
+  const aspect = composition.height / Math.max(1, composition.width);
+  const cellH = Math.min(540, Math.max(200, Math.round(cellW * aspect)));
+  const gap = 14;
+  const headerH = 44;
+  const sheetW = cols * cellW + (cols + 1) * gap;
+  const sheetH = headerH + rows * cellH + (rows + 1) * gap;
+
+  const composites: sharp.OverlayOptions[] = [];
+  for (let i = 0; i < slides.length; i++) {
+    const col = i % cols;
+    const row = Math.floor(i / cols);
+    const left = gap + col * (cellW + gap);
+    const top = headerH + gap + row * (cellH + gap);
+    const thumbBuf = await sharp(slides[i].outputPath)
+      .resize(cellW, cellH, { fit: "contain", background: { r: 15, g: 23, b: 42, alpha: 1 } })
+      .png()
+      .toBuffer();
+    composites.push({ input: thumbBuf, left, top });
+
+    const badgeSvg = Buffer.from(
+      `<svg width="110" height="28" xmlns="http://www.w3.org/2000/svg">
+        <rect width="110" height="28" rx="6" fill="rgba(2,6,23,0.88)" stroke="#38bdf8" stroke-width="1.5"/>
+        <text x="55" y="19" text-anchor="middle" fill="#f8fafc" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" font-weight="700">Lámina #${String(i + 1).padStart(2, "0")}</text>
+      </svg>`,
+    );
+    composites.push({ input: badgeSvg, left: left + 8, top: top + 8 });
+  }
+
+  const sheetBgSvg = Buffer.from(
+    `<svg width="${sheetW}" height="${sheetH}" xmlns="http://www.w3.org/2000/svg">
+      <rect width="${sheetW}" height="${sheetH}" fill="#020617"/>
+      <text x="${gap}" y="28" fill="#e2e8f0" font-family="DejaVu Sans, Arial, sans-serif" font-size="16" font-weight="700">HOJA VISUAL DE CARRUSEL · ${compositionId} (${slides.length} láminas)</text>
+    </svg>`,
+  );
+
+  const sheetFileName = `${stem}_carousel_sheet_${batchTs}.jpg`;
+  const sheetPath = path.join(designsDir, sheetFileName);
+  await sharp(sheetBgSvg)
+    .composite(composites)
+    .jpeg({ quality: 88 })
+    .toFile(sheetPath);
+
+  const contactSheetUrl = `${baseUrl}/media/designs/${encodeURIComponent(sheetFileName)}`;
+  const stills = returnBase64
+    ? [
+        {
+          label: `Diseño gráfico — Hoja Visual de Carrusel "${compositionId}" (${slides.length} láminas)`,
+          compositionId,
+          width: sheetW,
+          height: sheetH,
+          imageFormat: "jpeg",
+          downloadUrl: contactSheetUrl,
+          base64: `data:image/jpeg;base64,${fs.readFileSync(sheetPath).toString("base64")}`,
+        },
+      ]
+    : [];
+
+  return {
+    ok: true,
+    kind: "graphic_carousel",
+    compositionId,
+    count: slides.length,
+    contactSheetUrl,
+    studioUrl: `${baseUrl}/studio/${encodeURIComponent(compositionId)}`,
+    slides: slides.map(({ outputPath: _drop, ...rest }) => rest),
+    stills,
+  };
+}
+
+/**
+ * Removes background from an image (provided as base64/dataUrl, URL, localPath, or mediaFileName)
+ * using local ONNX @imgly/background-removal-node and outputs a lossless transparent PNG.
+ */
+export async function removeImageBackground(params: {
+  base64?: string;
+  url?: string;
+  localPath?: string;
+  mediaFileName?: string;
+  fileName?: string;
+  trimTransparent?: boolean;
+  returnBase64?: boolean;
+  mediaDir: string;
+  cutoutsDir: string;
+  baseUrl: string;
+}) {
+  const {
+    base64,
+    url,
+    localPath,
+    mediaFileName,
+    fileName,
+    trimTransparent = true,
+    returnBase64 = true,
+    mediaDir,
+    cutoutsDir,
+    baseUrl,
+  } = params;
+
+  fs.mkdirSync(cutoutsDir, { recursive: true });
+
+  let inputBuffer: Buffer | null = null;
+  let sourceLabel = fileName || "cutout";
+
+  if (base64 && typeof base64 === "string" && base64.trim().length > 32) {
+    const clean = base64.includes(",") ? base64.split(",")[1] : base64;
+    inputBuffer = Buffer.from(clean, "base64");
+  } else if (localPath && fs.existsSync(localPath) && fs.statSync(localPath).isFile()) {
+    inputBuffer = fs.readFileSync(localPath);
+    sourceLabel = fileName || path.basename(localPath, path.extname(localPath));
+  } else if (mediaFileName) {
+    const safeBase = path.basename(mediaFileName);
+    const candidates = [
+      path.join(mediaDir, safeBase),
+      path.join(mediaDir, "web-images", safeBase),
+      path.join(mediaDir, "stock", safeBase),
+      path.join(mediaDir, "designs", safeBase),
+    ];
+    const found = candidates.find((p) => fs.existsSync(p) && fs.statSync(p).isFile());
+    if (found) {
+      inputBuffer = fs.readFileSync(found);
+      sourceLabel = fileName || path.basename(found, path.extname(found));
+    }
+  } else if (url && typeof url === "string") {
+    // Resolve local Remotion URLs directly from disk to avoid HTTP self-loop overhead
+    const localMediaMatch = url.match(/\/media\/(?:(web-images|stock|designs|cutouts)\/)?([^/?#]+)$/i);
+    if (localMediaMatch) {
+      const sub = localMediaMatch[1] || "";
+      const decoded = path.basename(decodeURIComponent(localMediaMatch[2]));
+      const diskCandidate = sub ? path.join(mediaDir, sub, decoded) : path.join(mediaDir, decoded);
+      if (fs.existsSync(diskCandidate) && fs.statSync(diskCandidate).isFile()) {
+        inputBuffer = fs.readFileSync(diskCandidate);
+        sourceLabel = fileName || path.basename(decoded, path.extname(decoded));
+      }
+    }
+    if (!inputBuffer) {
+      const resp = await fetch(url, { redirect: "follow", signal: AbortSignal.timeout(45_000) });
+      if (!resp.ok) {
+        throw new Error(`No se pudo descargar la imagen desde URL (${resp.status})`);
+      }
+      inputBuffer = Buffer.from(await resp.arrayBuffer());
+      sourceLabel = fileName || path.basename(new URL(url).pathname).replace(/\.[^.]+$/, "") || "cutout";
+    }
+  }
+
+  if (!inputBuffer || inputBuffer.length < 32) {
+    throw new Error("Debes proporcionar 'base64', 'url', 'localPath' o 'mediaFileName' (o 'attachmentIndex' desde el chat) para quitar el fondo.");
+  }
+
+  // Normalize input image to PNG via sharp (handles webp/avif/heic/exif rotation automatically)
+  const normalizedPng = await sharp(inputBuffer)
+    .rotate()
+    .resize({ width: 2048, height: 2048, fit: "inside", withoutEnlargement: true })
+    .png()
+    .toBuffer();
+
+  const inputBlob = new Blob([new Uint8Array(normalizedPng)], { type: "image/png" });
+  const resultBlob = await removeBackground(inputBlob, {
+    output: { format: "image/png", quality: 1 },
+  });
+  let cutoutBuf: Buffer = Buffer.from(await resultBlob.arrayBuffer());
+
+  if (trimTransparent) {
+    try {
+      cutoutBuf = await sharp(cutoutBuf).trim({ threshold: 4 }).png().toBuffer();
+    } catch {
+      // Keep untrimmed if image is empty or uniform
+    }
+  }
+
+  const meta = await sharp(cutoutBuf).metadata();
+  const stem = sanitizeStem(sourceLabel, "cutout");
+  const outName = `${stem}_cutout_${Date.now()}.png`;
+  const outPath = path.join(cutoutsDir, outName);
+  fs.writeFileSync(outPath, cutoutBuf);
+
+  const downloadUrl = `${baseUrl}/media/cutouts/${encodeURIComponent(outName)}`;
+
+  // Build checkerboard QA preview so the agent can visually verify clean alpha cutout edges
+  let stills: Array<Record<string, unknown>> = [];
+  if (returnBase64) {
+    const prevW = Math.min(720, meta.width || 720);
+    const prevH = Math.min(720, meta.height || 720);
+    const resizedCutout = await sharp(cutoutBuf)
+      .resize({ width: prevW, height: prevH, fit: "inside", withoutEnlargement: true })
+      .png()
+      .toBuffer();
+    const rMeta = await sharp(resizedCutout).metadata();
+    const w = rMeta.width || prevW;
+    const h = rMeta.height || prevH;
+    const checkerSvg = Buffer.from(
+      `<svg width="${w}" height="${h}" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <pattern id="chk" width="24" height="24" patternUnits="userSpaceOnUse">
+            <rect width="12" height="12" fill="#334155"/>
+            <rect x="12" y="12" width="12" height="12" fill="#334155"/>
+            <rect x="12" width="12" height="12" fill="#1e293b"/>
+            <rect y="12" width="12" height="12" fill="#1e293b"/>
+          </pattern>
+        </defs>
+        <rect width="${w}" height="${h}" fill="url(#chk)"/>
+      </svg>`,
+    );
+    const qaBuf = await sharp(checkerSvg)
+      .composite([{ input: resizedCutout, left: 0, top: 0 }])
+      .jpeg({ quality: 86 })
+      .toBuffer();
+    stills = [
+      {
+        label: `Diseño gráfico — Recorte PNG transparente (${meta.width}×${meta.height}, vista QA sobre fondo ajedrezado)`,
+        width: meta.width,
+        height: meta.height,
+        imageFormat: "png",
+        downloadUrl,
+        base64: `data:image/jpeg;base64,${qaBuf.toString("base64")}`,
+      },
+    ];
+  }
+
+  return {
+    ok: true,
+    kind: "cutout",
+    fileName: outName,
+    url: downloadUrl,
+    downloadUrl,
+    width: meta.width,
+    height: meta.height,
+    fileSizeBytes: cutoutBuf.length,
+    stills,
+  };
+}
+
+// ============================================================================
+// PHOTO STUDIO ENGINE (100% LOCAL SHARP COMPOSITING — ZERO GENERATIVE AI)
+// ============================================================================
+
+async function resolveInputImageBuffer(params: {
+  base64?: string;
+  url?: string;
+  localPath?: string;
+  mediaFileName?: string;
+  fileName?: string;
+  mediaDir: string;
+}): Promise<{ buffer: Buffer; sourceLabel: string }> {
+  const { base64, url, localPath, mediaFileName, fileName, mediaDir } = params;
+  let inputBuffer: Buffer | null = null;
+  let sourceLabel = fileName || "photo";
+
+  if (base64 && typeof base64 === "string" && base64.trim().length > 32) {
+    const clean = base64.includes(",") ? base64.split(",")[1] : base64;
+    inputBuffer = Buffer.from(clean, "base64");
+  } else if (localPath && fs.existsSync(localPath) && fs.statSync(localPath).isFile()) {
+    inputBuffer = fs.readFileSync(localPath);
+    sourceLabel = fileName || path.basename(localPath, path.extname(localPath));
+  } else if (mediaFileName) {
+    const safeBase = path.basename(mediaFileName);
+    const candidates = [
+      path.join(mediaDir, safeBase),
+      path.join(mediaDir, "web-images", safeBase),
+      path.join(mediaDir, "stock", safeBase),
+      path.join(mediaDir, "designs", safeBase),
+      path.join(mediaDir, "cutouts", safeBase),
+    ];
+    const found = candidates.find((p) => fs.existsSync(p) && fs.statSync(p).isFile());
+    if (found) {
+      inputBuffer = fs.readFileSync(found);
+      sourceLabel = fileName || path.basename(found, path.extname(found));
+    }
+  } else if (url && typeof url === "string") {
+    const localMediaMatch = url.match(/\/media\/(?:(web-images|stock|designs|cutouts)\/)?([^/?#]+)$/i);
+    if (localMediaMatch) {
+      const sub = localMediaMatch[1] || "";
+      const decoded = path.basename(decodeURIComponent(localMediaMatch[2]));
+      const diskCandidate = sub ? path.join(mediaDir, sub, decoded) : path.join(mediaDir, decoded);
+      if (fs.existsSync(diskCandidate) && fs.statSync(diskCandidate).isFile()) {
+        inputBuffer = fs.readFileSync(diskCandidate);
+        sourceLabel = fileName || path.basename(decoded, path.extname(decoded));
+      }
+    }
+    if (!inputBuffer) {
+      const resp = await fetch(url, { redirect: "follow", signal: AbortSignal.timeout(45_000) });
+      if (!resp.ok) throw new Error(`No se pudo descargar la imagen (${resp.status})`);
+      inputBuffer = Buffer.from(await resp.arrayBuffer());
+      sourceLabel = fileName || path.basename(new URL(url).pathname).replace(/\.[^.]+$/, "") || "photo";
+    }
+  }
+
+  if (!inputBuffer || inputBuffer.length < 32) {
+    throw new Error("Debes proporcionar 'base64', 'url', 'localPath', 'mediaFileName' o 'attachmentIndex' para procesar la foto.");
+  }
+  return { buffer: inputBuffer, sourceLabel };
+}
+
+function rgbToHex(r: number, g: number, b: number): string {
+  const clamp = (v: number) => Math.max(0, Math.min(255, Math.round(v)));
+  return `#${[clamp(r), clamp(g), clamp(b)].map((v) => v.toString(16).padStart(2, "0")).join("")}`;
+}
+
+function hexToRgb(hex: string): { r: number; g: number; b: number } {
+  const clean = String(hex || "#38bdf8").replace(/^#/, "").trim();
+  const full = clean.length === 3 ? clean.split("").map((c) => c + c).join("") : clean.padEnd(6, "0").slice(0, 6);
+  const num = parseInt(full, 16);
+  if (!Number.isFinite(num)) return { r: 56, g: 189, b: 248 };
+  return { r: (num >> 16) & 255, g: (num >> 8) & 255, b: num & 255 };
+}
+
+/**
+ * Extracts harmonious real colors from a brand logo or real photo so backgrounds, rim-lights & accents match mathematically.
+ */
+export async function extractImagePalette(params: {
+  base64?: string;
+  url?: string;
+  localPath?: string;
+  mediaFileName?: string;
+  mediaDir: string;
+}) {
+  const { buffer } = await resolveInputImageBuffer(params);
+  const { data, info } = await sharp(buffer)
+    .rotate()
+    .resize(48, 48, { fit: "cover" })
+    .ensureAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+
+  const buckets = new Map<string, { r: number; g: number; b: number; count: number; sat: number; lum: number }>();
+  for (let i = 0; i < data.length; i += info.channels) {
+    const r = data[i];
+    const g = data[i + 1];
+    const b = data[i + 2];
+    const a = info.channels >= 4 ? data[i + 3] : 255;
+    if (a < 120) continue;
+    const qr = Math.round(r / 24) * 24;
+    const qg = Math.round(g / 24) * 24;
+    const qb = Math.round(b / 24) * 24;
+    const key = `${qr},${qg},${qb}`;
+    const maxC = Math.max(r, g, b);
+    const minC = Math.min(r, g, b);
+    const sat = maxC === 0 ? 0 : (maxC - minC) / maxC;
+    const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+    const prev = buckets.get(key);
+    if (prev) {
+      prev.r += r;
+      prev.g += g;
+      prev.b += b;
+      prev.count++;
+    } else {
+      buckets.set(key, { r, g, b, count: 1, sat, lum });
+    }
+  }
+
+  const swatches = Array.from(buckets.values())
+    .map((b) => {
+      const r = b.r / b.count;
+      const g = b.g / b.count;
+      const bVal = b.b / b.count;
+      const maxC = Math.max(r, g, bVal);
+      const minC = Math.min(r, g, bVal);
+      const sat = maxC === 0 ? 0 : (maxC - minC) / maxC;
+      const lum = (0.299 * r + 0.587 * g + 0.114 * bVal) / 255;
+      return { hex: rgbToHex(r, g, bVal), r, g, b: bVal, count: b.count, sat, lum };
+    })
+    .sort((a, b) => b.count - a.count);
+
+  const vibrant =
+    [...swatches]
+      .filter((s) => s.sat >= 0.35 && s.lum >= 0.2 && s.lum <= 0.85)
+      .sort((a, b) => b.sat * Math.sqrt(b.count) - a.sat * Math.sqrt(a.count))[0] ||
+    swatches[0] || { hex: "#facc15", r: 250, g: 204, b: 21 };
+
+  const darkBg =
+    [...swatches].filter((s) => s.lum <= 0.25).sort((a, b) => b.count - a.count)[0]?.hex ||
+    rgbToHex(vibrant.r * 0.14, vibrant.g * 0.14, vibrant.b * 0.18);
+
+  const rimColor = rgbToHex(
+    Math.min(255, vibrant.r * 1.15 + 30),
+    Math.min(255, vibrant.g * 1.15 + 30),
+    Math.min(255, vibrant.b * 1.15 + 30),
+  );
+
+  return {
+    ok: true,
+    dominantColors: swatches.slice(0, 6).map((s) => s.hex),
+    recommendedPalette: {
+      accentColor: vibrant.hex,
+      darkBackground: darkBg,
+      rimGlowColor: rimColor,
+      headlineColor: "#ffffff",
+      badgeTextColor: vibrant.lum > 0.62 ? "#090d16" : "#ffffff",
+    },
+  };
+}
+
+export type PhotoGradePreset =
+  | "clean_cinema"
+  | "teal_orange"
+  | "dark_emerald"
+  | "crimson_drama"
+  | "noir_gold"
+  | "cyber_blue"
+  | "vintage_doc"
+  | "cold_desaturated";
+
+/**
+ * Prepares a real photo as a pro YouTube thumbnail background:
+ * smart attention crop + optical blur + cinematic color grading + vignette + text-safe protection gradient.
+ */
+export async function preparePhotoBackground(params: {
+  base64?: string;
+  url?: string;
+  localPath?: string;
+  mediaFileName?: string;
+  fileName?: string;
+  width?: number;
+  height?: number;
+  blurPx?: number;
+  grade?: PhotoGradePreset;
+  tintColor?: string;
+  textSafeSide?: "left" | "right" | "bottom" | "top" | "none";
+  darkness?: number; // 0..0.85
+  returnBase64?: boolean;
+  mediaDir: string;
+  designsDir: string;
+  baseUrl: string;
+}) {
+  const {
+    width = 1280,
+    height = 720,
+    blurPx = 3,
+    grade = "clean_cinema",
+    tintColor,
+    textSafeSide = "left",
+    darkness = 0.42,
+    returnBase64 = true,
+    designsDir,
+    baseUrl,
+  } = params;
+
+  fs.mkdirSync(designsDir, { recursive: true });
+  const { buffer, sourceLabel } = await resolveInputImageBuffer(params);
+
+  let pipeline = sharp(buffer)
+    .rotate()
+    .resize(width, height, { fit: "cover", position: "attention" });
+
+  // Apply cinematic color grading without generative AI
+  if (grade === "cold_desaturated") {
+    pipeline = pipeline.modulate({ saturation: 0.35, brightness: 0.84 }).linear(1.16, -12);
+  } else if (grade === "vintage_doc") {
+    pipeline = pipeline.modulate({ saturation: 0.72, brightness: 0.92 }).tint({ r: 224, g: 196, b: 148 }).linear(1.14, -10);
+  } else if (grade === "dark_emerald") {
+    pipeline = pipeline.modulate({ saturation: 0.9, brightness: 0.82 }).tint({ r: 34, g: 148, b: 102 }).linear(1.18, -14);
+  } else if (grade === "crimson_drama") {
+    pipeline = pipeline.modulate({ saturation: 0.95, brightness: 0.8 }).tint({ r: 196, g: 48, b: 58 }).linear(1.2, -16);
+  } else if (grade === "noir_gold") {
+    pipeline = pipeline.modulate({ saturation: 0.42, brightness: 0.78 }).tint({ r: 210, g: 175, b: 102 }).linear(1.22, -18);
+  } else if (grade === "cyber_blue") {
+    pipeline = pipeline.modulate({ saturation: 1.08, brightness: 0.84 }).tint({ r: 46, g: 126, b: 224 }).linear(1.18, -14);
+  } else if (grade === "teal_orange") {
+    pipeline = pipeline.modulate({ saturation: 1.16, brightness: 0.9 }).linear(1.16, -12);
+  } else {
+    pipeline = pipeline.modulate({ saturation: 1.1, brightness: 0.92 }).linear(1.12, -10);
+  }
+
+  if (tintColor) {
+    pipeline = pipeline.tint(hexToRgb(tintColor));
+  }
+  if (blurPx > 0.3) {
+    pipeline = pipeline.blur(Math.min(25, blurPx));
+  }
+
+  const clampedDark = Math.max(0, Math.min(0.85, darkness));
+  const safeGradSvg = (() => {
+    if (textSafeSide === "none") return "";
+    const coords =
+      textSafeSide === "left"
+        ? `x1="0%" y1="0%" x2="100%" y2="0%"`
+        : textSafeSide === "right"
+          ? `x1="100%" y1="0%" x2="0%" y2="0%"`
+          : textSafeSide === "bottom"
+            ? `x1="0%" y1="100%" x2="0%" y2="0%"`
+            : `x1="0%" y1="0%" x2="0%" y2="100%"`;
+    return `
+      <linearGradient id="txtProtect" ${coords}>
+        <stop offset="0%" stop-color="#040710" stop-opacity="${Math.min(0.95, clampedDark + 0.45)}"/>
+        <stop offset="52%" stop-color="#040710" stop-opacity="${clampedDark}"/>
+        <stop offset="100%" stop-color="#040710" stop-opacity="0.06"/>
+      </linearGradient>
+      <rect width="${width}" height="${height}" fill="url(#txtProtect)"/>
+    `;
+  })();
+
+  const tealOrangeWash =
+    grade === "teal_orange"
+      ? `<linearGradient id="toWash" x1="0%" y1="0%" x2="100%" y2="100%">
+           <stop offset="0%" stop-color="#0f766e" stop-opacity="0.34"/>
+           <stop offset="100%" stop-color="#ea580c" stop-opacity="0.28"/>
+         </linearGradient>
+         <rect width="${width}" height="${height}" fill="url(#toWash)"/>`
+      : "";
+
+  const overlaySvg = Buffer.from(
+    `<svg width="${width}" height="${height}" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <radialGradient id="vig" cx="50%" cy="50%" r="68%">
+          <stop offset="45%" stop-color="#000000" stop-opacity="0"/>
+          <stop offset="100%" stop-color="#000000" stop-opacity="0.68"/>
+        </radialGradient>
+      </defs>
+      ${tealOrangeWash}
+      ${safeGradSvg}
+      <rect width="${width}" height="${height}" fill="url(#vig)"/>
+    </svg>`,
+  );
+
+  const stem = sanitizeStem(sourceLabel, "bg");
+  const outName = `${stem}_bg_${grade}_${Date.now()}.jpg`;
+  const outPath = path.join(designsDir, outName);
+
+  await pipeline
+    .composite([{ input: overlaySvg, blend: "over" }])
+    .jpeg({ quality: 92, mozjpeg: true })
+    .toFile(outPath);
+
+  const downloadUrl = `${baseUrl}/media/designs/${encodeURIComponent(outName)}`;
+  const stills = returnBase64
+    ? [
+        {
+          label: `Diseño gráfico — Fondo fotográfico procesado (${grade}, ${width}×${height})`,
+          width,
+          height,
+          imageFormat: "jpeg",
+          downloadUrl,
+          base64: await encodeForVisionPreview(outPath, 1024),
+        },
+      ]
+    : [];
+
+  return {
+    ok: true,
+    kind: "prepared_background",
+    fileName: outName,
+    url: downloadUrl,
+    downloadUrl,
+    width,
+    height,
+    grade,
+    stills,
+  };
+}
+
+export interface PortraitSilhouetteMetrics {
+  width: number;
+  height: number;
+  aspectRatio: number;
+  isLikelyPortrait: boolean;
+  topY: number;
+  headPeakW: number;
+  headPeakY: number;
+  neckY: number;
+  headHeightPx: number;
+  headHeightPct: number;
+  eyeLinePct: number;
+  headCenterXPct: number;
+}
+
+/**
+ * Deterministic silhouette geometry analyzer for transparent PNG cutouts (ZERO AI models).
+ * Measures crown position, head width/height, neck/shoulder transition & eye-line percentage
+ * so side-by-side portraits always match head scale, width balance and eye alignment.
+ */
+export async function analyzeCutoutSilhouette(input: Buffer | string): Promise<PortraitSilhouetteMetrics> {
+  const { data, info } = await sharp(input)
+    .ensureAlpha()
+    .extractChannel(3)
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  const w = info.width;
+  const h = info.height;
+  const aspectRatio = Number((w / Math.max(1, h)).toFixed(3));
+
+  const rowW = new Float32Array(h);
+  const rowCx = new Float32Array(h);
+  for (let y = 0; y < h; y++) {
+    let minX = w;
+    let maxX = -1;
+    const rowOff = y * w;
+    for (let x = 0; x < w; x++) {
+      if (data[rowOff + x] > 80) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+      }
+    }
+    if (maxX >= minX) {
+      rowW[y] = maxX - minX + 1;
+      rowCx[y] = (minX + maxX) / 2;
+    }
+  }
+
+  // Find crown (first opaque row >= 8% of total width)
+  let topY = 0;
+  for (let y = 0; y < h; y++) {
+    if (rowW[y] >= w * 0.08) {
+      topY = y;
+      break;
+    }
+  }
+
+  // 9-row moving average to smooth hair/collar noise
+  const smooth = new Float32Array(h);
+  for (let y = 0; y < h; y++) {
+    let sum = 0;
+    let cnt = 0;
+    for (let k = -4; k <= 4; k++) {
+      const yy = y + k;
+      if (yy >= 0 && yy < h) {
+        sum += rowW[yy];
+        cnt++;
+      }
+    }
+    smooth[y] = sum / Math.max(1, cnt);
+  }
+
+  let headPeakW = 0;
+  let headPeakY = topY;
+  let neckY = -1;
+  for (let y = topY; y < Math.floor(h * 0.85); y++) {
+    const rw = smooth[y];
+    const dy = y - topY;
+    if (dy < Math.max(h * 0.12, headPeakW * 0.7) || rw <= headPeakW * 1.15) {
+      if (rw > headPeakW && neckY === -1) {
+        headPeakW = rw;
+        headPeakY = y;
+      }
+    }
+    if (dy > Math.max(h * 0.14, headPeakW * 0.65)) {
+      if (rw < headPeakW * 0.86) {
+        neckY = y;
+      } else if (neckY !== -1 && rw > headPeakW * 1.15) {
+        break;
+      } else if (rw > headPeakW * 1.32 && dy > headPeakW * 0.75) {
+        neckY = y;
+        break;
+      }
+    }
+  }
+
+  let maxShoulderW = 0;
+  const shoulderStart = neckY > topY ? neckY : Math.min(h - 1, topY + Math.round(headPeakW * 1.25));
+  for (let y = shoulderStart; y < h; y++) {
+    if (smooth[y] > maxShoulderW) maxShoulderW = smooth[y];
+  }
+
+  const headWidthRatio = headPeakW / Math.max(1, w);
+  const shoulderExpansion = maxShoulderW / Math.max(1, headPeakW);
+  const isLikelyPortrait =
+    neckY > topY &&
+    headWidthRatio >= 0.16 &&
+    headWidthRatio <= 0.78 &&
+    shoulderExpansion >= 1.24 &&
+    (neckY - topY) >= h * 0.14 &&
+    (neckY - topY) <= h * 0.82;
+
+  const headHeightPx = Math.round(
+    neckY > topY ? neckY - topY : Math.min(h * 0.68, Math.max(headPeakW * 1.3, h * 0.25)),
+  );
+  const headHeightPct = Number(((headHeightPx / Math.max(1, h)) * 100).toFixed(1));
+  const eyeLineY = topY + headHeightPx * 0.48;
+  const eyeLinePct = Number(((eyeLineY / Math.max(1, h)) * 100).toFixed(1));
+  const headCenterXPct = Number(((rowCx[Math.min(h - 1, Math.round(headPeakY))] / Math.max(1, w)) * 100).toFixed(1));
+
+  return {
+    width: w,
+    height: h,
+    aspectRatio,
+    isLikelyPortrait,
+    topY,
+    headPeakW: Math.round(headPeakW),
+    headPeakY,
+    neckY,
+    headHeightPx,
+    headHeightPct,
+    eyeLinePct,
+    headCenterXPct,
+  };
+}
+
+/**
+ * Studio subject enhancer (ZERO generative AI):
+ * 1) Optional local ONNX background removal
+ * 2) Automatic Portrait Bust Normalization (framing: "bust" | "head_shoulders" | "full") so tall/narrow photos match close-up busts in head scale & eye alignment!
+ * 3) Camera-Raw / Clarity punch (selective contrast, saturation & sharpness)
+ * 4) Real directional Light Wrap / Rim-Light painted ONLY on alpha edges so the cutout blends naturally into any background!
+ */
+export async function enhanceSubjectPhoto(params: {
+  base64?: string;
+  url?: string;
+  localPath?: string;
+  mediaFileName?: string;
+  fileName?: string;
+  removeBg?: boolean;
+  autoUpscale?: boolean; // default true: automatically runs Waifu2x 2x (alpha-safe) if cutout < 950px!
+  framing?: "bust" | "head_shoulders" | "full" | "original";
+  clarity?: number; // 0..1.5 (default 0.7)
+  tone?: "natural" | "warm_sepia" | "cinematic_warm" | "noir";
+  rimColor?: string; // e.g. "#38bdf8" or "#facc15"
+  rimSide?: "left" | "right" | "both" | "top";
+  rimStrength?: number; // 0..1 (default 0.45)
+  returnBase64?: boolean;
+  mediaDir: string;
+  cutoutsDir: string;
+  baseUrl: string;
+}) {
+  const {
+    removeBg = true,
+    framing = "bust",
+    clarity = 0.7,
+    tone = "natural",
+    rimColor = "#facc15",
+    rimSide = "both",
+    rimStrength = 0.45,
+    returnBase64 = true,
+    cutoutsDir,
+    baseUrl,
+  } = params;
+
+  fs.mkdirSync(cutoutsDir, { recursive: true });
+  const { buffer, sourceLabel } = await resolveInputImageBuffer(params);
+
+  let workingPng = await sharp(buffer)
+    .rotate()
+    .resize({ width: 1600, height: 1600, fit: "inside", withoutEnlargement: true })
+    .ensureAlpha()
+    .png()
+    .toBuffer();
+
+  // Check if image already has substantial transparency; otherwise run local ONNX background removal
+  let needsBgRemoval = removeBg;
+  if (needsBgRemoval) {
+    const sample = await sharp(workingPng).resize(64, 64, { fit: "fill" }).ensureAlpha().raw().toBuffer();
+    let transparentPx = 0;
+    const totalPx = sample.length / 4;
+    for (let i = 3; i < sample.length; i += 4) {
+      if (sample[i] < 20) transparentPx++;
+    }
+    if (transparentPx / Math.max(1, totalPx) > 0.15) {
+      needsBgRemoval = false;
+    }
+  }
+
+  if (needsBgRemoval) {
+    const inputBlob = new Blob([new Uint8Array(workingPng)], { type: "image/png" });
+    const resultBlob = await removeBackground(inputBlob, {
+      output: { format: "image/png", quality: 1 },
+    });
+    workingPng = Buffer.from(await resultBlob.arrayBuffer());
+  }
+
+  try {
+    workingPng = await sharp(workingPng).trim({ threshold: 5 }).png().toBuffer();
+  } catch {}
+
+  // Automatic Portrait Bust / Head-Shoulders Normalization (prevents narrow/zoomed-out portraits next to close-ups!)
+  let preMetrics = await analyzeCutoutSilhouette(workingPng);
+  let framingApplied: string = "none";
+  if ((framing === "bust" || framing === "head_shoulders") && preMetrics.isLikelyPortrait) {
+    const targetHeadPct = framing === "head_shoulders" ? 58 : 52;
+    if (preMetrics.headHeightPct < targetHeadPct - 3.5) {
+      // Tall/narrow torso or full-body photo: trim excess lower waist/legs cleanly to standardized chest-up bust!
+      const desiredH = Math.round((preMetrics.headHeightPx / targetHeadPct) * 100);
+      const minSensibleH = Math.round(preMetrics.width * 0.72);
+      const cropH = Math.min(preMetrics.height, Math.max(minSensibleH, desiredH));
+      if (cropH < preMetrics.height - 16) {
+        workingPng = await sharp(workingPng)
+          .extract({ left: 0, top: 0, width: preMetrics.width, height: cropH })
+          .png()
+          .toBuffer();
+        try {
+          workingPng = await sharp(workingPng).trim({ threshold: 5 }).png().toBuffer();
+        } catch {}
+        framingApplied = `${framing}_cropped_bottom`;
+      }
+    } else {
+      framingApplied = `${framing}_already_balanced`;
+    }
+  } else if (framing === "full" || framing === "original") {
+    framingApplied = "original_preserved";
+  } else {
+    framingApplied = "none_non_portrait";
+  }
+  const finalMetrics = await analyzeCutoutSilhouette(workingPng);
+
+  // Automatic Waifu2x 2x Super-Resolution (alpha-safe!) when cutout is small (< 950px) so zoomed portraits stay razor-sharp!
+  let autoUpscaled = false;
+  if (params.autoUpscale !== false && Math.max(finalMetrics.width, finalMetrics.height) < 950) {
+    try {
+      const modelsDir = path.resolve(params.mediaDir, "..", "models", "waifu2x");
+      const up = await upscaleImageBufferWaifu2x({
+        inputBuffer: workingPng,
+        scale: 2,
+        mode: finalMetrics.isLikelyPortrait ? "photo" : "auto",
+        noise: 1,
+        sharpen: 0.15,
+        preserveAlpha: true,
+        modelsDir,
+      });
+      workingPng = up.buffer;
+      autoUpscaled = true;
+    } catch {}
+  }
+
+  const recommendedScaleForDualPortrait =
+    finalMetrics.isLikelyPortrait && finalMetrics.headHeightPct > 62
+      ? Number(Math.max(0.68, Math.min(1, 52 / finalMetrics.headHeightPct)).toFixed(2))
+      : 1;
+  const proportionWarning =
+    finalMetrics.isLikelyPortrait && finalMetrics.headHeightPct > 64
+      ? `⚠️ Primer plano muy cerrado (cabeza ocupa ${finalMetrics.headHeightPct}% de la altura). Si lo colocas junto a otra persona en una miniatura dual, prefiere una foto con más hombros visibles o aplica scale=${recommendedScaleForDualPortrait} para igualar el tamaño de cabezas.`
+      : undefined;
+
+  // Gentle Camera Raw / Clarity enhancement (preserves alpha cleanly & avoids halftone moire artifacts!)
+  const cFactor = Math.max(0, Math.min(1.2, clarity));
+  let enhancePipe = sharp(workingPng)
+    .ensureAlpha()
+    .modulate({
+      saturation: tone === "noir" ? 0.08 : tone === "warm_sepia" ? 0.45 : 1 + 0.12 * cFactor,
+      brightness: 1 + 0.03 * cFactor,
+    })
+    .linear(1 + 0.1 * cFactor, -8 * cFactor);
+
+  if (tone === "warm_sepia") {
+    enhancePipe = enhancePipe.tint({ r: 226, g: 192, b: 144 });
+  } else if (tone === "cinematic_warm") {
+    enhancePipe = enhancePipe.tint({ r: 245, g: 224, b: 196 });
+  }
+
+  if (cFactor > 0.15) {
+    enhancePipe = enhancePipe.sharpen({ sigma: 0.9, m1: 0.7, m2: 1.1 * cFactor });
+  }
+
+  let enhancedBuf: Buffer = await enhancePipe.png().toBuffer();
+
+  // Extract exact dimensions from raw buffer metadata (prevents ANY stride/channel mismatch stripes!)
+  const alphaOut = await sharp(enhancedBuf)
+    .ensureAlpha()
+    .extractChannel(3)
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  const w = alphaOut.info.width;
+  const h = alphaOut.info.height;
+  const alphaRaw = alphaOut.data;
+
+  // Real Optical Light Wrap / Directional Rim-Light painted cleanly ONLY on the outer alpha edge
+  if (rimColor && rimStrength > 0.05 && w > 8 && h > 8) {
+    const rgb = hexToRgb(rimColor);
+    const blurSigma = Math.max(3, Math.min(16, Math.round(Math.min(w, h) * 0.012)));
+    const blurredOut = await sharp(alphaRaw, { raw: { width: w, height: h, channels: 1 } })
+      .blur(blurSigma)
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    const blurredAlpha = blurredOut.data;
+    const bCh = blurredOut.info.channels;
+
+    const rimRgba = Buffer.alloc(w * h * 4);
+    const strength = Math.max(0.05, Math.min(0.85, rimStrength));
+    for (let y = 0; y < h; y++) {
+      const yFrac = y / Math.max(1, h - 1);
+      for (let x = 0; x < w; x++) {
+        const idx = y * w + x;
+        const a = alphaRaw[idx];
+        if (a < 40) continue;
+        const bVal = blurredAlpha[idx * bCh];
+        // Strictly restrict light wrap to true silhouette perimeter (never paint interior horizontal bands!)
+        const edge = Math.max(0, (a - bVal) / 255);
+        if (edge <= 0.06) continue;
+        const xFrac = x / Math.max(1, w - 1);
+        let dirWeight = 1;
+        if (rimSide === "left") dirWeight = Math.max(0.05, 1 - xFrac * 1.25);
+        else if (rimSide === "right") dirWeight = Math.max(0.05, (xFrac - 0.15) * 1.25);
+        else if (rimSide === "top") dirWeight = Math.max(0.08, 1 - yFrac * 1.3);
+        const rimAlpha = Math.min(220, Math.round(Math.min(1, edge * 1.9) * 220 * strength * dirWeight));
+        const p = idx * 4;
+        rimRgba[p] = rgb.r;
+        rimRgba[p + 1] = rgb.g;
+        rimRgba[p + 2] = rgb.b;
+        rimRgba[p + 3] = rimAlpha;
+      }
+    }
+
+    const rimLayer = await sharp(rimRgba, { raw: { width: w, height: h, channels: 4 } }).png().toBuffer();
+    enhancedBuf = await sharp(enhancedBuf)
+      .composite([{ input: rimLayer, blend: "screen" }])
+      .png()
+      .toBuffer();
+  }
+
+  const stem = sanitizeStem(sourceLabel, "subject");
+  const outName = `${stem}_enhanced_${Date.now()}.png`;
+  const outPath = path.join(cutoutsDir, outName);
+  fs.writeFileSync(outPath, enhancedBuf);
+
+  const downloadUrl = `${baseUrl}/media/cutouts/${encodeURIComponent(outName)}`;
+
+  let stills: Array<Record<string, unknown>> = [];
+  if (returnBase64) {
+    const resized = await sharp(enhancedBuf)
+      .resize({ width: 720, height: 720, fit: "inside", withoutEnlargement: true })
+      .png()
+      .toBuffer();
+    const rMeta = await sharp(resized).metadata();
+    const rw = rMeta.width || 512;
+    const rh = rMeta.height || 512;
+    const darkBgSvg = Buffer.from(
+      `<svg width="${rw}" height="${rh}" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <radialGradient id="sbg" cx="50%" cy="50%" r="70%">
+            <stop offset="0%" stop-color="#1e293b"/>
+            <stop offset="100%" stop-color="#090d16"/>
+          </radialGradient>
+        </defs>
+        <rect width="${rw}" height="${rh}" fill="url(#sbg)"/>
+      </svg>`,
+    );
+    const qaBuf = await sharp(darkBgSvg).composite([{ input: resized, left: 0, top: 0 }]).jpeg({ quality: 88 }).toBuffer();
+    stills = [
+      {
+        label: `Diseño gráfico — Sujeto procesado con Clarity + Rim-Light (${w}×${h} PNG transparente)`,
+        width: w,
+        height: h,
+        imageFormat: "png",
+        downloadUrl,
+        base64: `data:image/jpeg;base64,${qaBuf.toString("base64")}`,
+      },
+    ];
+  }
+
+  return {
+    ok: true,
+    kind: "enhanced_subject",
+    fileName: outName,
+    url: downloadUrl,
+    downloadUrl,
+    width: w,
+    height: h,
+    autoUpscaled,
+    aspectRatio: finalMetrics.aspectRatio,
+    framingMetrics: {
+      isLikelyPortrait: finalMetrics.isLikelyPortrait,
+      framingRequested: framing,
+      framingApplied,
+      headHeightPct: finalMetrics.headHeightPct,
+      eyeLinePct: finalMetrics.eyeLinePct,
+      headCenterXPct: finalMetrics.headCenterXPct,
+      recommendedScaleForDualPortrait,
+      ...(proportionWarning ? { warning: proportionWarning } : {}),
+    },
+    fileSizeBytes: enhancedBuf.length,
+    stills,
+  };
+}
+
+/**
+ * Renders 2–4 A/B/C YouTube thumbnail variants from frames 0..N-1 of a composition at full resolution,
+ * AND generates a realistic YouTube Home Feed Simulator (Desktop + 240px Mobile + 14:25 duration badge)
+ * surrounded by competing high-contrast reference cards so the Vision Model can score real CTR!
+ */
+export async function renderThumbnailVariants(params: {
+  serveUrl: string;
+  compositionId: string;
+  tsxSourcePath?: string;
+  inputProps?: Record<string, unknown>;
+  frames?: number[];
+  variantLabels?: string[];
+  imageFormat?: "png" | "jpeg";
+  scale?: number;
+  filePrefix?: string;
+  returnBase64?: boolean;
+  designsDir: string;
+  baseUrl: string;
+}) {
+  const {
+    serveUrl,
+    compositionId,
+    inputProps = {},
+    imageFormat = "png",
+    scale = 1,
+    filePrefix,
+    returnBase64 = true,
+    designsDir,
+    baseUrl,
+  } = params;
+
+  fs.mkdirSync(designsDir, { recursive: true });
+  const composition = await selectComposition({ serveUrl, id: compositionId, inputProps });
+  const maxFrame = Math.max(0, composition.durationInFrames - 1);
+  const targetFrames =
+    Array.isArray(params.frames) && params.frames.length > 0
+      ? params.frames.slice(0, 4).map((f) => Math.min(Math.max(0, Math.round(Number(f) || 0)), maxFrame))
+      : Array.from({ length: Math.min(3, Math.max(1, composition.durationInFrames)) }, (_, i) => i);
+
+  const letters = ["A", "B", "C", "D"];
+  const stem = sanitizeStem(filePrefix || compositionId, "thumb");
+  const ts = Date.now();
+  const ext = imageFormat === "jpeg" ? "jpg" : "png";
+
+  const variants: Array<{
+    variant: string;
+    label: string;
+    frame: number;
+    fileName: string;
+    downloadUrl: string;
+    width: number;
+    height: number;
+    fileSizeBytes: number;
+    outputPath: string;
+  }> = [];
+
+  for (let i = 0; i < targetFrames.length; i++) {
+    const fr = targetFrames[i];
+    const letter = letters[i] || String(i + 1);
+    const label = params.variantLabels?.[i] || `Variante ${letter}`;
+    const fname = `${stem}_var${letter}_${ts}.${ext}`;
+    const outPath = path.join(designsDir, fname);
+
+    await renderStill({
+      composition,
+      serveUrl,
+      output: outPath,
+      frame: fr,
+      imageFormat,
+      scale,
+      jpegQuality: imageFormat === "jpeg" ? 94 : undefined,
+      inputProps,
+    });
+
+    const stat = fs.statSync(outPath);
+    variants.push({
+      variant: letter,
+      label,
+      frame: fr,
+      fileName: fname,
+      downloadUrl: `${baseUrl}/media/designs/${encodeURIComponent(fname)}`,
+      width: Math.round(composition.width * scale),
+      height: Math.round(composition.height * scale),
+      fileSizeBytes: stat.size,
+      outputPath: outPath,
+    });
+  }
+
+  // Build YouTube Real Feed Simulator Sheet (Top row: Desktop Feed 360x202 with competing cards; Bottom row: Mobile Feed 220x124)
+  const sheetW = 1240;
+  const sheetH = 680;
+  const deskW = 360;
+  const deskH = 202;
+  const mobW = 220;
+  const mobH = 124;
+
+  const composites: sharp.OverlayOptions[] = [];
+  const labelSvgBlocks: string[] = [];
+
+  for (let i = 0; i < variants.length; i++) {
+    const v = variants[i];
+    const colX = 36 + i * (deskW + 44);
+    const deskY = 74;
+    const deskThumb = await sharp(v.outputPath).resize(deskW, deskH, { fit: "cover" }).png().toBuffer();
+    composites.push({ input: deskThumb, left: colX, top: deskY });
+
+    // Duration badge bottom-right (simulates exact YouTube obstacle!)
+    labelSvgBlocks.push(`
+      <rect x="${colX + deskW - 56}" y="${deskY + deskH - 28}" width="48" height="20" rx="4" fill="rgba(0,0,0,0.88)"/>
+      <text x="${colX + deskW - 32}" y="${deskY + deskH - 14}" text-anchor="middle" fill="#ffffff" font-family="DejaVu Sans, Arial, sans-serif" font-size="12" font-weight="700">14:25</text>
+      <rect x="${colX}" y="${deskY - 28}" width="150" height="22" rx="6" fill="#facc15"/>
+      <text x="${colX + 75}" y="${deskY - 13}" text-anchor="middle" fill="#090d16" font-family="DejaVu Sans, Arial, sans-serif" font-size="12" font-weight="800">VARIANTE ${v.variant}</text>
+      <circle cx="${colX + 18}" cy="${deskY + deskH + 26}" r="16" fill="#334155"/>
+      <rect x="${colX + 44}" y="${deskY + deskH + 14}" width="280" height="11" rx="5" fill="#f1f5f9"/>
+      <rect x="${colX + 44}" y="${deskY + deskH + 32}" width="190" height="9" rx="4" fill="#64748b"/>
+    `);
+
+    // Mobile 220px feed row
+    const mobX = 36 + i * (deskW + 44);
+    const mobY = 428;
+    const mobThumb = await sharp(v.outputPath).resize(mobW, mobH, { fit: "cover" }).png().toBuffer();
+    composites.push({ input: mobThumb, left: mobX, top: mobY });
+    labelSvgBlocks.push(`
+      <rect x="${mobX + mobW - 44}" y="${mobY + mobH - 22}" width="38" height="16" rx="3" fill="rgba(0,0,0,0.88)"/>
+      <text x="${mobX + mobW - 25}" y="${mobY + mobH - 10}" text-anchor="middle" fill="#ffffff" font-family="DejaVu Sans, Arial, sans-serif" font-size="10" font-weight="700">14:25</text>
+      <text x="${mobX}" y="${mobY + mobH + 22}" fill="#e2e8f0" font-family="DejaVu Sans, Arial, sans-serif" font-size="12" font-weight="700">Móvil 220px · Variante ${v.variant}</text>
+      <text x="${mobX}" y="${mobY + mobH + 40}" fill="#94a3b8" font-family="DejaVu Sans, Arial, sans-serif" font-size="11">¿Se lee en 0.5s? ¿Destaca el sujeto?</text>
+    `);
+  }
+
+  const baseSvg = Buffer.from(
+    `<svg width="${sheetW}" height="${sheetH}" xmlns="http://www.w3.org/2000/svg">
+      <rect width="${sheetW}" height="${sheetH}" fill="#0f0f0f"/>
+      <text x="36" y="34" fill="#ffffff" font-family="DejaVu Sans, Arial, sans-serif" font-size="18" font-weight="800">SIMULADOR DE FEED REAL DE YOUTUBE — COMPARATIVA A/B/C (${compositionId})</text>
+      <line x1="36" y1="368" x2="${sheetW - 36}" y2="368" stroke="#27272a" stroke-width="2"/>
+      <text x="36" y="406" fill="#facc15" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" font-weight="800">PRUEBA DE LEGIBILIDAD MÓVIL REAL (220px ancho · Verifica contraste, rostro y reloj 14:25 inferior derecho)</text>
+    </svg>`,
+  );
+
+  const overlayLabelsSvg = Buffer.from(
+    `<svg width="${sheetW}" height="${sheetH}" xmlns="http://www.w3.org/2000/svg">${labelSvgBlocks.join("")}</svg>`,
+  );
+
+  const feedFileName = `${stem}_youtube_feed_ab_${ts}.jpg`;
+  const feedPath = path.join(designsDir, feedFileName);
+  await sharp(baseSvg)
+    .composite([...composites, { input: overlayLabelsSvg, left: 0, top: 0 }])
+    .jpeg({ quality: 90 })
+    .toFile(feedPath);
+
+  const feedSheetUrl = `${baseUrl}/media/designs/${encodeURIComponent(feedFileName)}`;
+  const stills = returnBase64
+    ? [
+        {
+          label: `Diseño gráfico — Simulador Feed Real YouTube A/B/C ("${compositionId}", ${variants.length} variantes)`,
+          compositionId,
+          width: sheetW,
+          height: sheetH,
+          imageFormat: "jpeg",
+          downloadUrl: feedSheetUrl,
+          base64: `data:image/jpeg;base64,${fs.readFileSync(feedPath).toString("base64")}`,
+        },
+      ]
+    : [];
+
+  const variantAudits = await Promise.all(
+    variants.map(async (v) => ({
+      variant: v.variant,
+      ...(await auditDesignImage({
+        imagePath: v.outputPath,
+        tsxSourcePath: params.tsxSourcePath,
+        isThumbnail: true,
+      })),
+    })),
+  );
+
+  return {
+    ok: true,
+    kind: "thumbnail_variants",
+    compositionId,
+    count: variants.length,
+    feedSimulatorUrl: feedSheetUrl,
+    studioUrl: `${baseUrl}/studio/${encodeURIComponent(compositionId)}`,
+    designAudits: variantAudits,
+    variants: variants.map(({ outputPath: _drop, ...rest }) => rest),
+    stills,
+  };
+}
