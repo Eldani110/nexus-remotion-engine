@@ -200,19 +200,85 @@ async function runUpdaterScript(scriptArgs: string[], timeoutMs = 180_000): Prom
 let updateInProgress = false;
 
 const ENTRY_POINT = path.join(PROJECT_ROOT, "src", "index.ts");
-const OUTPUT_DIR = path.join(PROJECT_ROOT, "out", "api");
-const STILLS_DIR = path.join(OUTPUT_DIR, "stills");
-const MEDIA_DIR = process.env.MEDIA_DIR?.trim() || path.join(PROJECT_ROOT, "media");
-const DESIGNS_DIR = path.join(MEDIA_DIR, "designs");
-const CUTOUTS_DIR = path.join(MEDIA_DIR, "cutouts");
+const DEFAULT_OUTPUT_DIR = path.join(PROJECT_ROOT, "out", "api");
+const DEFAULT_MEDIA_DIR = path.join(PROJECT_ROOT, "media");
 
-fs.mkdirSync(OUTPUT_DIR, { recursive: true });
-fs.mkdirSync(STILLS_DIR, { recursive: true });
-fs.mkdirSync(MEDIA_DIR, { recursive: true });
-fs.mkdirSync(DESIGNS_DIR, { recursive: true });
-fs.mkdirSync(CUTOUTS_DIR, { recursive: true });
-fs.mkdirSync(path.join(MEDIA_DIR, "ai-backgrounds"), { recursive: true });
-fs.mkdirSync(path.join(MEDIA_DIR, "upscaled"), { recursive: true });
+function resolveUserDirPath(rawPath: string | undefined, fallback: string): string {
+  const trimmed = String(rawPath || "").trim();
+  if (!trimmed) return fallback;
+  if (trimmed === "~") return os.homedir();
+  if (trimmed.startsWith("~/") || trimmed.startsWith("~\\")) {
+    return path.resolve(os.homedir(), trimmed.slice(2));
+  }
+  return path.resolve(trimmed);
+}
+
+let OUTPUT_DIR = resolveUserDirPath(process.env.OUTPUT_DIR, DEFAULT_OUTPUT_DIR);
+let STILLS_DIR = path.join(OUTPUT_DIR, "stills");
+let MEDIA_DIR = resolveUserDirPath(process.env.MEDIA_DIR, DEFAULT_MEDIA_DIR);
+let DESIGNS_DIR = path.join(MEDIA_DIR, "designs");
+let CUTOUTS_DIR = path.join(MEDIA_DIR, "cutouts");
+
+function ensureStorageDirs(mediaDir: string, outputDir: string): void {
+  fs.mkdirSync(outputDir, { recursive: true });
+  fs.mkdirSync(path.join(outputDir, "stills"), { recursive: true });
+  fs.mkdirSync(mediaDir, { recursive: true });
+  for (const sub of [
+    "designs",
+    "cutouts",
+    "ai-backgrounds",
+    "upscaled",
+    "music",
+    "sfx",
+    "stock",
+    "web-images",
+  ]) {
+    fs.mkdirSync(path.join(mediaDir, sub), { recursive: true });
+  }
+}
+
+function applyStorageDirectories(nextMediaDir: string, nextOutputDir: string): void {
+  ensureStorageDirs(nextMediaDir, nextOutputDir);
+  MEDIA_DIR = nextMediaDir;
+  DESIGNS_DIR = path.join(MEDIA_DIR, "designs");
+  CUTOUTS_DIR = path.join(MEDIA_DIR, "cutouts");
+  OUTPUT_DIR = nextOutputDir;
+  STILLS_DIR = path.join(OUTPUT_DIR, "stills");
+}
+
+function upsertEnvKeys(updates: Record<string, string | null>): void {
+  let content = fs.existsSync(ENV_PATH) ? fs.readFileSync(ENV_PATH, "utf-8") : "";
+  const lines = content ? content.split(/\r?\n/) : [];
+  const handled = new Set<string>();
+
+  const nextLines = lines.filter((line) => {
+    const match = line.match(/^\s*([A-Z0-9_]+)\s*=/);
+    if (!match) return true;
+    const key = match[1];
+    if (!(key in updates)) return true;
+    handled.add(key);
+    const val = updates[key];
+    return val !== null; // Remove line if null (reset to default)
+  }).map((line) => {
+    const match = line.match(/^\s*([A-Z0-9_]+)\s*=/);
+    if (!match) return line;
+    const key = match[1];
+    if (!(key in updates)) return line;
+    const val = updates[key];
+    return val === null ? line : `${key}=${val}`;
+  });
+
+  for (const [key, val] of Object.entries(updates)) {
+    if (!handled.has(key) && val !== null) {
+      nextLines.push(`${key}=${val}`);
+    }
+  }
+
+  const finalText = nextLines.join("\n").replace(/\n+$/, "") + "\n";
+  fs.writeFileSync(ENV_PATH, finalText, { encoding: "utf-8", mode: 0o600 });
+}
+
+applyStorageDirectories(MEDIA_DIR, OUTPUT_DIR);
 
 // Ensure src/custom/index.tsx always exists on fresh multi-PC clones without overwriting local registry.json!
 try {
@@ -4534,6 +4600,86 @@ async function handleReplaceAudioRequest(req: Request, res: Response) {
 
 apiRouter.post("/renders/:id/replace-audio", handleReplaceAudioRequest);
 apiRouter.post("/video/replace-audio", handleReplaceAudioRequest);
+
+// ============================================================================
+// SYSTEM STORAGE DIRECTORIES (Per-PC Configurable MEDIA_DIR & OUTPUT_DIR)
+// ============================================================================
+apiRouter.get("/system/storage", (_req, res) => {
+  res.json({
+    ok: true,
+    mediaDir: MEDIA_DIR,
+    outputDir: OUTPUT_DIR,
+    stillsDir: STILLS_DIR,
+    defaultMediaDir: DEFAULT_MEDIA_DIR,
+    defaultOutputDir: DEFAULT_OUTPUT_DIR,
+    isCustomMediaDir: path.resolve(MEDIA_DIR) !== path.resolve(DEFAULT_MEDIA_DIR),
+    isCustomOutputDir: path.resolve(OUTPUT_DIR) !== path.resolve(DEFAULT_OUTPUT_DIR),
+    activeRenders,
+    queuedRenders: queue.length,
+  });
+});
+
+apiRouter.post("/system/storage", (req, res) => {
+  try {
+    if (activeRenders > 0 || queue.length > 0) {
+      res.status(409).json({
+        ok: false,
+        error: `Hay ${activeRenders} render(s) activo(s) y ${queue.length} en cola. Espera a que terminen antes de cambiar las carpetas de almacenamiento.`,
+        activeRenders,
+        queuedRenders: queue.length,
+      });
+      return;
+    }
+
+    const body = req.body && typeof req.body === "object" ? req.body : {};
+    const resetMediaDir = Boolean(body.resetMediaDir);
+    const resetOutputDir = Boolean(body.resetOutputDir);
+    const rawMediaDir = typeof body.mediaDir === "string" ? body.mediaDir.trim() : undefined;
+    const rawOutputDir = typeof body.outputDir === "string" ? body.outputDir.trim() : undefined;
+
+    const nextMediaDir = resetMediaDir
+      ? DEFAULT_MEDIA_DIR
+      : rawMediaDir !== undefined
+        ? resolveUserDirPath(rawMediaDir, DEFAULT_MEDIA_DIR)
+        : MEDIA_DIR;
+    const nextOutputDir = resetOutputDir
+      ? DEFAULT_OUTPUT_DIR
+      : rawOutputDir !== undefined
+        ? resolveUserDirPath(rawOutputDir, DEFAULT_OUTPUT_DIR)
+        : OUTPUT_DIR;
+
+    // Validate directories can be created and written to before persisting
+    applyStorageDirectories(nextMediaDir, nextOutputDir);
+
+    const isCustomMedia = path.resolve(MEDIA_DIR) !== path.resolve(DEFAULT_MEDIA_DIR);
+    const isCustomOutput = path.resolve(OUTPUT_DIR) !== path.resolve(DEFAULT_OUTPUT_DIR);
+
+    upsertEnvKeys({
+      MEDIA_DIR: isCustomMedia ? MEDIA_DIR : null,
+      OUTPUT_DIR: isCustomOutput ? OUTPUT_DIR : null,
+    });
+
+    process.env.MEDIA_DIR = isCustomMedia ? MEDIA_DIR : "";
+    process.env.OUTPUT_DIR = isCustomOutput ? OUTPUT_DIR : "";
+
+    res.json({
+      ok: true,
+      mediaDir: MEDIA_DIR,
+      outputDir: OUTPUT_DIR,
+      stillsDir: STILLS_DIR,
+      defaultMediaDir: DEFAULT_MEDIA_DIR,
+      defaultOutputDir: DEFAULT_OUTPUT_DIR,
+      isCustomMediaDir: isCustomMedia,
+      isCustomOutputDir: isCustomOutput,
+      note: "Carpetas de Remotion actualizadas y guardadas en .env (aplicadas al instante sin reiniciar).",
+    });
+  } catch (err) {
+    res.status(500).json({
+      ok: false,
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+});
 
 // ============================================================================
 // SYSTEM VERSION & SAFE ENGINE AUTO-UPDATE (Multi-PC Git Base Sync)
