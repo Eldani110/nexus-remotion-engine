@@ -40,6 +40,7 @@ function ensureDirectories() {
     "media/cutouts",
     "media/ai-backgrounds",
     "media/upscaled",
+    "media/youtube",
     "media/music",
     "media/sfx",
     "media/stock",

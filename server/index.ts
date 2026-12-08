@@ -128,6 +128,15 @@ import {
   type UpscaleNoiseLevel,
   type UpscaleScale,
 } from "./upscaleImageService";
+import {
+  downloadYoutubeResource,
+  getYoutubeDir,
+  getYoutubeVideoInfo,
+  listDownloadedYoutubeFiles,
+  type YoutubeAudioFormat,
+  type YoutubeDownloadMode,
+  type YoutubeQuality,
+} from "./youtubeService";
 
 const PROJECT_ROOT = path.resolve(import.meta.dirname, "..");
 const ENV_PATH = path.join(PROJECT_ROOT, ".env");
@@ -228,6 +237,7 @@ function ensureStorageDirs(mediaDir: string, outputDir: string): void {
     "cutouts",
     "ai-backgrounds",
     "upscaled",
+    "youtube",
     "music",
     "sfx",
     "stock",
@@ -1198,6 +1208,56 @@ app.get("/renders/:jobId/download", (req, res) => {
 
   res.setHeader("Content-Length", stat.size);
   fs.createReadStream(outputPath).pipe(res);
+});
+
+// Public Range-capable serving for YouTube downloaded videos, audio & subtitles (MP4, MP3, WAV, M4A, SRT, TXT)
+app.get("/media/youtube/:fileName", (req, res) => {
+  const safeName = path.basename(String(req.params.fileName || ""));
+  if (!safeName || safeName.startsWith(".")) {
+    res.status(400).json({ error: "Nombre de archivo de YouTube inválido." });
+    return;
+  }
+  const fullPath = path.join(getYoutubeDir(MEDIA_DIR), safeName);
+  if (!fs.existsSync(fullPath)) {
+    res.status(404).json({ error: "Archivo de YouTube no encontrado." });
+    return;
+  }
+  const stat = fs.statSync(fullPath);
+  const ext = path.extname(safeName).toLowerCase();
+  const extraMimes: Record<string, string> = {
+    ".srt": "application/x-subrip; charset=utf-8",
+    ".vtt": "text/vtt; charset=utf-8",
+    ".txt": "text/plain; charset=utf-8",
+  };
+  const contentType = extraMimes[ext] || MEDIA_MIME_BY_EXT[ext] || "application/octet-stream";
+
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Accept-Ranges", "bytes");
+  res.setHeader("Content-Type", contentType);
+  if (req.query.attachment === "1" || req.query.download === "1") {
+    res.setHeader("Content-Disposition", `attachment; filename="${safeName}"`);
+  } else {
+    res.setHeader("Content-Disposition", `inline; filename="${safeName}"`);
+  }
+
+  const range = req.headers.range;
+  if (range) {
+    const parts = range.replace(/bytes=/, "").split("-");
+    const start = parseInt(parts[0], 10);
+    const end = parts[1] ? parseInt(parts[1], 10) : stat.size - 1;
+    if (Number.isNaN(start) || start >= stat.size || end >= stat.size) {
+      res.status(416).setHeader("Content-Range", `bytes */${stat.size}`).end();
+      return;
+    }
+    res.status(206);
+    res.setHeader("Content-Range", `bytes ${start}-${end}/${stat.size}`);
+    res.setHeader("Content-Length", end - start + 1);
+    fs.createReadStream(fullPath, { start, end }).pipe(res);
+    return;
+  }
+
+  res.setHeader("Content-Length", stat.size);
+  fs.createReadStream(fullPath).pipe(res);
 });
 
 // Public serving for Waifu2x ONNX upscaled images (2x/4x HD/4K preserving RGBA transparency!)
@@ -4604,6 +4664,118 @@ async function handleReplaceAudioRequest(req: Request, res: Response) {
 
 apiRouter.post("/renders/:id/replace-audio", handleReplaceAudioRequest);
 apiRouter.post("/video/replace-audio", handleReplaceAudioRequest);
+
+// ============================================================================
+// YOUTUBE DOWNLOADER (Video MP4, Audio MP3/WAV/M4A & Subtitles SRT/TXT/JSON)
+// ============================================================================
+apiRouter.post("/youtube/info", async (req, res) => {
+  try {
+    const body = req.body || {};
+    const url = String(body.url || body.youtubeUrl || body.videoUrl || body.videoId || "").trim();
+    if (!url) {
+      res.status(400).json({ error: "Debes proporcionar 'url' o 'videoId' de YouTube." });
+      return;
+    }
+    const info = await getYoutubeVideoInfo({ url, projectRoot: PROJECT_ROOT });
+    res.json(info);
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+apiRouter.post("/youtube/download", async (req, res) => {
+  try {
+    const body = req.body || {};
+    const url = String(body.url || body.youtubeUrl || body.videoUrl || body.videoId || "").trim();
+    if (!url) {
+      res.status(400).json({ error: "Debes proporcionar 'url' o 'videoId' de YouTube." });
+      return;
+    }
+    const rawMode = String(body.mode || body.type || "video").trim().toLowerCase();
+    const mode: YoutubeDownloadMode =
+      rawMode === "audio" || rawMode === "mp3" || rawMode === "wav"
+        ? "audio"
+        : rawMode === "subtitles" || rawMode === "subs" || rawMode === "transcript" || rawMode === "captions"
+          ? "subtitles"
+          : rawMode === "all" || rawMode === "both"
+            ? "all"
+            : "video";
+
+    const rawQuality = String(body.quality || body.resolution || "1080p").trim().toLowerCase();
+    const quality: YoutubeQuality =
+      rawQuality === "360p" || rawQuality === "360"
+        ? "360p"
+        : rawQuality === "480p" || rawQuality === "480"
+          ? "480p"
+          : rawQuality === "720p" || rawQuality === "720"
+            ? "720p"
+            : rawQuality === "best" || rawQuality === "max" || rawQuality === "4k"
+              ? "best"
+              : "1080p";
+
+    const rawAudioFmt = String(body.audioFormat || (rawMode === "wav" ? "wav" : "mp3")).trim().toLowerCase();
+    const audioFormat: YoutubeAudioFormat =
+      rawAudioFmt === "wav" ? "wav" : rawAudioFmt === "m4a" ? "m4a" : "mp3";
+
+    const startSec = body.startSec !== undefined && body.startSec !== "" ? Number(body.startSec) : undefined;
+    const endSec = body.endSec !== undefined && body.endSec !== "" ? Number(body.endSec) : undefined;
+
+    const result = await downloadYoutubeResource({
+      url,
+      mode,
+      quality,
+      audioFormat,
+      startSec: Number.isFinite(startSec as number) ? startSec : undefined,
+      endSec: Number.isFinite(endSec as number) ? endSec : undefined,
+      includeSubtitles: Boolean(body.includeSubtitles || body.withSubtitles),
+      subtitleLang: typeof body.subtitleLang === "string"
+        ? body.subtitleLang
+        : typeof body.language === "string"
+          ? body.language
+          : "es,en",
+      mediaDir: MEDIA_DIR,
+      projectRoot: PROJECT_ROOT,
+      baseUrl: getBaseUrl(req),
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+apiRouter.post("/youtube/subtitles", async (req, res) => {
+  try {
+    const body = req.body || {};
+    const url = String(body.url || body.youtubeUrl || body.videoUrl || body.videoId || "").trim();
+    if (!url) {
+      res.status(400).json({ error: "Debes proporcionar 'url' o 'videoId' de YouTube." });
+      return;
+    }
+    const result = await downloadYoutubeResource({
+      url,
+      mode: "subtitles",
+      subtitleLang: typeof body.subtitleLang === "string"
+        ? body.subtitleLang
+        : typeof body.language === "string"
+          ? body.language
+          : "es,en",
+      mediaDir: MEDIA_DIR,
+      projectRoot: PROJECT_ROOT,
+      baseUrl: getBaseUrl(req),
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+apiRouter.get("/youtube/list", (req, res) => {
+  try {
+    res.json(listDownloadedYoutubeFiles(MEDIA_DIR, getBaseUrl(req)));
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
 
 // ============================================================================
 // SYSTEM STORAGE DIRECTORIES (Per-PC Configurable MEDIA_DIR & OUTPUT_DIR)
