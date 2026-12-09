@@ -146,6 +146,17 @@ import {
   normalizeVoiceProvider,
   testVoiceProvider,
 } from "./voiceoverService";
+import {
+  downloadVectorIllustration,
+  getLottieDir,
+  getVectorsDir,
+  importLottieAnimation,
+  listLocalLottieAnimations,
+  searchIconifyVectors,
+  searchVectorIllustrations,
+  selectIconifyVector,
+  type VectorStyleFilter,
+} from "./vectorAssetsService";
 
 const PROJECT_ROOT = path.resolve(import.meta.dirname, "..");
 const ENV_PATH = path.join(PROJECT_ROOT, ".env");
@@ -248,6 +259,8 @@ function ensureStorageDirs(mediaDir: string, outputDir: string): void {
     "upscaled",
     "youtube",
     "voiceovers",
+    "vectors",
+    "lottie",
     "music",
     "sfx",
     "stock",
@@ -1311,6 +1324,48 @@ app.get("/media/voiceovers/:fileName", (req, res) => {
     return;
   }
 
+  res.setHeader("Content-Length", stat.size);
+  fs.createReadStream(fullPath).pipe(res);
+});
+
+// Public serving for downloaded professional SVG/PNG vectors (Iconify & Pixabay Vectors)
+app.get("/media/vectors/:fileName", (req, res) => {
+  const safeName = path.basename(String(req.params.fileName || ""));
+  if (!safeName || safeName.startsWith(".")) {
+    res.status(400).json({ error: "Nombre de vector inválido." });
+    return;
+  }
+  const fullPath = path.join(getVectorsDir(MEDIA_DIR), safeName);
+  if (!fs.existsSync(fullPath)) {
+    res.status(404).json({ error: "Vector no encontrado." });
+    return;
+  }
+  const ext = path.extname(safeName).toLowerCase();
+  const contentType =
+    ext === ".svg" ? "image/svg+xml" : MEDIA_MIME_BY_EXT[ext] || "image/png";
+  const stat = fs.statSync(fullPath);
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Content-Type", contentType);
+  res.setHeader("Content-Length", stat.size);
+  res.setHeader("Cache-Control", "public, max-age=86400");
+  fs.createReadStream(fullPath).pipe(res);
+});
+
+// Public serving for After Effects Lottie JSON animations (<MotionLottie src={url} />)
+app.get("/media/lottie/:fileName", (req, res) => {
+  const safeName = path.basename(String(req.params.fileName || ""));
+  if (!safeName || safeName.startsWith(".") || !safeName.endsWith(".json")) {
+    res.status(400).json({ error: "Nombre de animación Lottie inválido." });
+    return;
+  }
+  const fullPath = path.join(getLottieDir(MEDIA_DIR), safeName);
+  if (!fs.existsSync(fullPath)) {
+    res.status(404).json({ error: "Animación Lottie no encontrada." });
+    return;
+  }
+  const stat = fs.statSync(fullPath);
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Content-Type", "application/json; charset=utf-8");
   res.setHeader("Content-Length", stat.size);
   fs.createReadStream(fullPath).pipe(res);
 });
@@ -4997,6 +5052,121 @@ apiRouter.post("/voice/tts", handleGenerateVoiceover);
 apiRouter.get("/voice/list", (req, res) => {
   try {
     res.json(listLocalVoiceovers(MEDIA_DIR, getBaseUrl(req)));
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+// ============================================================================
+// PROFESSIONAL VECTORS (Iconify 200k+ & Pixabay Vectors) & LOTTIE ANIMATIONS
+// ============================================================================
+async function handleSearchVectors(req: Request, res: Response) {
+  try {
+    const src = req.method === "GET" ? req.query : req.body || {};
+    const query = String((src as any).query || (src as any).q || "").trim();
+    if (!query) {
+      res.status(400).json({ error: "Debes proporcionar 'query' (ej. 'electricity', 'contract', 'money', 'rocket')." });
+      return;
+    }
+    const rawStyle = String((src as any).style || "all").trim().toLowerCase();
+    const style: VectorStyleFilter =
+      rawStyle === "color" || rawStyle === "duotone" || rawStyle === "logos" || rawStyle === "outline"
+        ? rawStyle
+        : "all";
+    const result = await searchIconifyVectors({
+      query,
+      style,
+      limit: (src as any).limit ? Number((src as any).limit) : 12,
+      withPreviewSheet: (src as any).withPreviewSheet !== false && (src as any).withPreviewSheet !== "false",
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+  }
+}
+
+apiRouter.get("/vectors/search", handleSearchVectors);
+apiRouter.post("/vectors/search", handleSearchVectors);
+
+apiRouter.post("/vectors/select", async (req, res) => {
+  try {
+    const body = req.body || {};
+    const id = String(body.id || body.iconId || body.vectorId || "").trim();
+    if (!id) {
+      res.status(400).json({ error: "Debes proporcionar 'id' del vector de Iconify (ej. 'solar:bolt-bold-duotone')." });
+      return;
+    }
+    const result = await selectIconifyVector({
+      id,
+      color: typeof body.color === "string" ? body.color : undefined,
+      size: body.size !== undefined ? Number(body.size) : 512,
+      mediaDir: MEDIA_DIR,
+      baseUrl: getBaseUrl(req),
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+async function handleSearchIllustrations(req: Request, res: Response) {
+  try {
+    const src = req.method === "GET" ? req.query : req.body || {};
+    const query = String((src as any).query || (src as any).q || "").trim();
+    if (!query) {
+      res.status(400).json({ error: "Debes proporcionar 'query' para buscar ilustraciones vectoriales." });
+      return;
+    }
+    const result = await searchVectorIllustrations({
+      query,
+      limit: (src as any).limit ? Number((src as any).limit) : 9,
+      mediaDir: MEDIA_DIR,
+      baseUrl: getBaseUrl(req),
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+  }
+}
+
+apiRouter.get("/vectors/illustrations", handleSearchIllustrations);
+apiRouter.post("/vectors/illustrations", handleSearchIllustrations);
+
+apiRouter.post("/vectors/download-illustration", async (req, res) => {
+  try {
+    const body = req.body || {};
+    const url = String(body.url || body.downloadUrl || "").trim();
+    const result = await downloadVectorIllustration({
+      url,
+      name: typeof body.name === "string" ? body.name : undefined,
+      mediaDir: MEDIA_DIR,
+      baseUrl: getBaseUrl(req),
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+apiRouter.post("/lottie/import", async (req, res) => {
+  try {
+    const body = req.body || {};
+    const result = await importLottieAnimation({
+      url: typeof body.url === "string" ? body.url : undefined,
+      json: body.json || body.animationData,
+      name: typeof body.name === "string" ? body.name : undefined,
+      mediaDir: MEDIA_DIR,
+      baseUrl: getBaseUrl(req),
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+apiRouter.get("/lottie/list", (req, res) => {
+  try {
+    res.json(listLocalLottieAnimations(MEDIA_DIR, getBaseUrl(req)));
   } catch (err) {
     res.status(500).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
   }

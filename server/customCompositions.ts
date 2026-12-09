@@ -271,6 +271,28 @@ export function validateAndNormalizeComponentCode(
     }
   }
 
+  // ANTI-STICK-FIGURE GUARDRAIL (Applies to ALL videos, Reels & motion graphics!):
+  // Reject crude hand-drawn inline <svg> illustrations (e.g. stick houses, poles, people made from <line>/<rect>/<path>).
+  if (!/@nexus-design-composer\b/.test(code)) {
+    const svgBlocks = code.match(/<svg\b[\s\S]*?<\/svg>/gi) || [];
+    for (const block of svgBlocks) {
+      const openTag = block.match(/<svg\b[^>]*>/i)?.[0] || "";
+      const wMatch = openTag.match(/\bwidth\s*=\s*(?:\{\s*(\d+)\s*\}|["'](\d+)(?:px)?["'])/i);
+      const hMatch = openTag.match(/\bheight\s*=\s*(?:\{\s*(\d+)\s*\}|["'](\d+)(?:px)?["'])/i);
+      const wNum = wMatch ? Number(wMatch[1] || wMatch[2]) : 0;
+      const hNum = hMatch ? Number(hMatch[1] || hMatch[2]) : 0;
+      const isTinyIcon = wNum > 0 && wNum <= 64 && hNum > 0 && hNum <= 64;
+      const primitiveCount = (block.match(/<(?:line|rect|circle|ellipse|polygon|polyline|path)\b/gi) || []).length;
+      if (!isTinyIcon && primitiveCount >= 4) {
+        return {
+          ok: false,
+          error:
+            "⛔ PROHIBIDO dibujar ilustraciones, objetos, casas o escenas a mano con '<svg>' primitivo (<line>/<rect>/<path> caseros se ven amateur). Usa SIEMPRE: (1) componentes cinematográficos de '../MotionGraphicsKit' (CinematicCamera, FilmAtmosphere, KineticHeadline, EditorialHighlightCard, DocumentStampCard, NotificationStack, HeroMetricCard, SplitCompareStage, CalloutStage, EditorialPhotoPin, ProcessFlowStrip, VectorShowcase, MotionLottie), (2) vectores profesionales multicolor/duotone de 200,000+ en Iconify con 'search_vectors' + 'select_vector' o ilustraciones con 'search_illustrations', o (3) fotos/videos B-roll reales.",
+        };
+      }
+    }
+  }
+
   // Ensure React is imported if JSX or React namespace is used without explicit import
   if (!/\bimport\s+(?:React\b|\*\s+as\s+React\b)/.test(code) && /\bReact\./.test(code)) {
     code = `import React from "react";\n${code}`;

@@ -42,6 +42,8 @@ function ensureDirectories() {
     "media/upscaled",
     "media/youtube",
     "media/voiceovers",
+    "media/vectors",
+    "media/lottie",
     "media/music",
     "media/sfx",
     "media/stock",
