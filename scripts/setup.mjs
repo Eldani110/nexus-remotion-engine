@@ -41,6 +41,7 @@ function ensureDirectories() {
     "media/ai-backgrounds",
     "media/upscaled",
     "media/youtube",
+    "media/voiceovers",
     "media/music",
     "media/sfx",
     "media/stock",

@@ -137,6 +137,15 @@ import {
   type YoutubeDownloadMode,
   type YoutubeQuality,
 } from "./youtubeService";
+import {
+  generateVoiceover,
+  getVoiceoversDir,
+  getVoiceProvidersStatus,
+  listLocalVoiceovers,
+  listProviderVoices,
+  normalizeVoiceProvider,
+  testVoiceProvider,
+} from "./voiceoverService";
 
 const PROJECT_ROOT = path.resolve(import.meta.dirname, "..");
 const ENV_PATH = path.join(PROJECT_ROOT, ".env");
@@ -238,6 +247,7 @@ function ensureStorageDirs(mediaDir: string, outputDir: string): void {
     "ai-backgrounds",
     "upscaled",
     "youtube",
+    "voiceovers",
     "music",
     "sfx",
     "stock",
@@ -1230,6 +1240,51 @@ app.get("/media/youtube/:fileName", (req, res) => {
     ".txt": "text/plain; charset=utf-8",
   };
   const contentType = extraMimes[ext] || MEDIA_MIME_BY_EXT[ext] || "application/octet-stream";
+
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Accept-Ranges", "bytes");
+  res.setHeader("Content-Type", contentType);
+  if (req.query.attachment === "1" || req.query.download === "1") {
+    res.setHeader("Content-Disposition", `attachment; filename="${safeName}"`);
+  } else {
+    res.setHeader("Content-Disposition", `inline; filename="${safeName}"`);
+  }
+
+  const range = req.headers.range;
+  if (range) {
+    const parts = range.replace(/bytes=/, "").split("-");
+    const start = parseInt(parts[0], 10);
+    const end = parts[1] ? parseInt(parts[1], 10) : stat.size - 1;
+    if (Number.isNaN(start) || start >= stat.size || end >= stat.size) {
+      res.status(416).setHeader("Content-Range", `bytes */${stat.size}`).end();
+      return;
+    }
+    res.status(206);
+    res.setHeader("Content-Range", `bytes ${start}-${end}/${stat.size}`);
+    res.setHeader("Content-Length", end - start + 1);
+    fs.createReadStream(fullPath, { start, end }).pipe(res);
+    return;
+  }
+
+  res.setHeader("Content-Length", stat.size);
+  fs.createReadStream(fullPath).pipe(res);
+});
+
+// Public Range-capable serving for AI Voiceovers generated via Fish Audio / ElevenLabs
+app.get("/media/voiceovers/:fileName", (req, res) => {
+  const safeName = path.basename(String(req.params.fileName || ""));
+  if (!safeName || safeName.startsWith(".")) {
+    res.status(400).json({ error: "Nombre de locución inválido." });
+    return;
+  }
+  const fullPath = path.join(getVoiceoversDir(MEDIA_DIR), safeName);
+  if (!fs.existsSync(fullPath)) {
+    res.status(404).json({ error: "Locución no encontrada." });
+    return;
+  }
+  const stat = fs.statSync(fullPath);
+  const ext = path.extname(safeName).toLowerCase();
+  const contentType = MEDIA_MIME_BY_EXT[ext] || "audio/mpeg";
 
   res.setHeader("Access-Control-Allow-Origin", "*");
   res.setHeader("Accept-Ranges", "bytes");
@@ -4774,6 +4829,176 @@ apiRouter.get("/youtube/list", (req, res) => {
     res.json(listDownloadedYoutubeFiles(MEDIA_DIR, getBaseUrl(req)));
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+// ============================================================================
+// AI VOICEOVERS (Fish Audio & ElevenLabs TTS + Voice Discovery + Key Config)
+// ============================================================================
+apiRouter.get("/voice/providers", (_req, res) => {
+  res.json(getVoiceProvidersStatus());
+});
+
+apiRouter.post("/voice/config", (req, res) => {
+  try {
+    const body = req.body && typeof req.body === "object" ? req.body : {};
+    const envUpdates: Record<string, string | null> = {};
+
+    const applyField = (bodyKey: string, envKey: string) => {
+      if (body[bodyKey] === undefined) return;
+      const val = String(body[bodyKey] ?? "").trim();
+      if (!val) {
+        envUpdates[envKey] = null;
+        delete process.env[envKey];
+      } else {
+        envUpdates[envKey] = val;
+        process.env[envKey] = val;
+      }
+    };
+
+    applyField("fishAudioApiKey", "FISH_AUDIO_API_KEY");
+    applyField("fishAudioDefaultVoiceId", "FISH_AUDIO_DEFAULT_VOICE_ID");
+    applyField("fishAudioDefaultModel", "FISH_AUDIO_DEFAULT_MODEL");
+    applyField("elevenLabsApiKey", "ELEVENLABS_API_KEY");
+    applyField("elevenLabsDefaultVoiceId", "ELEVENLABS_DEFAULT_VOICE_ID");
+    applyField("elevenLabsDefaultModel", "ELEVENLABS_DEFAULT_MODEL");
+
+    if (Object.keys(envUpdates).length > 0) {
+      upsertEnvKeys(envUpdates);
+    }
+
+    res.json({
+      ...getVoiceProvidersStatus(),
+      note: "Configuración de Fish Audio y ElevenLabs guardada en .env y aplicada al instante.",
+    });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+apiRouter.post("/voice/test", async (req, res) => {
+  try {
+    const body = req.body && typeof req.body === "object" ? req.body : {};
+    const provider = normalizeVoiceProvider(body.provider);
+    const apiKey = typeof body.apiKey === "string" ? body.apiKey.trim() : undefined;
+    const result = await testVoiceProvider({ provider, apiKey });
+    res.status(result.ok ? 200 : 400).json(result);
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+async function handleListVoices(req: Request, res: Response) {
+  try {
+    const src = req.method === "GET" ? req.query : req.body || {};
+    const rawProv = String((src as any).provider || "all").trim().toLowerCase();
+    const provider =
+      rawProv === "all" || rawProv === ""
+        ? "all"
+        : normalizeVoiceProvider(rawProv);
+
+    const result = await listProviderVoices({
+      provider,
+      search: typeof (src as any).search === "string"
+        ? (src as any).search
+        : typeof (src as any).q === "string"
+          ? (src as any).q
+          : typeof (src as any).title === "string"
+            ? (src as any).title
+            : undefined,
+      language: typeof (src as any).language === "string" ? (src as any).language : undefined,
+      onlyMine: (src as any).onlyMine === true || (src as any).onlyMine === "true" || (src as any).self === true || (src as any).self === "true",
+      limit: (src as any).limit ? Number((src as any).limit) : 20,
+      fishAudioApiKey: typeof (src as any).fishAudioApiKey === "string"
+        ? (src as any).fishAudioApiKey
+        : provider === "fish_audio" && typeof (src as any).apiKey === "string"
+          ? (src as any).apiKey
+          : undefined,
+      elevenLabsApiKey: typeof (src as any).elevenLabsApiKey === "string"
+        ? (src as any).elevenLabsApiKey
+        : provider === "elevenlabs" && typeof (src as any).apiKey === "string"
+          ? (src as any).apiKey
+          : undefined,
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+  }
+}
+
+apiRouter.get("/voice/voices", handleListVoices);
+apiRouter.post("/voice/voices", handleListVoices);
+
+async function handleGenerateVoiceover(req: Request, res: Response) {
+  try {
+    const body = req.body && typeof req.body === "object" ? req.body : {};
+    const text = String(body.text || body.script || body.narration || "").trim();
+    if (!text) {
+      res.status(400).json({ error: "Debes proporcionar 'text' (o 'script') con el texto a narrar." });
+      return;
+    }
+
+    const result = await generateVoiceover({
+      provider: typeof body.provider === "string" ? body.provider : undefined,
+      text,
+      voiceId: typeof body.voiceId === "string"
+        ? body.voiceId
+        : typeof body.reference_id === "string"
+          ? body.reference_id
+          : typeof body.referenceId === "string"
+            ? body.referenceId
+            : typeof body.voice_id === "string"
+              ? body.voice_id
+              : undefined,
+      model: typeof body.model === "string"
+        ? body.model
+        : typeof body.model_id === "string"
+          ? body.model_id
+          : typeof body.modelId === "string"
+            ? body.modelId
+            : undefined,
+      format: body.format === "wav" ? "wav" : "mp3",
+      languageCode: typeof body.languageCode === "string"
+        ? body.languageCode
+        : typeof body.language_code === "string"
+          ? body.language_code
+          : typeof body.language === "string"
+            ? body.language
+            : undefined,
+      speed: body.speed !== undefined ? Number(body.speed) : undefined,
+      volume: body.volume !== undefined ? Number(body.volume) : undefined,
+      temperature: body.temperature !== undefined ? Number(body.temperature) : undefined,
+      topP: body.topP !== undefined ? Number(body.topP) : body.top_p !== undefined ? Number(body.top_p) : undefined,
+      stability: body.stability !== undefined ? Number(body.stability) : undefined,
+      similarityBoost:
+        body.similarityBoost !== undefined
+          ? Number(body.similarityBoost)
+          : body.similarity_boost !== undefined
+            ? Number(body.similarity_boost)
+            : undefined,
+      style: body.style !== undefined ? Number(body.style) : undefined,
+      useSpeakerBoost: body.useSpeakerBoost !== false && body.use_speaker_boost !== false,
+      normalizeLufs: body.normalizeLufs !== false,
+      fileName: typeof body.fileName === "string" ? body.fileName : undefined,
+      apiKey: typeof body.apiKey === "string" ? body.apiKey : undefined,
+      mediaDir: MEDIA_DIR,
+      baseUrl: getBaseUrl(req),
+    });
+
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+  }
+}
+
+apiRouter.post("/voice/generate", handleGenerateVoiceover);
+apiRouter.post("/voice/tts", handleGenerateVoiceover);
+
+apiRouter.get("/voice/list", (req, res) => {
+  try {
+    res.json(listLocalVoiceovers(MEDIA_DIR, getBaseUrl(req)));
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
   }
 });
 
