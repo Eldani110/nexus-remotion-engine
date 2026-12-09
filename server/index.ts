@@ -432,10 +432,10 @@ const upsertCompositionSchema = z.object({
   width: z.coerce.number().int().min(320).max(3840).default(1080),
   height: z.coerce.number().int().min(320).max(3840).default(1920),
   fps: z.coerce.number().int().min(15).max(60).default(30),
-  durationInFrames: z.coerce.number().int().min(1).max(36000).optional(),
-  durationInSeconds: z.coerce.number().min(0.5).max(600).optional(),
+  durationInFrames: z.coerce.number().int().min(1).max(216000).optional(),
+  durationInSeconds: z.coerce.number().min(0.5).max(3600).optional(),
   defaultProps: z.record(z.string(), z.unknown()).default({}),
-  description: z.string().max(400).optional(),
+  description: z.string().optional().transform((v) => (typeof v === "string" ? v.trim().slice(0, 800) : undefined)),
 });
 
 const stillRequestSchema = z
