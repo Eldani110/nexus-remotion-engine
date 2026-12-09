@@ -999,11 +999,15 @@ export const NotificationStack: React.FC<{
 export const HeroMetricCard: React.FC<{
   label: string;
   from?: number;
-  to: number;
+  to?: number;
+  /** Optional shorthand alias for `to` (accepts number or formatted string like "98.4%", "10X", "$3.2B"). */
+  value?: number | string;
   prefix?: string;
   suffix?: string;
   decimals?: number;
   delta?: string;
+  /** Optional shorthand alias for `delta`. */
+  trend?: string;
   deltaPositive?: boolean;
   caption?: string;
   sparkline?: number[];
@@ -1017,10 +1021,12 @@ export const HeroMetricCard: React.FC<{
   label,
   from = 0,
   to,
+  value,
   prefix = "",
   suffix = "",
-  decimals = 0,
+  decimals,
   delta,
+  trend,
   deltaPositive = true,
   caption,
   sparkline = [18, 26, 23, 38, 49, 44, 68, 86, 100],
@@ -1037,6 +1043,8 @@ export const HeroMetricCard: React.FC<{
   const displayFont = loadVideoFont("BricolageGrotesque");
   const sansFont = loadVideoFont("Inter");
 
+  const resolvedDelta = delta ?? trend;
+
   const enter = spring({
     frame: Math.max(0, frame - startFrame),
     fps,
@@ -1048,11 +1056,48 @@ export const HeroMetricCard: React.FC<{
     extrapolateRight: "clamp",
   });
   const eased = 1 - Math.pow(1 - countProg, 3);
-  const currentVal = from + (to - from) * eased;
-  const formatted = currentVal.toLocaleString("es-ES", {
-    minimumFractionDigits: decimals,
-    maximumFractionDigits: decimals,
-  });
+
+  // Gracefully resolve numeric target from either `to` or `value` (never render NaN)
+  let resolvedPrefix = prefix;
+  let resolvedSuffix = suffix;
+  let numericTarget: number | null = typeof to === "number" && Number.isFinite(to) ? to : null;
+  let autoDecimals = decimals ?? 0;
+  let literalFallback: string | null = null;
+
+  if (numericTarget === null && value !== undefined) {
+    if (typeof value === "number" && Number.isFinite(value)) {
+      numericTarget = value;
+    } else if (typeof value === "string") {
+      const m = value.trim().match(/^([^0-9+-]*)([+-]?\d+(?:[.,]\d+)?)(.*)$/);
+      if (m) {
+        const parsed = parseFloat(m[2].replace(",", "."));
+        if (Number.isFinite(parsed)) {
+          numericTarget = parsed;
+          if (!resolvedPrefix && m[1]) resolvedPrefix = m[1];
+          if (!resolvedSuffix && m[3]) resolvedSuffix = m[3];
+          if (decimals === undefined && m[2].includes(".")) {
+            autoDecimals = m[2].split(".")[1].length;
+          }
+        } else {
+          literalFallback = value;
+        }
+      } else {
+        literalFallback = value;
+      }
+    }
+  }
+
+  let formatted: string;
+  if (numericTarget !== null) {
+    const safeFrom = Number.isFinite(from) ? from : 0;
+    const currentVal = safeFrom + (numericTarget - safeFrom) * eased;
+    formatted = currentVal.toLocaleString("es-ES", {
+      minimumFractionDigits: autoDecimals,
+      maximumFractionDigits: autoDecimals,
+    });
+  } else {
+    formatted = literalFallback ?? "0";
+  }
 
   const sheenX = interpolate((frame - startFrame) % 110, [0, 60, 110], [-120, 160, 160]);
 
@@ -1116,7 +1161,7 @@ export const HeroMetricCard: React.FC<{
           </span>
         </div>
 
-        {delta && (
+        {resolvedDelta && (
           <span
             style={{
               padding: "8px 16px",
@@ -1128,7 +1173,7 @@ export const HeroMetricCard: React.FC<{
               color: deltaPositive ? "#34d399" : "#f87171",
             }}
           >
-            {delta}
+            {resolvedDelta}
           </span>
         )}
       </div>
@@ -1144,9 +1189,9 @@ export const HeroMetricCard: React.FC<{
           marginBottom: caption ? 10 : 20,
         }}
       >
-        <span style={{ color: pal.accent }}>{prefix}</span>
+        <span style={{ color: pal.accent }}>{resolvedPrefix}</span>
         {formatted}
-        <span style={{ color: pal.accent, fontSize: 64 }}>{suffix}</span>
+        <span style={{ color: pal.accent, fontSize: 64 }}>{resolvedSuffix}</span>
       </div>
 
       {caption && (
