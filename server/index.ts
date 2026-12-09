@@ -755,11 +755,25 @@ function buildCapabilitiesPayload() {
         enhanceSubject: "POST /image/enhance-subject (recorte local + acabado Camera Raw/Clarity + tonos históricos warm_sepia/cinematic_warm/noir + Light Wrap/Rim-Light direccional real en el borde alfa exterior)",
         prepareBackground: "POST /image/prepare-background (crop inteligente + desenfoque óptico + Color Grading/LUT cinematográfico + viñeta + gradiente protector detrás del texto)",
         extractPalette: "POST /image/palette (extrae colores dominantes HEX y paleta recomendada accentColor/rimGlowColor/darkBackground de cualquier foto o logo real)",
+        upscaleImage: "POST /image/upscale (super-resolución Waifu2x ONNX 2x/4x local respetando 100% transparencia RGBA)",
+        searchVectors: "GET o POST /vectors/search?query=...&style=all|color|duotone|logos|outline&limit=12 (busca en 200,000+ vectores profesionales de Iconify con Hoja Visual #01..#12)",
+        selectVector: "POST /vectors/select (descarga SVG + PNG 512px transparente a media/vectors/ listo para <Img> o <VectorShowcase>)",
+        searchIllustrations: "GET o POST /vectors/illustrations?query=...&limit=9 (busca ilustraciones vectoriales transparentes en Pixabay Vectors + Iconify color con Hoja Visual)",
+        downloadIllustration: "POST /vectors/download-illustration (guarda ilustración vectorial en media/vectors/)",
+        importLottie: "POST /lottie/import (importa animación Lottie JSON de After Effects en media/lottie/ para <MotionLottie src={url} />)",
+        listLottie: "GET /lottie/list (lista animaciones Lottie locales)",
+        youtubeInfo: "POST /youtube/info (metadatos, capítulos, resoluciones e idiomas de subtítulos de YouTube)",
+        youtubeDownload: "POST /youtube/download (descarga video MP4 H.264, audio MP3/WAV/M4A o subtítulos de YouTube con recorte opcional startSec/endSec)",
+        youtubeSubtitles: "POST /youtube/subtitles (descarga subtítulos SRT/TXT limpios deduplicados + timestamps)",
+        generateVoiceover: "POST /voice/generate (locuciones IA con Fish Audio y ElevenLabs, auto-chunking y normalización -14 LUFS)",
+        listVoices: "GET o POST /voice/voices (lista y busca voces clonadas y de biblioteca en Fish Audio / ElevenLabs)",
       },
       graphicDesignPresets: Object.values(SERVER_DESIGN_PRESETS),
       availablePackagesInCode: [
         "react",
         "remotion (AbsoluteFill, Sequence, Series, Audio, Img, OffthreadVideo, interpolate, spring, Easing, random, staticFile, useCurrentFrame, useVideoConfig)",
+        "../MotionGraphicsKit (LIBRERÍA PRINCIPAL DE MOTION GRAPHICS DE NIVEL ESTUDIO — 12 componentes universales + 6 temas editoriales: CinematicCamera, FilmAtmosphere, KineticHeadline, EditorialHighlightCard, DocumentStampCard, NotificationStack, HeroMetricCard, SplitCompareStage, CalloutStage, EditorialPhotoPin, ProcessFlowStrip, VectorShowcase, MotionLottie, MOTION_THEMES)",
+        "@remotion/lottie (Lottie — animaciones vectoriales After Effects sincronizadas frame a frame)",
         "lucide-react (1,500+ iconos vectoriales profesionales: ShieldAlert, Scale, Gavel, Coins, TrendingUp, Rocket, Brain, Sparkles, CheckCircle2, etc.)",
         "@remotion/transitions (TransitionSeries, linearTiming, springTiming) y @remotion/transitions/fade, /slide, /wipe, /flip",
         "../DesignBlocks (Lego de Estudio para diseñar CUALQUIER formato desde 0: AutoFitText, PhotoBackdrop, MultiColumnBackdrop, StudioStageBackdrop, MultiSubjectRow, FramedPhoto, MagazineMasthead, OfferBurstBadge, CensoredBar)",
@@ -769,7 +783,7 @@ function buildCapabilitiesPayload() {
         "../FontsLibrary (loadVideoFont: " + AVAILABLE_GOOGLE_FONTS.join(", ") + ")",
         "../AudioMixLibrary (AudioMix, SmartBackgroundMusic, VoiceTrack — mezcla con auto-ducking sincronizado con voz + fade-in/out automático)",
         "../IconLibrary (AnimatedIconBadge — soporta los 54+ iconos propios + los 1,500+ de lucide-react por nombre)",
-        "Tailwind CSS v4 (className) y estilos inline CSS + SVG libre",
+        "Tailwind CSS v4 (className) y estilos inline CSS (NO dibujar ilustraciones con <svg> primitivo a mano)",
       ],
       stockMediaProviders: getStockProvidersStatus(),
       musicMoods: MUSIC_MOODS_CATALOG.map((m) => ({
@@ -4945,8 +4959,11 @@ apiRouter.post("/voice/test", async (req, res) => {
 
 async function handleListVoices(req: Request, res: Response) {
   try {
-    const src = req.method === "GET" ? req.query : req.body || {};
-    const rawProv = String((src as any).provider || "all").trim().toLowerCase();
+    const src: Record<string, any> = {
+      ...(req.query || {}),
+      ...(req.body && typeof req.body === "object" ? req.body : {}),
+    };
+    const rawProv = String(src.provider || "all").trim().toLowerCase();
     const provider =
       rawProv === "all" || rawProv === ""
         ? "all"
@@ -5062,13 +5079,18 @@ apiRouter.get("/voice/list", (req, res) => {
 // ============================================================================
 async function handleSearchVectors(req: Request, res: Response) {
   try {
-    const src = req.method === "GET" ? req.query : req.body || {};
-    const query = String((src as any).query || (src as any).q || "").trim();
+    const src: Record<string, any> = {
+      ...(req.query || {}),
+      ...(req.body && typeof req.body === "object" ? req.body : {}),
+    };
+    const query = String(
+      src.query || src.q || src.keyword || src.term || src.search || src.text || "",
+    ).trim();
     if (!query) {
       res.status(400).json({ error: "Debes proporcionar 'query' (ej. 'electricity', 'contract', 'money', 'rocket')." });
       return;
     }
-    const rawStyle = String((src as any).style || "all").trim().toLowerCase();
+    const rawStyle = String(src.style || "all").trim().toLowerCase();
     const style: VectorStyleFilter =
       rawStyle === "color" || rawStyle === "duotone" || rawStyle === "logos" || rawStyle === "outline"
         ? rawStyle
@@ -5076,8 +5098,8 @@ async function handleSearchVectors(req: Request, res: Response) {
     const result = await searchIconifyVectors({
       query,
       style,
-      limit: (src as any).limit ? Number((src as any).limit) : 12,
-      withPreviewSheet: (src as any).withPreviewSheet !== false && (src as any).withPreviewSheet !== "false",
+      limit: src.limit ? Number(src.limit) : 12,
+      withPreviewSheet: src.withPreviewSheet !== false && src.withPreviewSheet !== "false",
     });
     res.json(result);
   } catch (err) {
@@ -5090,7 +5112,10 @@ apiRouter.post("/vectors/search", handleSearchVectors);
 
 apiRouter.post("/vectors/select", async (req, res) => {
   try {
-    const body = req.body || {};
+    const body: Record<string, any> = {
+      ...(req.query || {}),
+      ...(req.body && typeof req.body === "object" ? req.body : {}),
+    };
     const id = String(body.id || body.iconId || body.vectorId || "").trim();
     if (!id) {
       res.status(400).json({ error: "Debes proporcionar 'id' del vector de Iconify (ej. 'solar:bolt-bold-duotone')." });
@@ -5111,15 +5136,20 @@ apiRouter.post("/vectors/select", async (req, res) => {
 
 async function handleSearchIllustrations(req: Request, res: Response) {
   try {
-    const src = req.method === "GET" ? req.query : req.body || {};
-    const query = String((src as any).query || (src as any).q || "").trim();
+    const src: Record<string, any> = {
+      ...(req.query || {}),
+      ...(req.body && typeof req.body === "object" ? req.body : {}),
+    };
+    const query = String(
+      src.query || src.q || src.keyword || src.term || src.search || src.text || "",
+    ).trim();
     if (!query) {
       res.status(400).json({ error: "Debes proporcionar 'query' para buscar ilustraciones vectoriales." });
       return;
     }
     const result = await searchVectorIllustrations({
       query,
-      limit: (src as any).limit ? Number((src as any).limit) : 9,
+      limit: src.limit ? Number(src.limit) : 9,
       mediaDir: MEDIA_DIR,
       baseUrl: getBaseUrl(req),
     });
