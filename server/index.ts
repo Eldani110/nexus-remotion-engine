@@ -735,7 +735,8 @@ function buildCapabilitiesPayload() {
         searchWebImages: "GET /web-images/search?q=...&source=all|web|wikimedia|wikipedia&orientation=landscape|portrait|square&minWidth=550 (busca imágenes reales en internet: personas históricas, marcas, logos, lugares específicos, noticias)",
         downloadWebImage: "POST /web-images/download (descarga a media/web-images/ cualquier URL directa de internet o busca y descarga por query / LOTE 'requests: [{ label, query | url, orientation, count }]' validado para <Img>)",
         livePlayerPreview: "GET /player/:compositionId (vista previa interactiva en vivo con @remotion/player sin renderizar)",
-        auditTimeline: "POST /audit-timeline (o POST /compositions/:id/audit-timeline — auditoría visual completa sin puntos ciegos de TODA la línea de tiempo: renderiza hojas de contactos 4x4/4x3 con timecode y frame impresos + detector automático de pantallas negras, cuadros vacíos, escenas congeladas y errores de render, con paginación y zoom-in startSec/endSec)",
+        auditTimeline: "POST /audit-timeline (o POST /compositions/:id/audit-timeline — auditoría visual + geométrica DOM completa sin puntos ciegos: renderiza hojas de contactos con guía CIAN de Safe Zone y recuadros ROJOS Rayos X sobre colisiones/desbordes + detecta pantallas negras, vacías, congeladas, colisiones reales entre bloques, texto recortado e invasión de Safe Zones)",
+        inspectScenes: "POST /inspect-scenes (o POST /audit-layout — QA rápido de Dirección de Arte por escenas en ~3s: mide geometría DOM real en Chromium 1:1 para detectar colisiones, desbordes, texto cortado, invasión de Safe Zones y desbalance vertical + devuelve Hoja de Contactos HD 3x3 con guías CIAN y recuadros ROJOS directamente a tu visión multimodal)",
         draftRender: "POST /renders/draft (o POST /renders con draft: true — borrador rápido 360p ~6-8x más veloz)",
         mixAudio: "POST /audio/mix (mezcla estudio FFmpeg con sidechain ducking real: voz a -14 LUFS + música a -20 LUFS que baja automáticamente al hablar + fade-in/out)",
         editAudio: "POST /audio/edit (edita y limpia pistas de audio MP3/WAV con Smart-Snap PCM 20ms: comprime silencios largos 'removeLongSilences: true', elimina tomas duplicadas/errores 'removeRanges' o ensambla 'segments' en un solo MP3 CBR 48kHz -14 LUFS sin usar <Audio startFrom> en TSX)",
@@ -772,7 +773,8 @@ function buildCapabilitiesPayload() {
       availablePackagesInCode: [
         "react",
         "remotion (AbsoluteFill, Sequence, Series, Audio, Img, OffthreadVideo, interpolate, spring, Easing, random, staticFile, useCurrentFrame, useVideoConfig)",
-        "../MotionGraphicsKit (LIBRERÍA PRINCIPAL DE MOTION GRAPHICS DE NIVEL ESTUDIO — 12 componentes universales + 6 temas editoriales: CinematicCamera, FilmAtmosphere, KineticHeadline, EditorialHighlightCard, DocumentStampCard, NotificationStack, HeroMetricCard, SplitCompareStage, CalloutStage, EditorialPhotoPin, ProcessFlowStrip, VectorShowcase, MotionLottie, MOTION_THEMES)",
+        "../LayoutKit (GUARDARRAÍLES INVISIBLES DE ALINEACIÓN SIN PLANTILLAS RÍGIDAS — 0% estilo forzado, 100% libertad creativa: SafeCanvas con 3 franjas físicas header/stage/caption + Safe Zones automáticas Reels/TikTok/YouTube, FitText tipografía auto-ajustable multilínea libre de estilo, SafeStack, SafeRow, useSafeArea, getSafeAreaInsets — también re-exportados desde ../MotionGraphicsKit)",
+        "../MotionGraphicsKit (LIBRERÍA PRINCIPAL DE MOTION GRAPHICS DE NIVEL ESTUDIO — 12 componentes universales + 6 temas editoriales + SafeCanvas/FitText/SafeStack/SafeRow/useSafeArea: CinematicCamera, FilmAtmosphere, KineticHeadline, EditorialHighlightCard, DocumentStampCard, NotificationStack, HeroMetricCard, SplitCompareStage, CalloutStage, EditorialPhotoPin, ProcessFlowStrip, VectorShowcase, MotionLottie, MOTION_THEMES)",
         "../TransitionsKit (LIBRERÍA PRINCIPAL DE TRANSICIONES CINEMATOGRÁFICAS DE NIVEL ESTUDIO — reemplaza fade/slide/wipe planos por 10 transiciones estilo After Effects/Premiere: whipPan con motion blur direccional, zoomThrough hiper-zoom óptico, filmBurn 35mm light leak, flashExposure destello cámara, glitchSplit RGB cromático, diagonalShutter hoja iluminada, irisReveal apertura circular, perspectiveSwing 3D con sombreado real, blurDissolve desenfoque óptico, curtainSplit cortina con brillo + timings whipTiming, snapTiming, cinematicTiming, impactSpringTiming + helper pickTransition y TransitionSfx + re-exporta TransitionSeries, linearTiming, springTiming)",
         "@remotion/lottie (Lottie — animaciones vectoriales After Effects sincronizadas frame a frame)",
         "lucide-react (1,500+ iconos vectoriales profesionales: ShieldAlert, Scale, Gavel, Coins, TrendingUp, Rocket, Brain, Sparkles, CheckCircle2, etc.)",
@@ -2302,6 +2304,69 @@ async function handleTimelineVisualAudit(req: Request, res: Response) {
       maxSheets: body.maxSheets !== undefined ? Number(body.maxSheets) : undefined,
       concurrency: body.concurrency !== undefined ? Number(body.concurrency) : undefined,
       returnBase64: body.returnBase64 !== false,
+      checkLayout: body.checkLayout !== false,
+      safeZonePreset: typeof body.safeZonePreset === "string" ? (body.safeZonePreset as any) : "auto",
+      drawGuides: body.drawGuides !== false,
+      highResTiles: body.highResTiles === true,
+    });
+
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+}
+
+async function handleInspectScenesLayout(req: Request, res: Response) {
+  try {
+    const body = req.body || {};
+    const compositionId = String(
+      req.params.id || body.compositionId || body.composition || body.id || "",
+    ).trim();
+    if (!compositionId) {
+      res.status(400).json({
+        error: "Debes indicar 'composition' (o 'compositionId') para inspeccionar el layout y encuadre de escenas.",
+      });
+      return;
+    }
+
+    const serveUrl = await ensureBundle();
+    const baseUrl = getBaseUrl(req);
+    const customEntry = readCustomRegistry(PROJECT_ROOT).find((c) => c.id === compositionId);
+    const tsxSourcePath = customEntry
+      ? path.join(getCustomDir(PROJECT_ROOT), customEntry.fileName)
+      : undefined;
+
+    const rawMode = String(body.mode || "hybrid").trim().toLowerCase();
+    const mode: "hybrid" | "uniform" | "scenes" | "explicit" =
+      rawMode === "uniform" || rawMode === "scenes" || rawMode === "explicit"
+        ? rawMode
+        : "hybrid";
+
+    const result = await executeTimelineVisualAudit({
+      serveUrl,
+      compositionId,
+      inputProps: body.inputProps && typeof body.inputProps === "object" ? body.inputProps : undefined,
+      stillsDir: STILLS_DIR,
+      baseUrl,
+      tsxSourcePath,
+      mode,
+      startSec: body.startSec !== undefined ? Number(body.startSec) : undefined,
+      endSec: body.endSec !== undefined ? Number(body.endSec) : undefined,
+      intervalSec: body.intervalSec !== undefined ? Number(body.intervalSec) : undefined,
+      frames: Array.isArray(body.frames) ? body.frames.map(Number) : undefined,
+      timestampsSec: Array.isArray(body.timestampsSec) ? body.timestampsSec.map(Number) : undefined,
+      cols: body.cols !== undefined ? Number(body.cols) : 3,
+      rows: body.rows !== undefined ? Number(body.rows) : 3,
+      page: body.page !== undefined ? Number(body.page) : 1,
+      maxSheets: body.maxSheets !== undefined ? Number(body.maxSheets) : 3,
+      concurrency: body.concurrency !== undefined ? Number(body.concurrency) : 3,
+      returnBase64: body.returnBase64 !== false,
+      checkLayout: true,
+      safeZonePreset: typeof body.safeZonePreset === "string" ? (body.safeZonePreset as any) : "auto",
+      drawGuides: body.drawGuides !== false,
+      highResTiles: true,
     });
 
     res.json(result);
@@ -2314,6 +2379,10 @@ async function handleTimelineVisualAudit(req: Request, res: Response) {
 
 apiRouter.post("/audit-timeline", handleTimelineVisualAudit);
 apiRouter.post("/compositions/:id/audit-timeline", handleTimelineVisualAudit);
+apiRouter.post("/inspect-scenes", handleInspectScenesLayout);
+apiRouter.post("/audit-layout", handleInspectScenesLayout);
+apiRouter.post("/compositions/:id/inspect-scenes", handleInspectScenesLayout);
+apiRouter.post("/compositions/:id/audit-layout", handleInspectScenesLayout);
 
 // Graphic Design Studio Endpoints: full-res PNG/JPG/WebP still, multi-slide carousel & local background removal
 async function handleRenderGraphicDesign(req: Request, res: Response) {

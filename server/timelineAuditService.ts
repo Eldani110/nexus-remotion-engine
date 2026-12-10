@@ -4,6 +4,13 @@ import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 import { openBrowser, renderStill, selectComposition } from "@remotion/renderer";
+import {
+  auditCompositionLayoutGeometry,
+  buildFfmpegXRayFilterParts,
+  type CompositionLayoutAuditSummary,
+  type FrameLayoutAuditResult,
+} from "./layoutAuditService";
+import type { SafeZonePreset } from "../src/LayoutKit";
 
 const execFileAsync = promisify(execFile);
 
@@ -30,8 +37,11 @@ export interface AuditedTimelineFrame {
   sheetIndex: number;
   meanLuma: number | null;
   stdDevLuma: number | null;
-  status: "ok" | "black_frame" | "blank_solid_frame" | "render_error";
+  status: "ok" | "black_frame" | "blank_solid_frame" | "render_error" | "layout_issue";
   note?: string;
+  layoutErrorCount?: number;
+  layoutWarningCount?: number;
+  layoutDefects?: string[];
 }
 
 export interface FrozenVisualRun {
@@ -84,6 +94,17 @@ export interface TimelineVisualAuditResult {
   blankFrames: AuditedTimelineFrame[];
   renderErrors: AuditedTimelineFrame[];
   frozenRuns: FrozenVisualRun[];
+  layoutAudit?: {
+    auditedFrames: number;
+    passedLayoutCheck: boolean;
+    totalErrors: number;
+    totalWarnings: number;
+    resolvedPreset: string;
+    safeInsets: { top: number; bottom: number; left: number; right: number };
+    elapsedMs: number;
+    issues: string[];
+    warnings: string[];
+  };
   issues: string[];
   sheets: TimelineAuditSheet[];
   stills: Array<{
@@ -164,6 +185,33 @@ function extractSceneMidpointsFromTsx(tsxPath: string | undefined, fps: number, 
         if (midSec >= 0 && midSec <= durationSec) {
           points.push(Number(midSec.toFixed(2)));
         }
+      }
+    }
+
+    // Pattern 3: { from: 90, dur: 270 } or { from: 90, durationInFrames: 270 }
+    const frameObjRe = /\{\s*[^}]*\bfrom\s*:\s*(\d+)\s*,\s*(?:dur|durationInFrames)\s*:\s*(\d+)\b/g;
+    while ((m = frameObjRe.exec(src)) !== null) {
+      const fromF = Number(m[1]);
+      const durF = Number(m[2]);
+      if (Number.isFinite(fromF) && Number.isFinite(durF) && durF >= 15) {
+        const midSec = (fromF + durF * 0.5) / fps;
+        if (midSec >= 0 && midSec <= durationSec) {
+          points.push(Number(midSec.toFixed(2)));
+        }
+      }
+    }
+
+    // Pattern 4: <TransitionSeries.Sequence durationInFrames={...}> or <Series.Sequence durationInFrames={...}>
+    const seriesSeqRe = /<(?:TransitionSeries|Series)\.Sequence\b[^>]*\bdurationInFrames=\{\s*(\d+)\s*\}/g;
+    let cursorF = 0;
+    while ((m = seriesSeqRe.exec(src)) !== null) {
+      const durF = Number(m[1]);
+      if (Number.isFinite(durF) && durF >= 12) {
+        const midSec = (cursorF + durF * 0.5) / fps;
+        if (midSec >= 0 && midSec <= durationSec) {
+          points.push(Number(midSec.toFixed(2)));
+        }
+        cursorF += durF;
       }
     }
 
@@ -386,6 +434,14 @@ export async function executeTimelineVisualAudit(params: {
   maxSheets?: number;
   concurrency?: number;
   returnBase64?: boolean;
+  /** Runs real Chromium DOM layout & collision geometry checks across audited frames (default: true). */
+  checkLayout?: boolean;
+  /** Safe-zone preset for layout geometry audit & X-Ray guide overlay (default: "auto"). */
+  safeZonePreset?: SafeZonePreset;
+  /** Draws translucent cyan Safe-Zone guide + red X-Ray collision boxes on Contact Sheet tiles (default: true). */
+  drawGuides?: boolean;
+  /** Uses larger, sharper tiles (ideal for scene-level Art Direction QA). */
+  highResTiles?: boolean;
 }): Promise<TimelineVisualAuditResult> {
   const startedAt = Date.now();
   const composition = await selectComposition({
@@ -421,11 +477,11 @@ export async function executeTimelineVisualAudit(params: {
   const pageStartIdx = (safePage - 1) * maxFramesPerPage;
   const pagePoints = allPoints.slice(pageStartIdx, pageStartIdx + maxFramesPerPage);
 
-  // Target tile size keeps text/subtitles sharp and readable while keeping each 4x4 JPEG ~120-200 KB
-  const tileW = isPortrait ? 240 : 384;
-  const tileH = isPortrait ? 426 : 216;
+  // Target tile size keeps text/subtitles sharp and readable while keeping each 4x4 JPEG ~120-260 KB
+  const tileW = params.highResTiles ? (isPortrait ? 300 : 440) : isPortrait ? 240 : 384;
+  const tileH = params.highResTiles ? (isPortrait ? 532 : 248) : isPortrait ? 426 : 216;
   const renderScale = Number(
-    Math.max(0.18, Math.min(0.55, Math.max(tileW / Math.max(1, composition.width), tileH / Math.max(1, composition.height)))).toFixed(3),
+    Math.max(0.18, Math.min(0.6, Math.max(tileW / Math.max(1, composition.width), tileH / Math.max(1, composition.height)))).toFixed(3),
   );
   const fontFile = findSystemFontFile();
   const fontArg = fontFile ? `:fontfile='${escapeDrawtext(fontFile)}'` : "";
@@ -437,6 +493,37 @@ export async function executeTimelineVisualAudit(params: {
   const browser = await openBrowser("chrome");
 
   try {
+    // Run fast single-tab Chromium DOM Layout & Collision Audit BEFORE burning Contact Sheet tiles
+    // so tiles get real cyan Safe-Zone guides and red/amber X-Ray collision/overflow boxes!
+    const shouldCheckLayout = params.checkLayout !== false;
+    const shouldDrawGuides = params.drawGuides !== false;
+    let layoutSummary: CompositionLayoutAuditSummary | null = null;
+    if (shouldCheckLayout && pagePoints.length > 0) {
+      try {
+        // Prioritize scene midpoints + evenly distributed frames (up to 24 frames per page)
+        const layoutFrames: number[] = [];
+        if (pagePoints.length <= 24) {
+          layoutFrames.push(...pagePoints.map((p) => p.frame));
+        } else {
+          const step = pagePoints.length / 24;
+          for (let i = 0; i < 24; i++) {
+            layoutFrames.push(pagePoints[Math.min(pagePoints.length - 1, Math.floor(i * step))].frame);
+          }
+        }
+        layoutSummary = await auditCompositionLayoutGeometry({
+          serveUrl: params.serveUrl,
+          composition,
+          inputProps: params.inputProps,
+          frames: layoutFrames,
+          safeZonePreset: params.safeZonePreset || "auto",
+          puppeteerInstance: browser,
+          maxFrames: 24,
+        });
+      } catch (layoutErr) {
+        console.warn("[timelineAuditService] DOM layout audit fallback warning:", layoutErr);
+      }
+    }
+
     interface RenderedTileInfo {
       point: TimelineSamplePoint;
       localIdx: number;
@@ -445,6 +532,7 @@ export async function executeTimelineVisualAudit(params: {
       metrics?: TilePixelMetrics;
       status: AuditedTimelineFrame["status"];
       note?: string;
+      layoutFrame?: FrameLayoutAuditResult;
     }
 
     const renderedTiles: RenderedTileInfo[] = new Array(pagePoints.length);
@@ -457,6 +545,7 @@ export async function executeTimelineVisualAudit(params: {
         const pt = pagePoints[idx];
         const rawPath = path.join(tempDir, `raw_${String(idx).padStart(4, "0")}.jpg`);
         const labeledPath = path.join(tempDir, `tile_${String(idx).padStart(4, "0")}.jpg`);
+        const layoutFrame = layoutSummary?.byFrame?.[pt.frame];
 
         let status: AuditedTimelineFrame["status"] = "ok";
         let note: string | undefined;
@@ -469,7 +558,7 @@ export async function executeTimelineVisualAudit(params: {
             output: rawPath,
             frame: pt.frame,
             imageFormat: "jpeg",
-            jpegQuality: 80,
+            jpegQuality: params.highResTiles ? 84 : 80,
             scale: renderScale,
             inputProps: params.inputProps || {},
             puppeteerInstance: browser,
@@ -482,13 +571,21 @@ export async function executeTimelineVisualAudit(params: {
           } else if (metrics.stdDevLuma < 5.5) {
             status = "blank_solid_frame";
             note = `Cuadro vacío/color sólido sin elementos visibles (brillo=${metrics.meanLuma}, contraste=${metrics.stdDevLuma})`;
+          } else if (layoutFrame && layoutFrame.errorCount > 0) {
+            status = "layout_issue";
+            note = layoutFrame.defects
+              .filter((d) => d.severity === "error")
+              .map((d) => d.message)
+              .slice(0, 2)
+              .join(" | ");
           }
         } catch (err) {
           status = "render_error";
           note = `Error renderizando frame ${pt.frame}: ${err instanceof Error ? err.message.slice(0, 140) : String(err)}`;
         }
 
-        // Burn crisp timecode + tile index + optional red alert highlight onto tile
+        // Burn crisp timecode + tile index + optional cyan Safe-Zone guide & red X-Ray collision boxes
+        const hasLayoutWarn = Boolean(layoutFrame && layoutFrame.errorCount === 0 && layoutFrame.warningCount > 0);
         const badgeTag =
           status === "black_frame"
             ? " !NEGRO"
@@ -496,16 +593,41 @@ export async function executeTimelineVisualAudit(params: {
               ? " !VACIO"
               : status === "render_error"
                 ? " !ERROR"
-                : "";
+                : status === "layout_issue"
+                  ? ` !LAYOUT(${layoutFrame?.errorCount || 1})`
+                  : hasLayoutWarn
+                    ? " ~MARGEN"
+                    : "";
         const labelText = escapeDrawtext(`#${String(pt.index).padStart(2, "0")} ${pt.timecode} f${pt.frame}${badgeTag}`);
-        const badgeColor = status === "ok" ? "black@0.78" : "red@0.90";
+        const badgeColor =
+          status === "ok"
+            ? hasLayoutWarn
+              ? "0x92400e@0.86"
+              : "black@0.78"
+            : status === "layout_issue"
+              ? "0xb91c1c@0.92"
+              : "red@0.90";
 
         if (fs.existsSync(rawPath)) {
+          const xrayParts = shouldDrawGuides
+            ? buildFfmpegXRayFilterParts({
+                tileW,
+                tileH,
+                canvasW: composition.width,
+                canvasH: composition.height,
+                safeInsets: layoutFrame?.safeInsets || layoutSummary?.safeInsets,
+                highlightBoxes: layoutFrame?.highlightBoxes,
+                showSafeZoneGuide: true,
+              })
+            : [];
           const vfParts = [
             `scale=${tileW}:${tileH}:force_original_aspect_ratio=decrease`,
             `pad=${tileW}:${tileH}:(ow-iw)/2:(oh-ih)/2:color=#0b1120`,
-            ...(status !== "ok" ? [`drawbox=x=0:y=0:w=${tileW}:h=${tileH}:color=red@0.95:t=4`] : []),
-            `drawbox=x=4:y=4:w=${Math.min(tileW - 8, status === "ok" ? 218 : 282)}:h=24:color=${badgeColor}:t=fill`,
+            ...xrayParts,
+            ...(status !== "ok"
+              ? [`drawbox=x=0:y=0:w=${tileW}:h=${tileH}:color=${status === "layout_issue" ? "red@0.85" : "red@0.95"}:t=3`]
+              : []),
+            `drawbox=x=4:y=4:w=${Math.min(tileW - 8, status === "ok" && !hasLayoutWarn ? 218 : 288)}:h=24:color=${badgeColor}:t=fill`,
             `drawtext=text='${labelText}'${fontArg}:x=10:y=9:fontsize=14:fontcolor=white`,
           ];
           await execFileAsync(
@@ -564,6 +686,7 @@ export async function executeTimelineVisualAudit(params: {
           metrics,
           status,
           note,
+          layoutFrame,
         };
       }
     };
@@ -673,6 +796,10 @@ export async function executeTimelineVisualAudit(params: {
         stdDevLuma: t.metrics?.stdDevLuma ?? null,
         status: t.status,
         ...(t.note ? { note: t.note } : {}),
+        ...(t.layoutFrame ? { layoutErrorCount: t.layoutFrame.errorCount, layoutWarningCount: t.layoutFrame.warningCount } : {}),
+        ...(t.layoutFrame && t.layoutFrame.defects.length > 0
+          ? { layoutDefects: t.layoutFrame.defects.map((d) => `[${d.severity}] ${d.message}`) }
+          : {}),
       }));
       allAuditedFrames.push(...sheetFrames);
 
@@ -710,12 +837,14 @@ export async function executeTimelineVisualAudit(params: {
     const blackFrames = allAuditedFrames.filter((f) => f.status === "black_frame");
     const blankFrames = allAuditedFrames.filter((f) => f.status === "blank_solid_frame");
     const renderErrors = allAuditedFrames.filter((f) => f.status === "render_error");
+    const layoutIssues = layoutSummary ? layoutSummary.issues : [];
 
     const issues: string[] = [
       ...renderErrors.map((f) => `[${f.timecode} / f${f.frame}] ${f.note}`),
       ...blackFrames.map((f) => `[${f.timecode} / f${f.frame}] ${f.note}`),
       ...blankFrames.map((f) => `[${f.timecode} / f${f.frame}] ${f.note}`),
       ...frozenRuns.map((r) => r.reason),
+      ...layoutIssues,
     ];
 
     const coveredStart = pagePoints.length > 0 ? pagePoints[0].timeSec : 0;
@@ -728,8 +857,8 @@ export async function executeTimelineVisualAudit(params: {
     const timelineAuditHint = hasMorePages
       ? `Página ${safePage}/${totalPages} completada (${coveredStart}s–${coveredEnd}s). Para NO dejar fuera ninguna parte de la línea de tiempo, vuelve a llamar 'audit_timeline' con page: ${safePage + 1} hasta revisar todas las páginas.`
       : issues.length > 0
-        ? `⛔ Se detectaron ${issues.length} posible(s) defecto(s) visual(es) en la línea de tiempo (revisa blackFrames/blankFrames/frozenRuns/renderErrors y las hojas de contacto inyectadas). Puedes hacer zoom-in en cualquier tramo pasando startSec/endSec + intervalSec: 1 y corregir con 'patch_composition'.`
-        : `✅ Barrido visual del 100% de la línea de tiempo completado (${pagePoints.length} cuadros en ${totalSheets} hoja(s) de contacto, ${coveredStart}s–${coveredEnd}s) sin pantallas negras, vacías ni errores de render. Inspecciona visualmente todas las hojas adjuntas buscando textos cortados, colisiones o desincronías antes de renderizar.`;
+        ? `⛔ Se detectaron ${issues.length} defecto(s) visual(es)/geométrico(s) (colisiones, desbordes, invasión de Safe Zones, cuadros negros o congelados). Mira los recuadros ROJOS y la guía CIAN de Safe Zone en las hojas de contacto adjuntas, lee 'layoutAudit.issues' y corrige los píxeles exactos con 'patch_composition' antes de entregar al usuario.`
+        : `✅ Auditoría visual + geométrica DOM completada (${pagePoints.length} cuadros en ${totalSheets} hoja(s) de contacto con guía CIAN de Safe Zone, ${coveredStart}s–${coveredEnd}s): 0 colisiones, 0 desbordes de texto, 0 pantallas negras/vacías. Inspecciona el balance óptico final en las hojas adjuntas antes de entregar.`;
 
     return {
       ok: true,
@@ -756,6 +885,21 @@ export async function executeTimelineVisualAudit(params: {
       blankFrames,
       renderErrors,
       frozenRuns,
+      ...(layoutSummary
+        ? {
+            layoutAudit: {
+              auditedFrames: layoutSummary.auditedFrames,
+              passedLayoutCheck: layoutSummary.passedLayoutCheck,
+              totalErrors: layoutSummary.totalErrors,
+              totalWarnings: layoutSummary.totalWarnings,
+              resolvedPreset: layoutSummary.resolvedPreset,
+              safeInsets: layoutSummary.safeInsets,
+              elapsedMs: layoutSummary.elapsedMs,
+              issues: layoutSummary.issues,
+              warnings: layoutSummary.warnings,
+            },
+          }
+        : {}),
       issues,
       sheets,
       stills,

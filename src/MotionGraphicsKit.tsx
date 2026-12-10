@@ -1859,3 +1859,17 @@ export const MotionLottie: React.FC<{
     />
   );
 };
+
+// Re-export invisible layout guardrails & style-agnostic FitText for convenience
+export {
+  SafeCanvas,
+  FitText,
+  SafeStack,
+  SafeRow,
+  useSafeArea,
+  getSafeAreaInsets,
+  type SafeZonePreset,
+  type SafeAreaInsets,
+  type SafeAreaMetrics,
+} from "./LayoutKit";
+

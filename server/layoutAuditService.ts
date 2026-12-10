@@ -1,0 +1,993 @@
+import fs from "node:fs";
+import http from "node:http";
+import path from "node:path";
+import { openBrowser } from "@remotion/renderer";
+import type { VideoConfig } from "remotion";
+import { getSafeAreaInsets, type SafeAreaInsets, type SafeZonePreset } from "../src/LayoutKit";
+
+export type LayoutDefectType =
+  | "canvas_overflow"
+  | "safe_zone_violation"
+  | "element_overlap"
+  | "text_clipping"
+  | "cramped_edge"
+  | "vertical_imbalance";
+
+export interface CanvasRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface LayoutDefect {
+  type: LayoutDefectType;
+  severity: "error" | "warning";
+  message: string;
+  fixHint: string;
+  box?: CanvasRect;
+  secondBox?: CanvasRect;
+}
+
+export interface FrameLayoutAuditResult {
+  frame: number;
+  timeSec: number;
+  timecode: string;
+  passed: boolean;
+  errorCount: number;
+  warningCount: number;
+  foregroundCount: number;
+  detectedPreset: Exclude<SafeZonePreset, "auto">;
+  safeInsets: SafeAreaInsets;
+  contentBounds?: {
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+    fillHeightPct: number;
+    topGapPct: number;
+    bottomGapPct: number;
+  };
+  defects: LayoutDefect[];
+  highlightBoxes: Array<CanvasRect & { severity: "error" | "warning" }>;
+}
+
+export interface CompositionLayoutAuditSummary {
+  auditedFrames: number;
+  passedLayoutCheck: boolean;
+  totalErrors: number;
+  totalWarnings: number;
+  resolvedPreset: Exclude<SafeZonePreset, "auto">;
+  safeInsets: SafeAreaInsets;
+  elapsedMs: number;
+  byFrame: Record<number, FrameLayoutAuditResult>;
+  issues: string[];
+  warnings: string[];
+}
+
+const STATIC_MIME: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "application/javascript; charset=utf-8",
+  ".mjs": "application/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+  ".woff": "font/woff",
+  ".woff2": "font/woff2",
+  ".ttf": "font/ttf",
+  ".otf": "font/otf",
+  ".mp3": "audio/mpeg",
+  ".wav": "audio/wav",
+  ".mp4": "video/mp4",
+  ".webm": "video/webm",
+};
+
+function formatTimecode(sec: number): string {
+  const safe = Math.max(0, sec);
+  const mins = Math.floor(safe / 60);
+  const rem = safe - mins * 60;
+  const whole = Math.floor(rem);
+  const tenths = Math.floor((rem - whole) * 10);
+  return `${String(mins).padStart(2, "0")}:${String(whole).padStart(2, "0")}.${tenths}`;
+}
+
+/**
+ * Starts a tiny local HTTP static server for a bundled Remotion directory so Chromium
+ * can load ES modules, fonts, and assets cleanly without CORS issues.
+ */
+async function startBundleStaticServer(bundleDir: string): Promise<{ url: string; close: () => Promise<void> }> {
+  const rootAbs = path.resolve(bundleDir);
+  const server = http.createServer((req, res) => {
+    try {
+      const urlPath = decodeURIComponent((req.url || "/").split("?")[0]);
+      const rel = urlPath === "/" ? "index.html" : urlPath.replace(/^\/+/, "");
+      const candidate = path.resolve(rootAbs, rel);
+      if (!candidate.startsWith(rootAbs) || !fs.existsSync(candidate) || !fs.statSync(candidate).isFile()) {
+        res.writeHead(404);
+        res.end("Not Found");
+        return;
+      }
+      const ext = path.extname(candidate).toLowerCase();
+      res.writeHead(200, {
+        "Content-Type": STATIC_MIME[ext] || "application/octet-stream",
+        "Access-Control-Allow-Origin": "*",
+        "Cache-Control": "no-store",
+      });
+      fs.createReadStream(candidate).pipe(res);
+    } catch {
+      res.writeHead(500);
+      res.end("Error");
+    }
+  });
+
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => resolve());
+  });
+  const addr = server.address();
+  const port = typeof addr === "object" && addr ? addr.port : 0;
+  return {
+    url: `http://127.0.0.1:${port}/index.html`,
+    close: () =>
+      new Promise<void>((resolve) => {
+        server.close(() => resolve());
+      }),
+  };
+}
+
+interface RawDomNodeInfo {
+  id: number;
+  parentIdx: number;
+  tag: string;
+  role: string;
+  text: string;
+  hasDirectText: boolean;
+  isCardOrBox: boolean;
+  isMedia: boolean;
+  isCaptionCandidate: boolean;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  scrollW: number;
+  scrollH: number;
+  clientW: number;
+  clientH: number;
+  clipsX: boolean;
+  clipsY: boolean;
+  fontSize: number;
+  zIndex: number;
+}
+
+interface RawDomFrameSnapshot {
+  detectedPreset: string | null;
+  nodes: RawDomNodeInfo[];
+}
+
+function clampRect(r: CanvasRect, width: number, height: number): CanvasRect {
+  const x1 = Math.max(0, Math.min(width, Math.round(r.x)));
+  const y1 = Math.max(0, Math.min(height, Math.round(r.y)));
+  const x2 = Math.max(x1 + 2, Math.min(width, Math.round(r.x + r.w)));
+  const y2 = Math.max(y1 + 2, Math.min(height, Math.round(r.y + r.h)));
+  return { x: x1, y: y1, w: x2 - x1, h: y2 - y1 };
+}
+
+function describeNode(n: RawDomNodeInfo): string {
+  const clean = (n.text || "").replace(/\s+/g, " ").trim();
+  if (clean) {
+    const snippet = clean.length > 34 ? `${clean.slice(0, 33)}…` : clean;
+    return `"${snippet}"`;
+  }
+  if (n.isMedia) return `<${n.tag}> visual`;
+  if (n.role) return `[${n.role}]`;
+  return `<${n.tag}> (${Math.round(n.w)}×${Math.round(n.h)})`;
+}
+
+function isAncestor(nodes: RawDomNodeInfo[], maybeAncestorIdx: number, childIdx: number): boolean {
+  let cur = nodes[childIdx]?.parentIdx ?? -1;
+  let guard = 0;
+  while (cur >= 0 && guard < 64) {
+    if (cur === maybeAncestorIdx) return true;
+    cur = nodes[cur]?.parentIdx ?? -1;
+    guard++;
+  }
+  return false;
+}
+
+function analyzeFrameDomGeometry(params: {
+  snapshot: RawDomFrameSnapshot;
+  width: number;
+  height: number;
+  frame: number;
+  fps: number;
+  requestedPreset: SafeZonePreset;
+}): FrameLayoutAuditResult {
+  const { snapshot, width, height, frame, fps, requestedPreset } = params;
+  const timeSec = Number((frame / Math.max(1, fps)).toFixed(2));
+  const timecode = formatTimecode(timeSec);
+
+  const detectedPresetRaw =
+    requestedPreset !== "auto"
+      ? requestedPreset
+      : (snapshot.detectedPreset as SafeZonePreset | null) || "auto";
+  const { insets, resolvedPreset } = getSafeAreaInsets(width, height, detectedPresetRaw);
+
+  const defects: LayoutDefect[] = [];
+  const highlightBoxes: Array<CanvasRect & { severity: "error" | "warning" }> = [];
+  const nodes = snapshot.nodes || [];
+
+  const safeLeft = insets.left;
+  const safeRight = width - insets.right;
+  const safeTop = insets.top;
+  const safeBottom = height - insets.bottom;
+
+  const isVertical = height > width;
+  const canvasArea = Math.max(1, width * height);
+
+  // Filter to meaningful foreground visual nodes (text leaf/block, cards, images, SVGs)
+  const foreground = nodes.filter((n) => {
+    const area = n.w * n.h;
+    if (area < 160 || n.w < 10 || n.h < 10) return false;
+    // Full-canvas wrappers or giant ambient backgrounds are not foreground subjects
+    if (!n.hasDirectText && area / canvasArea >= 0.72) return false;
+    return n.hasDirectText || n.isCardOrBox || n.isMedia;
+  });
+
+  // 1. Canvas Overflow & Text Clipping checks
+  const seenOverflowKeys = new Set<string>();
+  const seenSafeKeys = new Set<string>();
+
+  for (const n of foreground) {
+    const right = n.x + n.w;
+    const bottom = n.y + n.h;
+    const rect: CanvasRect = { x: n.x, y: n.y, w: n.w, h: n.h };
+
+    // A) Hard canvas boundary bleed (> 10px outside visible frame)
+    const bleedLeft = Math.round(-n.x);
+    const bleedTop = Math.round(-n.y);
+    const bleedRight = Math.round(right - width);
+    const bleedBottom = Math.round(bottom - height);
+    const maxBleed = Math.max(bleedLeft, bleedTop, bleedRight, bleedBottom);
+
+    // Only flag overflow for text or reasonably sized content blocks (not giant parallax full-bleed photos)
+    const isLikelyIntentionalFullBleed = !n.hasDirectText && n.isMedia && (n.w >= width * 0.9 || n.h >= height * 0.9);
+    if (maxBleed > 10 && !isLikelyIntentionalFullBleed) {
+      const edgeName =
+        bleedRight === maxBleed
+          ? "derecho"
+          : bleedLeft === maxBleed
+            ? "izquierdo"
+            : bleedBottom === maxBleed
+              ? "inferior"
+              : "superior";
+      const key = `${edgeName}_${Math.round(n.x / 40)}_${Math.round(n.y / 40)}`;
+      if (!seenOverflowKeys.has(key)) {
+        seenOverflowKeys.add(key);
+        const clamped = clampRect(rect, width, height);
+        defects.push({
+          type: "canvas_overflow",
+          severity: "error",
+          message: `Desborde fuera del borde ${edgeName} (${maxBleed}px): ${describeNode(n)} se corta en la pantalla.`,
+          fixHint: n.hasDirectText
+            ? "Usa <FitText maxWidth={...} /> o reduce ligeramente el tamaño/padding para que no se corte en el borde."
+            : "Asegura maxWidth: '100%' y boxSizing: 'border-box' o reduce el ancho/scale durante la animación.",
+          box: clamped,
+        });
+        highlightBoxes.push({ ...clamped, severity: "error" });
+      }
+    }
+
+    // B) Text clipping inside overflow:hidden box
+    if (n.hasDirectText && ((n.clipsY && n.scrollH > n.clientH + 8) || (n.clipsX && n.scrollW > n.clientW + 8))) {
+      const clipDx = Math.max(0, Math.round(n.scrollW - n.clientW));
+      const clipDy = Math.max(0, Math.round(n.scrollH - n.clientH));
+      const clamped = clampRect(rect, width, height);
+      defects.push({
+        type: "text_clipping",
+        severity: "error",
+        message: `Texto recortado dentro de su contenedor (${clipDy > 0 ? `${clipDy}px vertical` : `${clipDx}px horizontal`}): ${describeNode(n)}.`,
+        fixHint: "Usa <FitText maxLines={...} maxHeight={...} /> o amplía la caja / quita altura fija.",
+        box: clamped,
+      });
+      highlightBoxes.push({ ...clamped, severity: "error" });
+    }
+
+    // C) Safe-zone violation (for readable text and prominent non-caption foreground cards)
+    if (resolvedPreset !== "none" && (n.hasDirectText || (n.isCardOrBox && n.w * n.h < canvasArea * 0.55))) {
+      // Captions in bottom caption slot are intentionally below main stage, only check they don't hit extreme bottom (< 70px from edge)
+      if (n.isCaptionCandidate) {
+        const bottomEdgeGap = Math.round(height - bottom);
+        const minCaptionBottomMargin = isVertical ? Math.round(height * 0.085) : 34;
+        if (bottomEdgeGap < minCaptionBottomMargin && bottomEdgeGap >= -10) {
+          const key = `cap_bot_${Math.round(n.y / 30)}`;
+          if (!seenSafeKeys.has(key)) {
+            seenSafeKeys.add(key);
+            const clamped = clampRect(rect, width, height);
+            defects.push({
+              type: "safe_zone_violation",
+              severity: "warning",
+              message: `Subtítulo demasiado pegado al borde inferior (solo ${Math.max(0, bottomEdgeGap)}px de margen): ${describeNode(n)}.`,
+              fixHint: `Sube el bloque de subtítulos al menos ${minCaptionBottomMargin - Math.max(0, bottomEdgeGap)}px para que la UI de Reels/TikTok/YouTube no lo tape.`,
+              box: clamped,
+            });
+            highlightBoxes.push({ ...clamped, severity: "warning" });
+          }
+        }
+      } else {
+        const invTop = Math.round(safeTop - n.y);
+        const invBottom = Math.round(bottom - safeBottom);
+        const invLeft = Math.round(safeLeft - n.x);
+        const invRight = Math.round(right - safeRight);
+        const maxInv = Math.max(invTop, invBottom, invLeft, invRight);
+
+        // Allow 18px soft tolerance before warning, >42px is an error on text
+        if (maxInv > 18 && maxBleed <= 10) {
+          const zoneName =
+            invBottom === maxInv
+              ? "inferior (zona subtítulos/UI)"
+              : invTop === maxInv
+                ? "superior (UI plataforma)"
+                : invRight === maxInv
+                  ? "derecha (barra de botones/margen)"
+                  : "izquierda (margen lateral)";
+          const key = `sz_${zoneName}_${Math.round(n.y / 50)}`;
+          if (!seenSafeKeys.has(key)) {
+            seenSafeKeys.add(key);
+            const severity: "error" | "warning" = n.hasDirectText && maxInv > 42 ? "error" : "warning";
+            const clamped = clampRect(rect, width, height);
+            defects.push({
+              type: "safe_zone_violation",
+              severity,
+              message: `Invasión de Safe Zone ${zoneName} por ${maxInv}px: ${describeNode(n)}.`,
+              fixHint: "Envuelve la escena en <SafeCanvas> (invisible) o ajusta márgenes usando useSafeArea() para mantener aire limpio.",
+              box: clamped,
+            });
+            highlightBoxes.push({ ...clamped, severity });
+          }
+        }
+      }
+    }
+
+    // D) Cramped horizontal edge (< 24px from canvas side on readable text)
+    if (n.hasDirectText && width >= 900 && maxBleed <= 10) {
+      const leftGap = Math.round(n.x);
+      const rightGap = Math.round(width - right);
+      if ((leftGap >= 0 && leftGap < 24) || (rightGap >= 0 && rightGap < 24)) {
+        const clamped = clampRect(rect, width, height);
+        defects.push({
+          type: "cramped_edge",
+          severity: "warning",
+          message: `Texto casi tocando el borde lateral (${Math.min(leftGap, rightGap)}px): ${describeNode(n)}.`,
+          fixHint: "Añade respiración lateral (mínimo ~56–72px en 1080p) para un encuadre editorial limpio.",
+          box: clamped,
+        });
+        highlightBoxes.push({ ...clamped, severity: "warning" });
+      }
+    }
+  }
+
+  // 2. Real Pairwise Collision / Overlap Detection between independent foreground blocks
+  // Candidate pool: direct text nodes + distinct cards/media (capped to keep O(N^2) tiny and fast)
+  const collisionNodes = foreground
+    .filter((n) => n.hasDirectText || (n.isCardOrBox && n.w * n.h < canvasArea * 0.48) || (n.isMedia && n.w * n.h < canvasArea * 0.45))
+    .slice(0, 48);
+
+  const reportedOverlapPairs = new Set<string>();
+  for (let i = 0; i < collisionNodes.length; i++) {
+    const a = collisionNodes[i];
+    for (let j = i + 1; j < collisionNodes.length; j++) {
+      const b = collisionNodes[j];
+
+      // Skip parent-child / ancestor-descendant containment!
+      if (isAncestor(nodes, a.id, b.id) || isAncestor(nodes, b.id, a.id)) continue;
+
+      const ox1 = Math.max(a.x, b.x);
+      const oy1 = Math.max(a.y, b.y);
+      const ox2 = Math.min(a.x + a.w, b.x + b.w);
+      const oy2 = Math.min(a.y + a.h, b.y + b.h);
+      const ow = ox2 - ox1;
+      const oh = oy2 - oy1;
+      if (ow < 18 || oh < 14) continue;
+
+      const overlapArea = ow * oh;
+      const areaA = Math.max(1, a.w * a.h);
+      const areaB = Math.max(1, b.w * b.h);
+      const minArea = Math.min(areaA, areaB);
+      const overlapRatio = overlapArea / minArea;
+
+      // Require meaningful visual collision (>= 14% of the smaller element)
+      if (overlapRatio < 0.14) continue;
+
+      // Avoid flagging subtle intentional badge pinned on corner of a photo/media unless BOTH have direct text
+      const oneIsPureMedia = (a.isMedia && !a.hasDirectText) || (b.isMedia && !b.hasDirectText);
+      const smallerIsTinyOverlay = minArea < Math.max(areaA, areaB) * 0.14;
+      if (oneIsPureMedia && smallerIsTinyOverlay && !(a.hasDirectText && b.hasDirectText)) {
+        continue;
+      }
+
+      // Avoid duplicate reports in the exact same screen region
+      const regionKey = `${Math.round(ox1 / 50)}_${Math.round(oy1 / 50)}`;
+      if (reportedOverlapPairs.has(regionKey)) continue;
+      reportedOverlapPairs.add(regionKey);
+
+      const severity: "error" | "warning" =
+        a.hasDirectText && b.hasDirectText
+          ? "error"
+          : a.isCaptionCandidate || b.isCaptionCandidate
+            ? "error"
+            : overlapRatio >= 0.28
+              ? "error"
+              : "warning";
+
+      const interRect = clampRect({ x: ox1, y: oy1, w: ow, h: oh }, width, height);
+      const boxA = clampRect({ x: a.x, y: a.y, w: a.w, h: a.h }, width, height);
+      const boxB = clampRect({ x: b.x, y: b.y, w: b.w, h: b.h }, width, height);
+
+      defects.push({
+        type: "element_overlap",
+        severity,
+        message: `Colisión real (${Math.round(ow)}×${Math.round(oh)}px, ${Math.round(overlapRatio * 100)}%): ${describeNode(a)} se solapa con ${describeNode(b)}.`,
+        fixHint:
+          a.isCaptionCandidate || b.isCaptionCandidate
+            ? "Separa los subtítulos en el slot `caption` de <SafeCanvas> para que jamás pisen el contenido central."
+            : "Evita coordenadas absolutas superpuestas: coloca ambos bloques en un flujo flex (<SafeStack>/<SafeRow>) con `gap` o separa sus rangos verticales.",
+        box: interRect,
+        secondBox: boxB,
+      });
+      highlightBoxes.push({ ...boxA, severity });
+      highlightBoxes.push({ ...boxB, severity });
+    }
+  }
+
+  // 3. Visual Balance & Dead-Space Envelope Check (only for non-caption stage elements)
+  const stageNodes = foreground.filter((n) => !n.isCaptionCandidate && n.w * n.h < canvasArea * 0.65);
+  let contentBounds: FrameLayoutAuditResult["contentBounds"];
+  if (stageNodes.length > 0) {
+    const minX = Math.max(0, Math.min(...stageNodes.map((n) => n.x)));
+    const minY = Math.max(0, Math.min(...stageNodes.map((n) => n.y)));
+    const maxX = Math.min(width, Math.max(...stageNodes.map((n) => n.x + n.w)));
+    const maxY = Math.min(height, Math.max(...stageNodes.map((n) => n.y + n.h)));
+    const envW = Math.max(0, maxX - minX);
+    const envH = Math.max(0, maxY - minY);
+    const safeH = Math.max(100, safeBottom - safeTop);
+    const topGapPct = Number((Math.max(0, minY - safeTop) / safeH * 100).toFixed(1));
+    const bottomGapPct = Number((Math.max(0, safeBottom - maxY) / safeH * 100).toFixed(1));
+    const fillHeightPct = Number((Math.min(safeH, envH) / safeH * 100).toFixed(1));
+
+    contentBounds = {
+      x: Math.round(minX),
+      y: Math.round(minY),
+      w: Math.round(envW),
+      h: Math.round(envH),
+      fillHeightPct,
+      topGapPct,
+      bottomGapPct,
+    };
+
+    // Flag severe vertical imbalance when 2+ foreground elements are crammed into one extreme corner leaving >62% dead void
+    if (stageNodes.length >= 2 && fillHeightPct < 32 && (topGapPct > 62 || bottomGapPct > 62)) {
+      const pushedWhere = topGapPct > bottomGapPct ? "abajo" : "arriba";
+      const emptyPct = Math.round(Math.max(topGapPct, bottomGapPct));
+      defects.push({
+        type: "vertical_imbalance",
+        severity: "warning",
+        message: `Desbalance vertical: el contenido queda concentrado ${pushedWhere} (${fillHeightPct}% de altura útil) dejando ~${emptyPct}% de vacío en el lado opuesto.`,
+        fixHint: "Reequilibra la composición vertical (ej. justify='center' o distribuyendo peso visual arriba/abajo) salvo que sea un corte minimalista intencional.",
+        box: clampRect({ x: minX, y: minY, w: envW, h: envH }, width, height),
+      });
+    }
+  }
+
+  // Cap defects per frame so output stays razor-focused and readable for the agent
+  const sortedDefects = [
+    ...defects.filter((d) => d.severity === "error"),
+    ...defects.filter((d) => d.severity === "warning"),
+  ].slice(0, 8);
+
+  const errorCount = sortedDefects.filter((d) => d.severity === "error").length;
+  const warningCount = sortedDefects.filter((d) => d.severity === "warning").length;
+
+  return {
+    frame,
+    timeSec,
+    timecode,
+    passed: errorCount === 0,
+    errorCount,
+    warningCount,
+    foregroundCount: foreground.length,
+    detectedPreset: resolvedPreset,
+    safeInsets: insets,
+    contentBounds,
+    defects: sortedDefects,
+    highlightBoxes: highlightBoxes.slice(0, 12),
+  };
+}
+
+async function cdpEvalExpr<T = any>(page: any, expression: string): Promise<T> {
+  const client = typeof page._client === "function" ? page._client() : page.client;
+  const ctxId = (await page.mainFrame().executionContext())?._contextId;
+  const raw = await client.send("Runtime.evaluate", {
+    expression,
+    ...(ctxId !== undefined ? { contextId: ctxId } : {}),
+    awaitPromise: true,
+    returnByValue: true,
+  });
+  const resp = raw?.value ?? raw;
+  if (resp?.exceptionDetails) {
+    const desc =
+      resp.exceptionDetails.exception?.description ||
+      resp.exceptionDetails.text ||
+      "CDP Runtime.evaluate exception";
+    throw new Error(desc);
+  }
+  return resp?.result?.value as T;
+}
+
+const DOM_SNAPSHOT_IIFE = `(function(canvasW, canvasH) {
+  var root = document.getElementById("root") || document.body;
+  var presetEl = root.querySelector("[data-layout-preset]");
+  var detectedPreset = presetEl ? presetEl.getAttribute("data-layout-preset") : null;
+  var allEls = Array.from(root.querySelectorAll("*"));
+  var keptEls = [];
+  var elToIdx = new Map();
+  var nodes = [];
+  var skipTags = {
+    script:1, style:1, link:1, meta:1, defs:1, path:1, circle:1, rect:1,
+    line:1, polygon:1, polyline:1, g:1, lineargradient:1, radialgradient:1,
+    stop:1, clippath:1, mask:1, filter:1, audio:1, source:1
+  };
+  function isIgnoredByAttr(el) {
+    var cur = el;
+    while (cur && cur !== root) {
+      var role = cur.getAttribute("data-layout-role");
+      if (
+        cur.getAttribute("data-layout-ignore") === "true" ||
+        cur.getAttribute("data-layout-overlay") === "true" ||
+        role === "background" ||
+        role === "overlay"
+      ) return true;
+      cur = cur.parentElement;
+    }
+    return false;
+  }
+  function isInsideCaptionSlot(el) {
+    var cur = el;
+    while (cur && cur !== root) {
+      if (cur.getAttribute("data-layout-role") === "caption-slot") return true;
+      cur = cur.parentElement;
+    }
+    return false;
+  }
+  function getEffectiveOpacity(el) {
+    var cur = el;
+    var acc = 1;
+    while (cur && cur !== root) {
+      var st = window.getComputedStyle(cur);
+      if (st.display === "none" || st.visibility === "hidden") return 0;
+      var op = parseFloat(st.opacity || "1");
+      if (isFinite(op)) acc *= op;
+      if (acc < 0.12) return 0;
+      cur = cur.parentElement;
+    }
+    return acc;
+  }
+  for (var k = 0; k < allEls.length; k++) {
+    if (nodes.length >= 160) break;
+    var el = allEls[k];
+    var tag = el.tagName.toLowerCase();
+    if (skipTags[tag]) continue;
+    if (isIgnoredByAttr(el)) continue;
+    if (getEffectiveOpacity(el) < 0.12) continue;
+    var style = window.getComputedStyle(el);
+    var rect = el.getBoundingClientRect();
+    if (rect.width < 10 || rect.height < 10) continue;
+    var directText = "";
+    var children = el.childNodes;
+    for (var c = 0; c < children.length; c++) {
+      if (children[c].nodeType === 3) {
+        var t = (children[c].textContent || "").trim();
+        if (t) directText += (directText ? " " : "") + t;
+      }
+    }
+    var hasDirectText = directText.length > 0;
+    var isMedia = tag === "img" || tag === "video" || tag === "canvas" || tag === "svg";
+    var bg = style.backgroundColor || "";
+    var hasVisibleBg =
+      (bg !== "" && bg !== "transparent" && bg !== "rgba(0, 0, 0, 0)") ||
+      (style.backgroundImage && style.backgroundImage !== "none");
+    var hasVisibleBorder =
+      parseFloat(style.borderTopWidth || "0") > 0 ||
+      parseFloat(style.borderLeftWidth || "0") > 0;
+    var isCardOrBox =
+      !hasDirectText &&
+      !isMedia &&
+      (hasVisibleBg || hasVisibleBorder) &&
+      rect.width < canvasW * 0.94 &&
+      rect.height < canvasH * 0.86;
+    if (!hasDirectText && !isMedia && !isCardOrBox) continue;
+    var innerTxt = (el.innerText || "").trim();
+    var centerX = rect.left + rect.width / 2;
+    var centeredHoriz = Math.abs(centerX - canvasW / 2) < canvasW * 0.18;
+    var inCaptionBand =
+      canvasH > canvasW
+        ? rect.top >= canvasH * 0.68 && rect.bottom <= canvasH * 0.96 && rect.height <= canvasH * 0.20
+        : rect.top >= canvasH * 0.76 && rect.bottom <= canvasH * 0.97 && rect.height <= canvasH * 0.16;
+    var isCaptionCandidate =
+      isInsideCaptionSlot(el) ||
+      ((hasDirectText || (isCardOrBox && innerTxt.length > 0 && innerTxt.length <= 90)) && centeredHoriz && inCaptionBand);
+    var textPreview = (hasDirectText ? directText : innerTxt).slice(0, 60);
+    var overflowX = style.overflowX || style.overflow || "";
+    var overflowY = style.overflowY || style.overflow || "";
+    var idx = nodes.length;
+    elToIdx.set(el, idx);
+    keptEls.push(el);
+    nodes.push({
+      id: idx,
+      parentIdx: -1,
+      tag: tag,
+      role: el.getAttribute("data-layout-role") || "",
+      text: textPreview,
+      hasDirectText: hasDirectText,
+      isCardOrBox: isCardOrBox,
+      isMedia: isMedia,
+      isCaptionCandidate: isCaptionCandidate,
+      x: rect.left,
+      y: rect.top,
+      w: rect.width,
+      h: rect.height,
+      scrollW: el.scrollWidth,
+      scrollH: el.scrollHeight,
+      clientW: el.clientWidth,
+      clientH: el.clientHeight,
+      clipsX: overflowX === "hidden" || overflowX === "clip",
+      clipsY: overflowY === "hidden" || overflowY === "clip",
+      fontSize: parseFloat(style.fontSize || "0") || 0,
+      zIndex: parseInt(style.zIndex || "0", 10) || 0
+    });
+  }
+  for (var i = 0; i < keptEls.length; i++) {
+    var p = keptEls[i].parentElement;
+    while (p && p !== root) {
+      var pIdx = elToIdx.get(p);
+      if (pIdx !== undefined) {
+        nodes[i].parentIdx = pIdx;
+        break;
+      }
+      p = p.parentElement;
+    }
+  }
+  return { detectedPreset: detectedPreset, nodes: nodes };
+})`;
+
+async function cdpEval<T = any>(page: any, fn: (...a: any[]) => T | Promise<T>, ...args: any[]): Promise<T> {
+  const serializedArgs = args.map((a) => JSON.stringify(a)).join(", ");
+  return cdpEvalExpr<T>(page, `(${fn.toString()})(${serializedArgs})`);
+}
+
+async function waitForExpr(page: any, jsExpr: string, timeoutMs = 15_000): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const client = typeof page._client === "function" ? page._client() : page.client;
+      const ctxId = (await page.mainFrame().executionContext())?._contextId;
+      const raw = await client.send("Runtime.evaluate", {
+        expression: `Boolean(${jsExpr})`,
+        ...(ctxId !== undefined ? { contextId: ctxId } : {}),
+        returnByValue: true,
+      });
+      const resp = raw?.value ?? raw;
+      if (resp?.result?.value === true) return true;
+    } catch {
+      // page navigating / initializing
+    }
+    await new Promise((r) => setTimeout(r, 40));
+  }
+  return false;
+}
+
+/**
+ * Inspects real live DOM geometry inside Remotion's Chromium across the requested frames
+ * using a SINGLE tab (fast: ~80-150ms/frame) so the agent gets pixel-accurate collision,
+ * overflow, safe-zone, clipping, and visual-balance telemetry without restricting design style!
+ */
+export async function auditCompositionLayoutGeometry(params: {
+  serveUrl: string;
+  composition: VideoConfig;
+  inputProps?: Record<string, unknown>;
+  frames: number[];
+  safeZonePreset?: SafeZonePreset;
+  puppeteerInstance?: Awaited<ReturnType<typeof openBrowser>>;
+  maxFrames?: number;
+}): Promise<CompositionLayoutAuditSummary> {
+  const startedAt = Date.now();
+  const { composition, serveUrl } = params;
+  const requestedPreset: SafeZonePreset = params.safeZonePreset || "auto";
+  const maxFrames = Math.max(1, Math.min(36, params.maxFrames ?? 20));
+
+  const uniqueFrames = Array.from(
+    new Set(
+      (params.frames || [])
+        .map((f) => Math.max(0, Math.min(composition.durationInFrames - 1, Math.round(f))))
+        .filter((f) => Number.isFinite(f)),
+    ),
+  )
+    .sort((a, b) => a - b)
+    .slice(0, maxFrames);
+
+  const fallbackMeta = getSafeAreaInsets(composition.width, composition.height, requestedPreset);
+  if (uniqueFrames.length === 0) {
+    return {
+      auditedFrames: 0,
+      passedLayoutCheck: true,
+      totalErrors: 0,
+      totalWarnings: 0,
+      resolvedPreset: fallbackMeta.resolvedPreset,
+      safeInsets: fallbackMeta.insets,
+      elapsedMs: Date.now() - startedAt,
+      byFrame: {},
+      issues: [],
+      warnings: [],
+    };
+  }
+
+  let localServer: { url: string; close: () => Promise<void> } | null = null;
+  let ownBrowser: Awaited<ReturnType<typeof openBrowser>> | null = null;
+  let page: any = null;
+
+  try {
+    let targetUrl = serveUrl;
+    if (!/^https?:\/\//i.test(serveUrl)) {
+      localServer = await startBundleStaticServer(serveUrl);
+      targetUrl = localServer.url;
+    }
+
+    const browser = params.puppeteerInstance || (ownBrowser = await openBrowser("chrome"));
+    page = await (browser as any).newPage({
+      context: () => null,
+      logLevel: "error",
+      indent: false,
+      pageIndex: 99,
+      onBrowserLog: undefined,
+      onLog: undefined,
+    });
+
+    await page.setViewport({
+      width: composition.width,
+      height: composition.height,
+      deviceScaleFactor: 1,
+    });
+
+    const mergedProps = {
+      ...(composition.defaultProps && typeof composition.defaultProps === "object" ? composition.defaultProps : {}),
+      ...(params.inputProps && typeof params.inputProps === "object" ? params.inputProps : {}),
+    };
+    const serializedProps = JSON.stringify({
+      type: "payload",
+      payload: JSON.stringify(mergedProps),
+    });
+
+    await page.evaluateOnNewDocument(
+      (propsStr: string, firstFrame: number) => {
+        const w = window as any;
+        w.remotion_puppeteerTimeout = 15000;
+        w.remotion_isMainTab = true;
+        w.remotion_inputProps = propsStr;
+        w.remotion_initialFrame = firstFrame;
+        w.remotion_attempt = 1;
+        w.remotion_audioEnabled = false;
+        w.remotion_videoEnabled = true;
+        w.remotion_logLevel = "error";
+        w.remotion_sampleRate = 48000;
+        w.remotion_broadcastChannel = new BroadcastChannel("remotion-video-frame-extraction");
+        if (w.process === undefined) w.process = {};
+        if (w.process.env === undefined) w.process.env = {};
+        w.process.env.NODE_ENV = "production";
+      },
+      serializedProps,
+      uniqueFrames[0],
+    );
+
+    await page.goto({ url: targetUrl, timeout: 20_000 });
+
+    // Wait for Remotion bundle runtime to attach window.remotion_setBundleMode
+    const hasBundleMode = await waitForExpr(page, "typeof window.remotion_setBundleMode === 'function'", 15_000);
+    if (!hasBundleMode) {
+      throw new Error("Timeout esperando window.remotion_setBundleMode en Chromium");
+    }
+
+    await cdpEval(
+      page,
+      (
+        id: string,
+        props: string,
+        durationInFrames: number,
+        fps: number,
+        height: number,
+        width: number,
+      ) => {
+        const w = window as any;
+        w.remotion_setBundleMode({
+          type: "composition",
+          compositionName: id,
+          serializedResolvedPropsWithSchema: props,
+          compositionDurationInFrames: durationInFrames,
+          compositionFps: fps,
+          compositionHeight: height,
+          compositionWidth: width,
+          compositionDefaultCodec: "h264",
+          compositionDefaultOutName: null,
+          compositionDefaultVideoImageFormat: "jpeg",
+          compositionDefaultPixelFormat: "yuv420p",
+          compositionDefaultProResProfile: null,
+          compositionDefaultSampleRate: 48000,
+        });
+      },
+      composition.id,
+      serializedProps,
+      composition.durationInFrames,
+      composition.fps,
+      composition.height,
+      composition.width,
+    );
+
+    // Wait for fonts & initial render ready
+    await waitForExpr(
+      page,
+      "window.remotion_renderReady === true || window.remotion_cancelledError !== undefined",
+      15_000,
+    );
+
+    const byFrame: Record<number, FrameLayoutAuditResult> = {};
+    const issues: string[] = [];
+    const warnings: string[] = [];
+    let resolvedPreset = fallbackMeta.resolvedPreset;
+    let resolvedInsets = fallbackMeta.insets;
+
+    for (const frame of uniqueFrames) {
+      try {
+        await cdpEval(
+          page,
+          (f: number, compId: string) => {
+            const w = window as any;
+            if (typeof w.remotion_setMediaEnabled === "function") {
+              w.remotion_setMediaEnabled(true, false);
+            }
+            if (typeof w.remotion_setFrame === "function") {
+              w.remotion_setFrame(f, compId, 0);
+            }
+          },
+          frame,
+          composition.id,
+        );
+
+        await waitForExpr(
+          page,
+          "window.remotion_renderReady === true || window.remotion_cancelledError !== undefined",
+          8_000,
+        );
+
+        // Wait 2 animation frames so React + Google Fonts layout settle completely
+        await cdpEval(
+          page,
+          () =>
+            new Promise<void>((resolve) => {
+              requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+            }),
+        );
+
+        const snapshot: RawDomFrameSnapshot = await cdpEvalExpr<RawDomFrameSnapshot>(
+          page,
+          `${DOM_SNAPSHOT_IIFE}(${composition.width}, ${composition.height})`,
+        );
+
+        const frameReport = analyzeFrameDomGeometry({
+          snapshot,
+          width: composition.width,
+          height: composition.height,
+          frame,
+          fps: composition.fps,
+          requestedPreset,
+        });
+
+        byFrame[frame] = frameReport;
+        resolvedPreset = frameReport.detectedPreset;
+        resolvedInsets = frameReport.safeInsets;
+
+        for (const d of frameReport.defects) {
+          const line = `[${frameReport.timecode} / f${frame}] ${d.message} → ${d.fixHint}`;
+          if (d.severity === "error") issues.push(line);
+          else warnings.push(line);
+        }
+      } catch (frameErr) {
+        // Non-fatal: keep auditing remaining frames cleanly
+        warnings.push(
+          `[f${frame}] No se pudo inspeccionar geometría DOM en este cuadro: ${
+            frameErr instanceof Error ? frameErr.message.slice(0, 120) : String(frameErr)
+          }`,
+        );
+      }
+    }
+
+    const allResults = Object.values(byFrame);
+    const totalErrors = allResults.reduce((sum, r) => sum + r.errorCount, 0);
+    const totalWarnings = allResults.reduce((sum, r) => sum + r.warningCount, 0);
+
+    return {
+      auditedFrames: allResults.length,
+      passedLayoutCheck: totalErrors === 0,
+      totalErrors,
+      totalWarnings,
+      resolvedPreset,
+      safeInsets: resolvedInsets,
+      elapsedMs: Date.now() - startedAt,
+      byFrame,
+      issues: issues.slice(0, 24),
+      warnings: warnings.slice(0, 16),
+    };
+  } finally {
+    if (page) {
+      await page.close().catch(() => {});
+    }
+    if (ownBrowser) {
+      await ownBrowser.close({ silent: true }).catch(() => {});
+    }
+    if (localServer) {
+      await localServer.close().catch(() => {});
+    }
+  }
+}
+
+/**
+ * Generates FFmpeg `drawbox` filters to overlay thin cyan Safe-Zone guides and
+ * crisp red/amber X-Ray collision/overflow boxes onto a Contact Sheet tile.
+ */
+export function buildFfmpegXRayFilterParts(params: {
+  tileW: number;
+  tileH: number;
+  canvasW: number;
+  canvasH: number;
+  safeInsets?: SafeAreaInsets;
+  highlightBoxes?: Array<CanvasRect & { severity: "error" | "warning" }>;
+  showSafeZoneGuide?: boolean;
+}): string[] {
+  const { tileW, tileH, canvasW, canvasH, safeInsets, highlightBoxes, showSafeZoneGuide = true } = params;
+  const parts: string[] = [];
+
+  // Mirror ffmpeg scale + pad math (`force_original_aspect_ratio=decrease` + centered pad)
+  const scale = Math.min(tileW / Math.max(1, canvasW), tileH / Math.max(1, canvasH));
+  const scaledW = canvasW * scale;
+  const scaledH = canvasH * scale;
+  const offsetX = (tileW - scaledW) / 2;
+  const offsetY = (tileH - scaledH) / 2;
+
+  const mapRect = (r: CanvasRect) => {
+    const x = Math.max(0, Math.min(tileW - 2, Math.round(offsetX + r.x * scale)));
+    const y = Math.max(0, Math.min(tileH - 2, Math.round(offsetY + r.y * scale)));
+    const w = Math.max(4, Math.min(tileW - x, Math.round(r.w * scale)));
+    const h = Math.max(4, Math.min(tileH - y, Math.round(r.h * scale)));
+    return { x, y, w, h };
+  };
+
+  if (showSafeZoneGuide && safeInsets) {
+    const sw = canvasW - safeInsets.left - safeInsets.right;
+    const sh = canvasH - safeInsets.top - safeInsets.bottom;
+    if (sw > 40 && sh > 40) {
+      const sz = mapRect({ x: safeInsets.left, y: safeInsets.top, w: sw, h: sh });
+      parts.push(`drawbox=x=${sz.x}:y=${sz.y}:w=${sz.w}:h=${sz.h}:color=cyan@0.42:t=1`);
+    }
+  }
+
+  if (Array.isArray(highlightBoxes) && highlightBoxes.length > 0) {
+    for (const hb of highlightBoxes.slice(0, 6)) {
+      const box = mapRect(hb);
+      const color = hb.severity === "error" ? "red@0.92" : "orange@0.85";
+      parts.push(`drawbox=x=${box.x}:y=${box.y}:w=${box.w}:h=${box.h}:color=${color}:t=2`);
+    }
+  }
+
+  return parts;
+}
