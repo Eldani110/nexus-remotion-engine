@@ -204,7 +204,7 @@ async function concatAudioChunks(chunkPaths: string[], outPath: string, format: 
   try {
     const codecArgs =
       format === "wav"
-        ? ["-c:a", "pcm_s16le", "-ar", "48000", "-ac", "2"]
+        ? ["-c:a", "pcm_s16le", "-ar", "48000"]
         : ["-c:a", "libmp3lame", "-b:a", "192k", "-ar", "48000"];
     await execFileAsync(
       "ffmpeg",
@@ -224,16 +224,20 @@ async function synthesizeFishAudioChunk(params: {
   voiceId?: string;
   model: string;
   format: "mp3" | "wav";
+  latency?: "normal" | "balanced" | "low";
+  normalizeText?: boolean;
   speed?: number;
   volume?: number;
   temperature?: number;
   topP?: number;
 }): Promise<Buffer> {
+  const latencyMode: "normal" | "balanced" | "low" =
+    params.latency === "balanced" || params.latency === "low" ? params.latency : "normal";
   const body: Record<string, unknown> = {
     text: params.text,
     format: params.format,
-    normalize: true,
-    latency: "normal",
+    normalize: params.normalizeText !== false,
+    latency: latencyMode,
   };
   if (params.voiceId && params.voiceId.trim()) {
     body.reference_id = params.voiceId.trim();
@@ -574,6 +578,8 @@ export async function generateVoiceover(params: {
   voiceId?: string;
   model?: string;
   format?: "mp3" | "wav";
+  latency?: "normal" | "balanced" | "low";
+  normalizeText?: boolean;
   languageCode?: string;
   speed?: number;
   volume?: number;
@@ -604,7 +610,18 @@ export async function generateVoiceover(params: {
     );
   }
 
-  const format: "mp3" | "wav" = params.format === "wav" ? "wav" : "mp3";
+  // Fish Audio supports lossless PCM WAV on all tiers — default to WAV so there is zero lossy re-encoding
+  // before final MP4 render. ElevenLabs defaults to MP3 for compatibility across starter/creator plans.
+  const format: "mp3" | "wav" =
+    params.format === "wav"
+      ? "wav"
+      : params.format === "mp3"
+        ? "mp3"
+        : provider === "fish_audio"
+          ? "wav"
+          : "mp3";
+  const latencyMode: "normal" | "balanced" | "low" =
+    params.latency === "balanced" || params.latency === "low" ? params.latency : "normal";
   const voiceDir = getVoiceoversDir(params.mediaDir);
 
   let resolvedVoiceId = String(params.voiceId || "").trim();
@@ -642,6 +659,8 @@ export async function generateVoiceover(params: {
               voiceId: resolvedVoiceId || undefined,
               model: resolvedModel,
               format,
+              latency: latencyMode,
+              normalizeText: params.normalizeText,
               speed: params.speed,
               volume: params.volume,
               temperature: params.temperature,
@@ -669,11 +688,18 @@ export async function generateVoiceover(params: {
     await concatAudioChunks(tmpFiles, finalPath, format);
 
     let normalized = false;
+    let normalizationMode: string = "disabled";
+    let measuredLufs: number | null = null;
     if (params.normalizeLufs !== false) {
       try {
-        await normalizeAudioFileInPlace(finalPath, "voice");
-        normalized = true;
+        // Transparent 2-pass linear loudness leveling (no harsh 3kHz EQ boost, no 1-pass dynamic pumping;
+        // skips re-encoding altogether when Fish Audio / ElevenLabs output is already on target).
+        const normRes = await normalizeAudioFileInPlace(finalPath, "voice_ai");
+        normalized = normRes.normalized;
+        normalizationMode = normRes.mode || (normRes.normalized ? "2pass-linear" : "failed");
+        measuredLufs = normRes.afterLufs;
       } catch (normErr) {
+        normalizationMode = "failed";
         console.warn("[voiceoverService] LUFS normalization skipped:", normErr instanceof Error ? normErr.message : normErr);
       }
     }
@@ -687,9 +713,11 @@ export async function generateVoiceover(params: {
       model: resolvedModel,
       voiceId: resolvedVoiceId || "(voz por defecto del modelo)",
       format,
+      ...(provider === "fish_audio" ? { latency: latencyMode } : {}),
       chunksSynthesized: chunks.length,
       characterCount: cleanText.length,
-      normalizedLufs: normalized ? -14 : null,
+      normalizedLufs: normalized ? (measuredLufs ?? -14) : null,
+      normalizationMode,
       fileName: finalFileName,
       relativePath: `voiceovers/${finalFileName}`,
       localPath: finalPath,
@@ -697,7 +725,7 @@ export async function generateVoiceover(params: {
       audioUrl: `${params.baseUrl}/media/voiceovers/${encodeURIComponent(finalFileName)}`,
       sizeBytes: stat.size,
       durationSec,
-      note: "Locución generada y lista para usar en <Audio src={audioUrl} />, transcribe_media, edit_audio o mix_audio.",
+      note: "Locución generada en alta fidelidad (sin pérdida WAV en Fish Audio + nivelación lineal transparente 2-pass) lista para <Audio src={audioUrl} />, transcribe_media, edit_audio o mix_audio.",
     };
   } finally {
     for (const f of tmpFiles) {

@@ -5030,7 +5030,12 @@ async function handleGenerateVoiceover(req: Request, res: Response) {
           : typeof body.modelId === "string"
             ? body.modelId
             : undefined,
-      format: body.format === "wav" ? "wav" : "mp3",
+      format: body.format === "wav" ? "wav" : body.format === "mp3" ? "mp3" : undefined,
+      latency:
+        body.latency === "normal" || body.latency === "balanced" || body.latency === "low"
+          ? body.latency
+          : undefined,
+      normalizeText: typeof body.normalize === "boolean" ? body.normalize : undefined,
       languageCode: typeof body.languageCode === "string"
         ? body.languageCode
         : typeof body.language_code === "string"

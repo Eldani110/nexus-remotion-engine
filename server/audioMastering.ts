@@ -23,12 +23,15 @@ export interface LoudnessStats {
   loudnessRangeLu: number | null;
 }
 
+export type AudioMasteringProfile = "voice" | "voice_ai" | "music";
+
 export interface NormalizeAudioResult {
   normalized: boolean;
   targetLufs: number;
   beforeLufs: number | null;
   afterLufs: number | null;
-  profile: "voice" | "music";
+  profile: AudioMasteringProfile;
+  mode?: "2pass-linear" | "1pass-fallback" | "skipped-already-optimal" | "failed";
 }
 
 export const VOICE_TARGET_LUFS = -14;
@@ -169,28 +172,104 @@ function getCodecArgsForExt(ext: string): string[] {
   return ["-c:a", "libmp3lame", "-b:a", "192k", "-ar", "48000"];
 }
 
+interface LoudnormMeasurement {
+  input_i: number;
+  input_tp: number;
+  input_lra: number;
+  input_thresh: number;
+  target_offset: number;
+}
+
+async function measureLoudnormPass1(
+  filePath: string,
+  preFilters: string[],
+  targetI: number,
+  targetTp: number,
+  targetLra: number,
+): Promise<LoudnormMeasurement | null> {
+  try {
+    const chain = [...preFilters, `loudnorm=I=${targetI}:TP=${targetTp}:LRA=${targetLra}:print_format=json`].join(",");
+    const { stderr } = await execFileAsync(
+      "ffmpeg",
+      ["-hide_banner", "-nostats", "-i", filePath, "-vn", "-af", chain, "-f", "null", "-"],
+      { timeout: 120_000, maxBuffer: 12 * 1024 * 1024 },
+    );
+    const text = String(stderr || "");
+    const jsonStart = text.lastIndexOf("{");
+    const jsonEnd = text.lastIndexOf("}");
+    if (jsonStart < 0 || jsonEnd <= jsonStart) return null;
+    const parsed = JSON.parse(text.slice(jsonStart, jsonEnd + 1));
+    const input_i = Number(parsed.input_i);
+    const input_tp = Number(parsed.input_tp);
+    const input_lra = Number(parsed.input_lra);
+    const input_thresh = Number(parsed.input_thresh);
+    const target_offset = Number(parsed.target_offset);
+    if (
+      !Number.isFinite(input_i) ||
+      !Number.isFinite(input_tp) ||
+      !Number.isFinite(input_lra) ||
+      !Number.isFinite(input_thresh) ||
+      !Number.isFinite(target_offset)
+    ) {
+      return null;
+    }
+    return { input_i, input_tp, input_lra, input_thresh, target_offset };
+  } catch {
+    return null;
+  }
+}
+
 /**
- * Normalizes an audio file in-place (atomic temp file swap) using broadcast EBU R128 loudnorm:
- * - profile "voice": -14 LUFS + highpass 80Hz + subtle +1.8dB vocal clarity at 3kHz.
- * - profile "music": -20 LUFS + gentle -3.5dB vocal-pocket dip at 1.8kHz so speech always cuts through cleanly.
+ * Normalizes an audio file in-place (atomic temp file swap) using studio 2-pass linear EBU R128 loudnorm:
+ * - profile "voice_ai": transparent -14 LUFS 2-pass linear gain with ZERO EQ coloration (preserves Fish Audio /
+ *   ElevenLabs studio timbre without harsh 3kHz boost or 1-pass dynamic pumping; skips re-encoding if already optimal).
+ * - profile "voice": -14 LUFS 2-pass linear + gentle 75Hz rumble highpass for raw microphone recordings.
+ * - profile "music": -20 LUFS 2-pass linear + gentle -3.5dB vocal-pocket dip at 1.8kHz so speech cuts through cleanly.
  */
 export async function normalizeAudioFileInPlace(
   filePath: string,
-  profile: "voice" | "music",
+  profile: AudioMasteringProfile,
 ): Promise<NormalizeAudioResult> {
-  const targetLufs = profile === "voice" ? VOICE_TARGET_LUFS : MUSIC_TARGET_LUFS;
-  const beforeStats = await measureLoudnessLufs(filePath);
+  const targetLufs = profile === "music" ? MUSIC_TARGET_LUFS : VOICE_TARGET_LUFS;
+  const targetTp = profile === "music" ? -2.0 : -1.5;
+  const targetLra = profile === "voice_ai" ? 11 : 9;
 
-  const ext = path.extname(filePath).toLowerCase() || ".mp3";
+  const preFilters =
+    profile === "voice_ai"
+      ? []
+      : profile === "voice"
+        ? ["highpass=f=75"]
+        : ["equalizer=f=1800:width_type=o:width=1.8:g=-3.5"];
+
+  const ext = path.extname(filePath).toLowerCase() || ".wav";
   const dir = path.dirname(filePath);
   const base = path.basename(filePath, ext);
   const tempPath = path.join(dir, `.${base}_norm_${Date.now()}${ext}`);
 
-  // Voice gets crisp intelligibility at -14 LUFS; background music gets a vocal pocket at -20 LUFS
-  const filterChain =
-    profile === "voice"
-      ? "highpass=f=80,equalizer=f=3000:width_type=o:width=1.5:g=1.8,loudnorm=I=-14:TP=-1.5:LRA=7"
-      : "equalizer=f=1800:width_type=o:width=1.8:g=-3.5,loudnorm=I=-20:TP=-2.0:LRA=9";
+  const pass1 = await measureLoudnormPass1(filePath, preFilters, targetLufs, targetTp, targetLra);
+  const beforeLufs = pass1 ? Number(pass1.input_i.toFixed(2)) : (await measureLoudnessLufs(filePath)).integratedLufs;
+
+  // For already-mastered AI voices, avoid unnecessary re-encoding if loudness & true peak are already right on target
+  if (
+    profile === "voice_ai" &&
+    pass1 &&
+    Math.abs(pass1.input_i - targetLufs) <= 1.0 &&
+    pass1.input_tp <= -1.0
+  ) {
+    return {
+      normalized: true,
+      targetLufs,
+      beforeLufs,
+      afterLufs: beforeLufs,
+      profile,
+      mode: "skipped-already-optimal",
+    };
+  }
+
+  const loudnormFilter = pass1
+    ? `loudnorm=I=${targetLufs}:TP=${targetTp}:LRA=${targetLra}:measured_I=${pass1.input_i}:measured_TP=${pass1.input_tp}:measured_LRA=${pass1.input_lra}:measured_thresh=${pass1.input_thresh}:offset=${pass1.target_offset}:linear=true`
+    : `loudnorm=I=${targetLufs}:TP=${targetTp}:LRA=${targetLra}`;
+  const filterChain = [...preFilters, loudnormFilter].join(",");
 
   try {
     await execFileAsync(
@@ -221,9 +300,10 @@ export async function normalizeAudioFileInPlace(
     return {
       normalized: true,
       targetLufs,
-      beforeLufs: beforeStats.integratedLufs,
+      beforeLufs,
       afterLufs: afterStats.integratedLufs,
       profile,
+      mode: pass1 ? "2pass-linear" : "1pass-fallback",
     };
   } catch (err) {
     try {
@@ -235,9 +315,10 @@ export async function normalizeAudioFileInPlace(
     return {
       normalized: false,
       targetLufs,
-      beforeLufs: beforeStats.integratedLufs,
-      afterLufs: beforeStats.integratedLufs,
+      beforeLufs,
+      afterLufs: beforeLufs,
       profile,
+      mode: "failed",
     };
   }
 }
