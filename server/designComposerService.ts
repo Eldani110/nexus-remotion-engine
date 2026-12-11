@@ -168,10 +168,10 @@ export const DESIGN_TEMPLATES_CATALOG = [
   },
   {
     id: "creator_reaction",
-    label: "YouTube Creator / Reacción Directa",
-    bestFor: "Persona expresiva en primer plano + objeto/logo lateral + titular masivo de 2-4 palabras + flecha",
+    label: "YouTube Creator / Reacción Editorial de Estudio",
+    bestFor: "Persona expresiva a la derecha (sin borde sticker) + titular masivo + pill/acento + tarjeta de evidencia/logo a la izquierda conectada con flecha orgánica",
     requiredFields: ["headline", "background", "subject"],
-    optionalFields: ["propImage", "accentColor", "subBadge"],
+    optionalFields: ["propImage", "highlightPill", "subBadge", "subtitle", "accentColor"],
   },
   {
     id: "editorial_collage",
@@ -907,6 +907,15 @@ function buildArchetypeJsx(params: {
   }
 
   if (template === "creator_reaction") {
+    const rawAccentWord = recipe.highlightPill || (recipe as any).accentWord || "";
+    const rawSubBadge = recipe.subBadge || (recipe as any).badgeText || "";
+    const rawSubtitle = (recipe as any).subtitle || recipe.subHeadline || "";
+    const rawRim = (recipe as any).rimColor || effectiveAccent;
+    const rawSide = (recipe as any).subjectSide === "left" ? "left" : "right";
+    const showArrowProp =
+      typeof (recipe as any).showArrow === "boolean"
+        ? `showArrow={${(recipe as any).showArrow}}`
+        : "";
     return {
       imports: ["CreatorReaction"],
       jsx: `<CreatorReaction
@@ -914,7 +923,12 @@ function buildArchetypeJsx(params: {
         subjectImage=${escapeJsStr(resolvedSubject || resolvedLeft || "")}
         ${resolvedProp || resolvedLogo ? `propImage=${escapeJsStr(resolvedProp || resolvedLogo || "")}` : ""}
         headline=${escapeJsStr(recipe.headline || recipe.brandName || "NO LO CREERÁS")}
-        ${recipe.highlightPill ? `accentWord=${escapeJsStr(recipe.highlightPill)}` : ""}
+        ${rawAccentWord ? `accentWord=${escapeJsStr(rawAccentWord)}` : ""}
+        ${rawSubBadge ? `subBadge=${escapeJsStr(rawSubBadge)}` : ""}
+        ${rawSubtitle ? `subtitle=${escapeJsStr(rawSubtitle)}` : ""}
+        rimColor=${escapeJsStr(rawRim)}
+        subjectSide=${escapeJsStr(rawSide)}
+        ${showArrowProp}
         subjectScale={${singleSubjectScale}}
         backgroundBrightness={${bgBrightNum}}
         accentColor=${escapeJsStr(effectiveAccent)}${fontProp}
@@ -1065,7 +1079,7 @@ export async function composeDesign(params: {
     rivalry_dual: "tech_cyber",
     brand_history: "history_vintage",
     documentary_poster: "dark_drama",
-    creator_reaction: "abstract_energy",
+    creator_reaction: "editorial_office",
     editorial_collage: "minimal_clean",
     split_compare: "rivalry_vs",
     brutal_stat: "finance_market",

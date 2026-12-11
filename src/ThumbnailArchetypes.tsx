@@ -5,7 +5,6 @@ import {
   ImpactText,
   CutoutSubject,
   AccentBadge,
-  AnnotationArrow,
   AnnotationCircle,
 } from "./GraphicDesignKit";
 
@@ -425,15 +424,37 @@ export const DocumentaryPoster: React.FC<{
 };
 
 /**
- * ARQUETIPO 2: CreatorReaction (estilo YouTube Creator / Hormozi / Ali Abdaal)
- * Sujeto humano recortado ocupando 70-85% de altura en derecha + titular brutal a la izquierda + objeto/prop con flecha.
+ * ARQUETIPO 2: CreatorReaction (estilo YouTube Creator de estudio / Ali Abdaal / Colin & Samir / MagnatesMedia)
+ * Fondo editorial con profundidad de campo + scrim asimétrico + protagonista integrado con rim-light de marca (sin sticker)
+ * + titular de alto impacto con jerarquía + tarjeta de evidencia/prop conectada con flecha orgánica de estudio.
  */
+function creatorContrastTextForBg(hex: string): string {
+  const clean = (hex || "").replace("#", "").trim();
+  if (clean.length !== 6) return "#090d16";
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  if ([r, g, b].some((n) => Number.isNaN(n))) return "#090d16";
+  const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  return lum > 0.54 ? "#070b14" : "#ffffff";
+}
+
+function isLikelyLogoPropUrl(url: string): boolean {
+  const low = (url || "").toLowerCase();
+  if (!low) return false;
+  if (low.endsWith(".svg") || low.includes("/vectors/") || low.includes("/logos/")) return true;
+  if (/(^|[_\-/])(logo|icon|badge|emblem|brand)([_\-/.]|$)/.test(low)) return true;
+  return false;
+}
+
 export const CreatorReaction: React.FC<{
   subjectImage: string;
   backgroundImage?: string;
   propImage?: string;
   headline: string;
   accentWord?: string;
+  subBadge?: string;
+  subtitle?: string;
   accentColor?: string;
   rimColor?: string;
   showArrow?: boolean;
@@ -447,8 +468,10 @@ export const CreatorReaction: React.FC<{
   propImage,
   headline,
   accentWord,
+  subBadge,
+  subtitle,
   accentColor = "#facc15",
-  rimColor = "#38bdf8",
+  rimColor,
   showArrow = true,
   subjectSide = "right",
   subjectScale = 1,
@@ -456,130 +479,360 @@ export const CreatorReaction: React.FC<{
   font = "Anton",
 }) => {
   const isRight = subjectSide === "right";
-  const safeScale = Math.max(0.65, Math.min(1.85, subjectScale));
+  const safeScale = Math.max(0.75, Math.min(1.65, subjectScale));
+  const effectiveRim = (rimColor && rimColor.trim()) ? rimColor.trim() : accentColor;
+  const pillTextColor = creatorContrastTextForBg(accentColor);
+  const displayFont = loadVideoFont(font);
+  const cleanFont = loadVideoFont("Montserrat");
+
+  const cleanHeadline = (headline || "").trim();
+  const headlineWords = cleanHeadline.split(/\s+/).filter(Boolean);
+  const maxWordLen = headlineWords.reduce((m, w) => Math.max(m, w.length), 0);
+  const computedHeadlineSize =
+    cleanHeadline.length <= 9 && maxWordLen <= 9
+      ? 150
+      : cleanHeadline.length <= 16 && maxWordLen <= 11
+        ? 122
+        : cleanHeadline.length <= 26
+          ? 98
+          : 82;
+
+  const isPropLogo = isLikelyLogoPropUrl(propImage || "");
+  const shouldRenderArrow = Boolean(showArrow && propImage);
+
   return (
     <AbsoluteFill
       style={{
-        background: "radial-gradient(circle at 75% 45%, #172554 0%, #090d1a 60%, #04060c 100%)",
+        background: `radial-gradient(circle at ${isRight ? "74% 46%" : "26% 46%"}, #111b2e 0%, #070b14 62%, #03050a 100%)`,
         overflow: "hidden",
       }}
     >
+      {/* 1. Real editorial background with natural depth-of-field bokeh */}
       {backgroundImage && (
         <AbsoluteFill>
           <Img
             src={backgroundImage}
-            style={{ width: "100%", height: "100%", objectFit: "cover", filter: `blur(5px) brightness(${(0.55 * backgroundBrightness).toFixed(2)}) contrast(1.15)`, transform: "scale(1.06)" }}
+            style={{
+              width: "100%",
+              height: "100%",
+              objectFit: "cover",
+              filter: `blur(2.6px) brightness(${(0.62 * backgroundBrightness).toFixed(2)}) contrast(1.14) saturate(1.08)`,
+              transform: "scale(1.05)",
+            }}
           />
         </AbsoluteFill>
       )}
 
-      {/* Bright rim backdrop behind creator */}
+      {/* 2. Directional editorial scrim: crisp contrast behind text column, open studio depth behind subject */}
       <AbsoluteFill
+        data-layout-ignore="true"
         style={{
-          background: `radial-gradient(circle at ${isRight ? "76% 52%" : "24% 52%"}, ${rimColor}55 0%, transparent 46%)`,
+          background: isRight
+            ? "linear-gradient(100deg, rgba(5,9,16,0.93) 0%, rgba(5,9,16,0.80) 39%, rgba(5,9,16,0.24) 66%, rgba(5,9,16,0.48) 100%)"
+            : "linear-gradient(260deg, rgba(5,9,16,0.93) 0%, rgba(5,9,16,0.80) 39%, rgba(5,9,16,0.24) 66%, rgba(5,9,16,0.48) 100%)",
           pointerEvents: "none",
         }}
       />
 
-      {/* Text column */}
+      {/* 3. Subtle brand-matched studio backlight behind subject (no harsh cyan sticker halo) */}
       <AbsoluteFill
+        data-layout-ignore="true"
         style={{
-          padding: "56px 60px",
-          display: "flex",
-          flexDirection: "column",
-          justifyContent: "center",
-          alignItems: isRight ? "flex-start" : "flex-end",
-          gap: 16,
-          zIndex: 5,
+          background: `radial-gradient(ellipse 40% 60% at ${isRight ? "73% 46%" : "27% 46%"}, ${effectiveRim}50 0%, ${effectiveRim}1a 42%, transparent 72%)`,
+          pointerEvents: "none",
         }}
-      >
-        <ImpactText
-          font={font}
-          size={122}
-          color="#ffffff"
-          strokeWidth={11}
-          align={isRight ? "left" : "right"}
-          lineHeight={0.92}
-          style={{ maxWidth: "56%" }}
-        >
-          {headline}
-        </ImpactText>
-        {accentWord && (
-          <HighlighterText highlightColor={accentColor} textColor="#090d16" font={font} size={92} tiltDeg={isRight ? -2 : 2}>
-            {accentWord}
-          </HighlighterText>
-        )}
-      </AbsoluteFill>
+      />
 
-      {/* Optional Prop / Evidence Card */}
-      {propImage && (
-        <div
-          style={{
-            position: "absolute",
-            top: 44,
-            left: isRight ? "44%" : undefined,
-            right: !isRight ? "44%" : undefined,
-            transform: `rotate(${isRight ? -6 : 6}deg)`,
-            zIndex: 6,
-            filter: "drop-shadow(0 18px 34px rgba(0,0,0,0.8))",
-          }}
-        >
-          <Img
-            src={propImage}
-            style={{
-              width: 240,
-              height: 180,
-              objectFit: "contain",
-              borderRadius: 16,
-              border: `4px solid ${accentColor}`,
-              background: "#0f172a",
-            }}
-          />
-        </div>
-      )}
+      {/* 4. Top-corner soft cinematic key-light flare */}
+      <LightLeakOverlay
+        color={`${effectiveRim}38`}
+        secondaryColor="rgba(255,255,255,0.08)"
+        position={isRight ? "top-right" : "top-left"}
+        opacity={0.78}
+      />
 
-      {showArrow && (
-        <div
-          style={{
-            position: "absolute",
-            bottom: 92,
-            left: isRight ? "39%" : undefined,
-            right: !isRight ? "39%" : undefined,
-            zIndex: 7,
-          }}
-        >
-          <AnnotationArrow color={accentColor} width={200} height={108} flipX={!isRight} rotateDeg={isRight ? -10 : 10} />
-        </div>
-      )}
-
-      {/* Creator Cutout Subject (real scale support!) */}
+      {/* 5. Creator Cutout Subject — natural photographic integration (zero white sticker stroke) */}
       <div
         style={{
           position: "absolute",
-          bottom: -14,
+          bottom: -4,
           right: isRight ? 8 : undefined,
           left: !isRight ? 8 : undefined,
-          height: "95%",
-          width: "52%",
+          height: "97%",
+          width: "55%",
           transform: `scale(${safeScale})`,
           transformOrigin: "bottom center",
           display: "flex",
           alignItems: "flex-end",
           justifyContent: "center",
           zIndex: 4,
+          pointerEvents: "none",
         }}
       >
-        <CutoutSubject
+        <Img
           src={subjectImage}
-          outlineColor="#ffffff"
-          outlineSize={5}
-          rimGlowColor={rimColor}
-          rimGlowBlur={32}
-          style={{ maxHeight: "100%", maxWidth: "100%" }}
+          style={{
+            maxHeight: "100%",
+            maxWidth: "100%",
+            objectFit: "contain",
+            objectPosition: "center bottom",
+            display: "block",
+            filter: `contrast(1.06) saturate(1.04) brightness(0.95) drop-shadow(${isRight ? "-16px" : "16px"} 22px 34px rgba(0,0,0,0.84)) drop-shadow(0 0 24px ${effectiveRim}42)`,
+          }}
         />
       </div>
 
-      <FilmGrainOverlay opacity={0.07} />
+      {/* 6. Soft bottom vignette to ground torso/shoulders naturally into the frame */}
+      <AbsoluteFill
+        data-layout-ignore="true"
+        style={{
+          background:
+            "linear-gradient(180deg, rgba(4,7,13,0.36) 0%, transparent 22%, transparent 72%, rgba(4,7,13,0.84) 100%)",
+          zIndex: 5,
+          pointerEvents: "none",
+        }}
+      />
+
+      {/* 7. Left/Right Editorial Typography + Integrated Prop Card Column */}
+      <div
+        style={{
+          position: "absolute",
+          top: 0,
+          bottom: 0,
+          left: isRight ? 0 : undefined,
+          right: !isRight ? 0 : undefined,
+          width: "54%",
+          padding: "52px 54px 48px 56px",
+          display: "flex",
+          flexDirection: "column",
+          justifyContent: "center",
+          alignItems: isRight ? "flex-start" : "flex-end",
+          gap: 18,
+          zIndex: 7,
+        }}
+      >
+        {subBadge && (
+          <div
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 10,
+              padding: "8px 18px",
+              borderRadius: 999,
+              background: "rgba(9,14,24,0.82)",
+              border: `2px solid ${accentColor}cc`,
+              boxShadow: `0 10px 26px rgba(0,0,0,0.5), 0 0 18px ${accentColor}30`,
+            }}
+          >
+            <span
+              style={{
+                width: 10,
+                height: 10,
+                borderRadius: 999,
+                background: accentColor,
+                boxShadow: `0 0 10px ${accentColor}`,
+              }}
+            />
+            <span
+              style={{
+                fontFamily: cleanFont,
+                fontSize: 21,
+                fontWeight: 800,
+                letterSpacing: "0.14em",
+                textTransform: "uppercase",
+                color: "#f8fafc",
+                lineHeight: 1,
+              }}
+            >
+              {subBadge}
+            </span>
+          </div>
+        )}
+
+        {/* Massive clean studio display headline (sculptural metallic white + deep drop shadow) */}
+        <div
+          style={{
+            filter: "drop-shadow(0 6px 0 rgba(0,0,0,0.82)) drop-shadow(0 18px 34px rgba(0,0,0,0.85))",
+            maxWidth: "100%",
+          }}
+        >
+          <div
+            style={{
+              fontFamily: displayFont,
+              fontSize: computedHeadlineSize,
+              fontWeight: 900,
+              lineHeight: 0.89,
+              letterSpacing: "-0.015em",
+              textTransform: "uppercase",
+              textAlign: isRight ? "left" : "right",
+              background: "linear-gradient(180deg, #ffffff 0%, #ffffff 58%, #d7e2f0 100%)",
+              WebkitBackgroundClip: "text",
+              WebkitTextFillColor: "transparent",
+              wordBreak: "break-word",
+            }}
+          >
+            {cleanHeadline}
+          </div>
+        </div>
+
+        {/* Accent power highlight OR sleek brand power bar */}
+        {accentWord ? (
+          <div
+            style={{
+              display: "inline-block",
+              padding: "8px 24px 10px 24px",
+              background: accentColor,
+              color: pillTextColor,
+              fontFamily: displayFont,
+              fontSize: Math.min(88, Math.round(computedHeadlineSize * 0.72)),
+              fontWeight: 900,
+              lineHeight: 1,
+              letterSpacing: "0.01em",
+              textTransform: "uppercase",
+              transform: `rotate(${isRight ? -1.8 : 1.8}deg)`,
+              borderRadius: 10,
+              boxShadow: `0 14px 32px rgba(0,0,0,0.62), 0 0 28px ${accentColor}45`,
+            }}
+          >
+            {accentWord}
+          </div>
+        ) : (
+          <div style={{ display: "flex", alignItems: "center", gap: 10, flexDirection: isRight ? "row" : "row-reverse" }}>
+            <div
+              style={{
+                width: 164,
+                height: 10,
+                borderRadius: 999,
+                background: `linear-gradient(90deg, ${accentColor} 0%, ${accentColor}99 100%)`,
+                boxShadow: `0 0 24px ${accentColor}88`,
+              }}
+            />
+            <div
+              style={{
+                width: 10,
+                height: 10,
+                borderRadius: 999,
+                background: "#ffffff",
+                boxShadow: `0 0 14px ${accentColor}`,
+              }}
+            />
+          </div>
+        )}
+
+        {subtitle && (
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 12,
+              flexDirection: isRight ? "row" : "row-reverse",
+              maxWidth: "94%",
+            }}
+          >
+            <div
+              style={{
+                width: 5,
+                height: 30,
+                borderRadius: 99,
+                background: accentColor,
+                flexShrink: 0,
+              }}
+            />
+            <span
+              style={{
+                fontFamily: cleanFont,
+                fontSize: 27,
+                fontWeight: 700,
+                color: "#e2e8f0",
+                lineHeight: 1.2,
+                textAlign: isRight ? "left" : "right",
+                textShadow: "0 4px 14px rgba(0,0,0,0.85)",
+              }}
+            >
+              {subtitle}
+            </span>
+          </div>
+        )}
+
+        {/* Integrated Evidence / Prop Card cleanly placed in text column (never colliding with head) */}
+        {propImage && (
+          <div
+            style={{
+              position: "relative",
+              marginTop: 12,
+              transform: `rotate(${isRight ? -2.2 : 2.2}deg)`,
+              borderRadius: 20,
+              padding: isPropLogo ? 20 : 0,
+              width: isPropLogo ? 210 : 316,
+              height: isPropLogo ? 156 : 198,
+              background: isPropLogo
+                ? "linear-gradient(145deg, rgba(15,23,42,0.88) 0%, rgba(7,11,20,0.96) 100%)"
+                : "#0b1120",
+              border: "3px solid rgba(255,255,255,0.88)",
+              boxShadow: `0 24px 52px rgba(0,0,0,0.82), 0 0 0 3px ${accentColor}55, 0 0 36px ${accentColor}38`,
+              overflow: "hidden",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+          >
+            <Img
+              src={propImage}
+              style={{
+                width: "100%",
+                height: "100%",
+                objectFit: isPropLogo ? "contain" : "cover",
+                objectPosition: "center center",
+                display: "block",
+                filter: isPropLogo ? "drop-shadow(0 6px 14px rgba(0,0,0,0.55))" : "contrast(1.08) saturate(1.08)",
+              }}
+            />
+            {/* Subtle top glass specular highlight */}
+            <div
+              data-layout-ignore="true"
+              style={{
+                position: "absolute",
+                inset: 0,
+                background:
+                  "linear-gradient(135deg, rgba(255,255,255,0.20) 0%, transparent 38%, rgba(0,0,0,0.16) 100%)",
+                pointerEvents: "none",
+              }}
+            />
+          </div>
+        )}
+      </div>
+
+      {/* 8. Hand-crafted Tapered YouTube Studio Arrow connecting Prop Card -> Subject */}
+      {shouldRenderArrow && (
+        <svg
+          data-layout-ignore="true"
+          width="240"
+          height="135"
+          viewBox="0 0 240 135"
+          fill="none"
+          style={{
+            position: "absolute",
+            bottom: 146,
+            left: isRight ? 386 : undefined,
+            right: !isRight ? 386 : undefined,
+            transform: isRight ? "none" : "scaleX(-1)",
+            zIndex: 8,
+            filter: `drop-shadow(0 10px 18px rgba(0,0,0,0.82)) drop-shadow(0 0 14px ${accentColor}60)`,
+            pointerEvents: "none",
+          }}
+        >
+          {/* Unified seamless tapered curved arrow */}
+          <path
+            d="M 10 105 C 68 110, 134 90, 184 44 L 194 64 L 218 18 L 166 25 L 176 36 C 126 74, 68 94, 12 96 Z"
+            fill={accentColor}
+            stroke="rgba(255,255,255,0.72)"
+            strokeWidth="2"
+            strokeLinejoin="round"
+          />
+        </svg>
+      )}
+
+      <FilmGrainOverlay opacity={0.055} />
     </AbsoluteFill>
   );
 };
