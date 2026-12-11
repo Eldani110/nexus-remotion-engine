@@ -5,6 +5,11 @@ import sharp from "sharp";
 import { renderStill, selectComposition } from "@remotion/renderer";
 import { removeBackground } from "@imgly/background-removal-node";
 import { upscaleImageBufferWaifu2x } from "./upscaleImageService";
+import {
+  auditCompositionLayoutGeometry,
+  type CanvasRect,
+  type FrameLayoutAuditResult,
+} from "./layoutAuditService";
 
 export interface DesignPresetDefinition {
   id: string;
@@ -239,7 +244,7 @@ export async function auditDesignImage(params: {
   let portraitBalanceRatio: number | undefined;
   if (tsxSourcePath && fs.existsSync(tsxSourcePath)) {
     const src = fs.readFileSync(tsxSourcePath, "utf8");
-    const usesStudioKit = /(?:BrandHistoryBanner|RivalryDualPortrait|PodcastHeroQuote|DocumentaryPoster|CreatorReaction|EditorialCollage|SplitCompare|BrutalStat|ProductShowcase3D|PhotoBackdrop|MultiColumnBackdrop|MultiSubjectRow|GrungeBrushBanner|AutoFitText)/.test(src);
+    const usesStudioKit = /(?:BrandHistoryBanner|RivalryDualPortrait|PodcastHeroQuote|DocumentaryPoster|CreatorReaction|EditorialCollage|SplitCompare|BrutalStat|ProductShowcase3D|PhotoBackdrop|MultiColumnBackdrop|StudioStageBackdrop|MultiSubjectRow|GrungeBrushBanner|AutoFitText|CutoutSubject|TornPaperPhoto|ImpactText|HighlighterText|FramedPhoto|EditorialHighlightCard|DocumentStampCard|HeroMetricCard|ProcessFlowStrip|SplitCompareStage|CalloutStage|EditorialPhotoPin|VectorShowcase|SafeCanvas|FitText)/.test(src);
 
     if (/\b(?:WebkitMaskImage|maskImage)\s*:/i.test(src)) {
       score -= 25;
@@ -286,6 +291,56 @@ export async function auditDesignImage(params: {
                 message: `⛔ CRITERIO DE CALIDAD VIOLADO — Persona sin hombros visibles en "${fname}" (cabeza ${m.headHeightPct}%, hombros ${m.shouldersHeightPct}%, expansión ${m.shoulderExpansion}x, base ${m.bottomWidthRatio}x). Las imágenes ampliadas al rostro NUNCA deben verse sin hombros.`,
                 fix: "REGLA OBLIGATORIA: Toda imagen donde aparezca una persona (especialmente ampliada al rostro o en primer plano) DEBE mostrar sus hombros visibles (plano busto/pecho). Reemplaza esta foto por un retrato con hombros completos visibles y vuelve a componer/renderizar.",
               });
+            }
+
+            // Side-edge guillotine shoulder cut detector:
+            // Detect whether this cutout's EXPOSED inner shoulder edge (facing the center of the canvas)
+            // has a razor-straight vertical crop from the original source photo!
+            if (isPersonCandidate && !m.hasCleanShoulderEdges) {
+              const escapedFname = fname.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+              const encodedFname = encodeURIComponent(fname).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+              const namePat = `(?:${escapedFname}|${encodedFname})`;
+              const isLeftProp = new RegExp(`leftSubjectImage\\s*=\\s*["'\`][^"'\`]*${namePat}`, "i").test(src);
+              const isRightProp = new RegExp(`rightSubjectImage\\s*=\\s*["'\`][^"'\`]*${namePat}`, "i").test(src);
+              const isSubjectProp = new RegExp(`subjectImage\\s*=\\s*["'\`][^"'\`]*${namePat}`, "i").test(src);
+
+              let placement: "left" | "right" | "center" = "center";
+              if (isLeftProp && !isRightProp) {
+                placement = "left";
+              } else if (isRightProp && !isLeftProp) {
+                placement = "right";
+              } else if (isSubjectProp) {
+                if (/<BrandHistoryBanner\b/.test(src) || /subjectSide\s*=\s*["']left["']/.test(src)) {
+                  placement = "left";
+                } else if (/subjectSide\s*=\s*["']center["']/.test(src)) {
+                  placement = "center";
+                } else if (/<(?:DocumentaryPoster|CreatorReaction|BrutalStat)\b/.test(src) || /subjectSide\s*=\s*["']right["']/.test(src)) {
+                  placement = "right";
+                }
+              }
+
+              const bothSidesClipped = m.isLeftShoulderClipped && m.isRightShoulderClipped;
+              const innerEdgeClipped =
+                (placement === "left" && m.isRightShoulderClipped) ||
+                (placement === "right" && m.isLeftShoulderClipped) ||
+                (placement === "center" && (m.isLeftShoulderClipped || m.isRightShoulderClipped));
+
+              if (innerEdgeClipped || bothSidesClipped) {
+                const sideDesc = bothSidesClipped
+                  ? `AMBOS lados (izq ${m.leftEdgeClippedPct}%, der ${m.rightEdgeClippedPct}%)`
+                  : placement === "left"
+                    ? `borde DERECHO expuesto al centro (${m.rightEdgeClippedPct}% de altura en corte vertical recto)`
+                    : placement === "right"
+                      ? `borde IZQUIERDO expuesto al centro (${m.leftEdgeClippedPct}% de altura en corte vertical recto)`
+                      : `borde ${m.isLeftShoulderClipped ? `IZQUIERDO (${m.leftEdgeClippedPct}%)` : `DERECHO (${m.rightEdgeClippedPct}%)`}`;
+                score -= 32;
+                issues.push({
+                  code: "PORTRAIT_CLIPPED_SHOULDER_EDGE",
+                  severity: "error",
+                  message: `⛔ CRITERIO DE CALIDAD VIOLADO — Hombro cortado en línea recta (guillotina lateral) en "${fname}" [${placement.toUpperCase()}]: ${sideDesc}. La foto original ya venía recortada por el hombro y al colocarla en el lienzo se ve un corte vertical artificial flotando.`,
+                  fix: `REGLA OBLIGATORIA: Descarta "${fname}" y busca una fotografía con plano más abierto donde AMBOS hombros estén completos y redondeados dentro del encuadre (sin tocar los bordes izquierdo/derecho de la foto original), o intercambia la posición solo si el lado limpio mira hacia el centro.`,
+                });
+              }
             }
 
             if (m.isLikelyPortrait) {
@@ -367,13 +422,13 @@ export async function auditDesignImage(params: {
       }
     }
 
-    if (!/<Img\b/i.test(src) && !usesStudioKit) {
+    if (isThumbnail && !/<Img\b/i.test(src) && !usesStudioKit) {
       score -= 30;
       issues.push({
         code: "NO_REAL_PHOTOS",
         severity: "error",
-        message: "La composición no incluye ninguna fotografía real (<Img />).",
-        fix: "Descarga fotos reales de alta resolución con 'search_web_images'/'download_web_image' o 'select_stock' antes de componer.",
+        message: "La miniatura no incluye ninguna fotografía real (<Img />) ni componentes de estudio.",
+        fix: "Descarga fotos reales de alta resolución con 'search_web_images'/'download_web_image' o 'search_ai_backgrounds' antes de componer.",
       });
     }
   }
@@ -398,6 +453,111 @@ export async function auditDesignImage(params: {
   };
 }
 
+/**
+ * Renders a universal Chromium DOM X-Ray Blueprint QA Sheet for ANY free TSX graphic design
+ * (YouTube thumbnail, Instagram post/carousel, vertical infographic, flyer, Twitter card).
+ * Stamps top telemetry HUD, Rule-of-Thirds grid, YouTube 14:25 corner (for thumbnails),
+ * RED/AMBER boxes directly around real Chromium DOM collisions/overflows/clipped text,
+ * and a bottom defect banner so the agent sees exact spatial geometry with zero blind spots.
+ */
+async function buildFreeDesignXRaySheet(params: {
+  imagePath: string;
+  outPath: string;
+  compositionId: string;
+  canvasW: number;
+  canvasH: number;
+  isThumbnail: boolean;
+  audit: DesignAuditReport;
+  domAudit?: FrameLayoutAuditResult;
+}): Promise<{ base64: string; width: number; height: number }> {
+  const { imagePath, outPath, compositionId, canvasW, canvasH, isThumbnail, audit, domAudit } = params;
+  const maxRenderW = 1080;
+  const maxRenderH = 1440;
+  const scale = Math.min(1, maxRenderW / Math.max(1, canvasW), maxRenderH / Math.max(1, canvasH));
+  const W = Math.max(360, Math.round(canvasW * scale));
+  const H = Math.max(240, Math.round(canvasH * scale));
+  const hudH = 42;
+  const totalH = H + hudH;
+
+  const baseImg = await sharp(imagePath).resize(W, H, { fit: "fill" }).png().toBuffer();
+
+  const passColor = audit.pass ? "#22c55e" : "#ef4444";
+  const passLabel = audit.pass ? "PASS" : "FAIL — CORREGIR";
+  const missingShoulders = audit.issues.some((i) => i.code === "PORTRAIT_MISSING_SHOULDERS" || i.code === "PORTRAIT_OVERZOOM_CUTS_SHOULDERS");
+  const clippedShoulder = audit.issues.some((i) => i.code === "PORTRAIT_CLIPPED_SHOULDER_EDGE");
+  const shoulderTag = missingShoulders
+    ? "SIN HOMBROS"
+    : clippedShoulder
+      ? "HOMBRO CORTADO"
+      : "HOMBROS:OK";
+  const domErrs = domAudit ? domAudit.errorCount : 0;
+  const domWarns = domAudit ? domAudit.warningCount : 0;
+  const hudText = `X-RAY DOM QA [${compositionId}] · ${passLabel} · SCORE ${audit.score}/100 · ${shoulderTag} · DOM:${domErrs}E/${domWarns}W · DARK ${audit.metrics.darkPixelPct}%`;
+
+  const domBoxesSvg = (domAudit?.highlightBoxes || [])
+    .slice(0, 10)
+    .map((hb) => {
+      const rx = Math.max(0, Math.round(hb.x * scale));
+      const ry = Math.max(0, Math.round(hb.y * scale));
+      const rw = Math.max(6, Math.min(W - rx, Math.round(hb.w * scale)));
+      const rh = Math.max(6, Math.min(H - ry, Math.round(hb.h * scale)));
+      const stroke = hb.severity === "error" ? "#ef4444" : "#f59e0b";
+      const fill = hb.severity === "error" ? "rgba(239,68,68,0.18)" : "rgba(245,158,11,0.14)";
+      return `<rect x="${rx}" y="${ry}" width="${rw}" height="${rh}" fill="${fill}" stroke="${stroke}" stroke-width="3" stroke-dasharray="8 4"/>`;
+    })
+    .join("\n");
+
+  const ytTimerSvg = isThumbnail
+    ? `<rect x="${W - Math.round(196 * scale)}" y="${H - Math.round(72 * scale)}" width="${Math.round(184 * scale)}" height="${Math.round(60 * scale)}" rx="6" fill="rgba(239,68,68,0.22)" stroke="#ef4444" stroke-width="2.5" stroke-dasharray="6 4"/>
+       <text x="${W - Math.round(104 * scale)}" y="${H - Math.round(37 * scale)}" text-anchor="middle" fill="#fecaca" font-family="DejaVu Sans, Arial, sans-serif" font-size="${Math.max(10, Math.round(13 * scale))}" font-weight="800">YT 14:25</text>`
+    : "";
+
+  const issueBanner =
+    audit.issues.length > 0
+      ? `<rect x="0" y="${H - 34}" width="${W}" height="34" fill="rgba(185,28,28,0.92)"/>
+         <text x="14" y="${H - 12}" fill="#ffffff" font-family="DejaVu Sans, Arial, sans-serif" font-size="12" font-weight="700">⚠ ${audit.issues.map((i) => `[${i.code}] ${i.message}`).join(" | ").slice(0, 140).replace(/[<>&]/g, "")}</text>`
+      : "";
+
+  const safeMarginX = Math.round(W * 0.04);
+  const safeMarginY = Math.round(H * 0.04);
+
+  const overlaySvg = Buffer.from(
+    `<svg width="${W}" height="${totalH}" xmlns="http://www.w3.org/2000/svg">
+      <rect x="0" y="0" width="${W}" height="${hudH}" fill="#0b1120"/>
+      <rect x="0" y="0" width="9" height="${hudH}" fill="${passColor}"/>
+      <text x="20" y="27" fill="#f8fafc" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" font-weight="800">${hudText.replace(/[<>&]/g, "")}</text>
+      <g transform="translate(0, ${hudH})">
+        <line x1="${Math.round(W / 3)}" y1="0" x2="${Math.round(W / 3)}" y2="${H}" stroke="#ffffff" stroke-width="1" stroke-dasharray="4 6" opacity="0.28"/>
+        <line x1="${Math.round((W * 2) / 3)}" y1="0" x2="${Math.round((W * 2) / 3)}" y2="${H}" stroke="#ffffff" stroke-width="1" stroke-dasharray="4 6" opacity="0.28"/>
+        <line x1="0" y1="${Math.round(H / 3)}" x2="${W}" y2="${Math.round(H / 3)}" stroke="#ffffff" stroke-width="1" stroke-dasharray="4 6" opacity="0.26"/>
+        <line x1="0" y1="${Math.round((H * 2) / 3)}" x2="${W}" y2="${Math.round((H * 2) / 3)}" stroke="#ffffff" stroke-width="1" stroke-dasharray="4 6" opacity="0.26"/>
+        <rect x="${safeMarginX}" y="${safeMarginY}" width="${W - safeMarginX * 2}" height="${H - safeMarginY * 2}" fill="none" stroke="#22d3ee" stroke-width="1.5" stroke-dasharray="8 6" opacity="0.55"/>
+        ${domBoxesSvg}
+        ${ytTimerSvg}
+        ${issueBanner}
+      </g>
+    </svg>`,
+  );
+
+  const overlayBuf = await sharp(overlaySvg).resize(W, totalH, { fit: "fill" }).png().toBuffer();
+
+  await sharp({
+    create: { width: W, height: totalH, channels: 4, background: { r: 11, g: 17, b: 32, alpha: 1 } },
+  })
+    .composite([
+      { input: baseImg, left: 0, top: hudH },
+      { input: overlayBuf, left: 0, top: 0 },
+    ])
+    .jpeg({ quality: 86, mozjpeg: true })
+    .toFile(outPath);
+
+  return {
+    base64: `data:image/jpeg;base64,${fs.readFileSync(outPath).toString("base64")}`,
+    width: W,
+    height: totalH,
+  };
+}
+
 export async function renderGraphicDesign(params: {
   serveUrl: string;
   compositionId: string;
@@ -411,6 +571,8 @@ export async function renderGraphicDesign(params: {
   preset?: string;
   thumbnailLegibilityCheck?: boolean;
   returnBase64?: boolean;
+  runDomAudit?: boolean;
+  includeXRaySheet?: boolean;
   designsDir: string;
   baseUrl: string;
 }) {
@@ -515,6 +677,130 @@ export async function renderGraphicDesign(params: {
     isThumbnail: isThumb,
   });
 
+  // Real Chromium 1:1 DOM Geometry Audit for free TSX graphic designs, thumbnails & infographics!
+  // Detects clipped text, colliding text/cards, text running off-canvas, and severe vertical imbalance,
+  // while permitting intentional layered photography (e.g. full-bleed portraits & text-behind-subject).
+  let domFrameAudit: FrameLayoutAuditResult | undefined;
+  let domHighlightBoxes: Array<CanvasRect & { severity: "error" | "warning" }> = [];
+  if (params.runDomAudit !== false) {
+    try {
+      const layoutSummary = await auditCompositionLayoutGeometry({
+        composition,
+        serveUrl,
+        inputProps,
+        frames: [clampedFrame],
+        safeZonePreset: "editorial_clean",
+        maxFrames: 1,
+      });
+      domFrameAudit = layoutSummary.byFrame[clampedFrame];
+      if (domFrameAudit) {
+        const filteredBoxes: Array<CanvasRect & { severity: "error" | "warning" }> = [];
+        const filteredDefects: typeof domFrameAudit.defects = [];
+        for (const d of domFrameAudit.defects) {
+          // Skip video-platform Safe Zone warnings on static graphic designs (thumbnails have YT 14:25 check instead)
+          if (d.type === "safe_zone_violation") continue;
+          // Intentional full-bleed portrait/photo <Img> bleeding off canvas edge is normal in studio thumbnails!
+          const mentionsPureMedia = /\b(?:img|svg|imagen|foto)\b/i.test(d.message) && !/"[^"]{2,}"/.test(d.message);
+          if (d.type === "canvas_overflow" && mentionsPureMedia) continue;
+
+          if (d.type === "text_clipping") {
+            filteredDefects.push(d);
+            designAudit.score = Math.max(0, designAudit.score - 24);
+            designAudit.issues.push({
+              code: "DOM_TEXT_CLIPPING",
+              severity: "error",
+              message: `Texto recortado en Chromium: ${d.message}`,
+              fix: d.fixHint || "Usa <FitText> o reduce fontSize / amplía el contenedor sin overflow: hidden.",
+            });
+            if (d.box) filteredBoxes.push({ ...d.box, severity: "error" });
+          } else if (d.type === "canvas_overflow") {
+            filteredDefects.push(d);
+            designAudit.score = Math.max(0, designAudit.score - 22);
+            designAudit.issues.push({
+              code: "DOM_CANVAS_OVERFLOW",
+              severity: "error",
+              message: `Elemento desbordado fuera del lienzo: ${d.message}`,
+              fix: d.fixHint || "Ajusta posición/padding o envuelve en <SafeCanvas> para que ningún texto o tarjeta se salga del borde.",
+            });
+            if (d.box) filteredBoxes.push({ ...d.box, severity: "error" });
+          } else if (d.type === "element_overlap") {
+            // Two text elements colliding is ALWAYS an error; text overlapping a background photo/cutout is a visual warning (could be intentional text-behind-subject depth!)
+            const textOnPhotoOnly = /<img\b|imagen\s*\(/i.test(d.message) && !/se solapa con\s+"/.test(d.message);
+            const sev: "error" | "warning" = textOnPhotoOnly ? "warning" : d.severity;
+            filteredDefects.push({ ...d, severity: sev });
+            designAudit.score = Math.max(0, designAudit.score - (sev === "error" ? 20 : 6));
+            designAudit.issues.push({
+              code: "DOM_ELEMENT_OVERLAP",
+              severity: sev,
+              message: d.message,
+              fix: d.fixHint || "Separa ambos bloques con flexbox (<SafeStack>/<SafeRow> + gap) o ajusta sus carriles.",
+            });
+            if (d.box) filteredBoxes.push({ ...d.box, severity: sev });
+            if (d.secondBox) filteredBoxes.push({ ...d.secondBox, severity: sev });
+          } else if (d.type === "vertical_imbalance") {
+            filteredDefects.push(d);
+            designAudit.score = Math.max(0, designAudit.score - 8);
+            designAudit.issues.push({
+              code: "DOM_VERTICAL_IMBALANCE",
+              severity: "warning",
+              message: d.message,
+              fix: d.fixHint,
+            });
+            if (d.box) filteredBoxes.push({ ...d.box, severity: "warning" });
+          }
+        }
+        domHighlightBoxes = filteredBoxes.slice(0, 10);
+        const domErrCnt = filteredDefects.filter((d) => d.severity === "error").length;
+        const domWarnCnt = filteredDefects.filter((d) => d.severity === "warning").length;
+        domFrameAudit = {
+          ...domFrameAudit,
+          defects: filteredDefects,
+          errorCount: domErrCnt,
+          warningCount: domWarnCnt,
+          passed: domErrCnt === 0,
+          highlightBoxes: domHighlightBoxes,
+        };
+        const hasHardErr = designAudit.issues.some((i) => i.severity === "error");
+        designAudit.pass = designAudit.score >= 75 && !hasHardErr;
+      }
+    } catch {
+      // Non-fatal: keep pixel & silhouette audit intact
+    }
+  }
+
+  let xRayUrl: string | undefined;
+  if (params.includeXRaySheet !== false) {
+    try {
+      const xrayName = `${stem}_dom_xray_${Date.now()}.jpg`;
+      const xrayPath = path.join(designsDir, xrayName);
+      const xrayRes = await buildFreeDesignXRaySheet({
+        imagePath: outputPath,
+        outPath: xrayPath,
+        compositionId,
+        canvasW: composition.width,
+        canvasH: composition.height,
+        isThumbnail: isThumb,
+        audit: designAudit,
+        domAudit: domFrameAudit
+          ? { ...domFrameAudit, highlightBoxes: domHighlightBoxes }
+          : undefined,
+      });
+      xRayUrl = `${baseUrl}/media/designs/${encodeURIComponent(xrayName)}`;
+      if (returnBase64) {
+        stills.push({
+          label: `Diseño gráfico — Rayos X DOM de Director de Arte ("${compositionId}" · ${designAudit.score}/100 · ${designAudit.pass ? "PASS" : "CORREGIR"})`,
+          compositionId,
+          frame: clampedFrame,
+          width: xrayRes.width,
+          height: xrayRes.height,
+          imageFormat: "jpeg",
+          downloadUrl: xRayUrl,
+          base64: xrayRes.base64,
+        });
+      }
+    } catch {}
+  }
+
   return {
     ok: true,
     kind: "graphic_design",
@@ -529,8 +815,21 @@ export async function renderGraphicDesign(params: {
     downloadUrl,
     url: downloadUrl,
     legibilityCheckUrl,
+    xRayUrl,
     studioUrl: `${baseUrl}/studio/${encodeURIComponent(compositionId)}`,
     designAudit,
+    layoutAudit: domFrameAudit
+      ? {
+          passed: domFrameAudit.errorCount === 0,
+          errorCount: domFrameAudit.errorCount,
+          warningCount: domFrameAudit.warningCount,
+          foregroundCount: domFrameAudit.foregroundCount,
+          contentBounds: domFrameAudit.contentBounds,
+          highlightBoxes: domHighlightBoxes,
+          defects: domFrameAudit.defects,
+        }
+      : undefined,
+    howToRefine: `Para pulir quirúrgicamente cualquier detalle visual (tipografía, iluminación, capas, encuadre, colores o reemplazo de foto) edita el TSX de '${compositionId}' con 'patch_composition' y vuelve a renderizar con 'render_design' (~2s).`,
     stills,
   };
 }
@@ -1208,6 +1507,18 @@ export interface PortraitSilhouetteMetrics {
   hasVisibleShoulders: boolean;
   /** True when the silhouette looks like a cropped floating head/face without shoulders */
   isFloatingHeadNoShoulders: boolean;
+  /** Longest contiguous opaque vertical run along the left PNG edge (x=0..2) as % of height (>=9% = flat guillotine shoulder cut) */
+  leftEdgeClippedPct: number;
+  /** Longest contiguous opaque vertical run along the right PNG edge (x=w-3..w-1) as % of height (>=9% = flat guillotine shoulder cut) */
+  rightEdgeClippedPct: number;
+  /** True when the left shoulder/torso is chopped off by a straight vertical border in the source photo */
+  isLeftShoulderClipped: boolean;
+  /** True when the right shoulder/torso is chopped off by a straight vertical border in the source photo */
+  isRightShoulderClipped: boolean;
+  /** Which sides have a flat vertical guillotine shoulder crop */
+  clippedShoulderSides: Array<"left" | "right">;
+  /** True when neither left nor right shoulder has a flat guillotine border cut */
+  hasCleanShoulderEdges: boolean;
 }
 
 /**
@@ -1365,6 +1676,45 @@ export async function analyzeCutoutSilhouette(input: Buffer | string): Promise<P
       (hasHeadLikeOvalShape && (shoulderExpansion < 1.22 || bottomWidthRatio < 1.06))
     );
 
+  // Side-edge guillotine shoulder-cut detection:
+  // A natural uncropped portrait has rounded shoulders that fall inside the PNG frame (0..5% edge touch).
+  // A tightly cropped photo where the camera frame sliced off a shoulder creates a flat vertical opaque wall
+  // hugging x=0..2 or x=w-3..w-1 for >= 9% of the image height!
+  let leftMaxRun = 0;
+  let curLeftRun = 0;
+  let rightMaxRun = 0;
+  let curRightRun = 0;
+  const edgeProbeX = Math.min(2, Math.max(0, w - 1));
+  for (let y = 0; y < h; y++) {
+    const rowOff = y * w;
+    let isLeftOpaque = false;
+    let isRightOpaque = false;
+    for (let dx = 0; dx <= edgeProbeX; dx++) {
+      if (data[rowOff + dx] > 80) isLeftOpaque = true;
+      if (data[rowOff + (w - 1 - dx)] > 80) isRightOpaque = true;
+    }
+    if (isLeftOpaque) {
+      curLeftRun++;
+      if (curLeftRun > leftMaxRun) leftMaxRun = curLeftRun;
+    } else {
+      curLeftRun = 0;
+    }
+    if (isRightOpaque) {
+      curRightRun++;
+      if (curRightRun > rightMaxRun) rightMaxRun = curRightRun;
+    } else {
+      curRightRun = 0;
+    }
+  }
+  const leftEdgeClippedPct = Number(((leftMaxRun / Math.max(1, h)) * 100).toFixed(1));
+  const rightEdgeClippedPct = Number(((rightMaxRun / Math.max(1, h)) * 100).toFixed(1));
+  const isLeftShoulderClipped = leftEdgeClippedPct >= 9;
+  const isRightShoulderClipped = rightEdgeClippedPct >= 9;
+  const clippedShoulderSides: Array<"left" | "right"> = [];
+  if (isLeftShoulderClipped) clippedShoulderSides.push("left");
+  if (isRightShoulderClipped) clippedShoulderSides.push("right");
+  const hasCleanShoulderEdges = !isLeftShoulderClipped && !isRightShoulderClipped;
+
   return {
     width: w,
     height: h,
@@ -1383,6 +1733,12 @@ export async function analyzeCutoutSilhouette(input: Buffer | string): Promise<P
     bottomWidthRatio,
     hasVisibleShoulders,
     isFloatingHeadNoShoulders,
+    leftEdgeClippedPct,
+    rightEdgeClippedPct,
+    isLeftShoulderClipped,
+    isRightShoulderClipped,
+    clippedShoulderSides,
+    hasCleanShoulderEdges,
   };
 }
 
@@ -1518,13 +1874,21 @@ export async function enhanceSubjectPhoto(params: {
       : 1;
   const shoulderQualityPass = !(
     finalMetrics.isFloatingHeadNoShoulders ||
-    (finalMetrics.isLikelyPortrait && !finalMetrics.hasVisibleShoulders)
+    (finalMetrics.isLikelyPortrait && !finalMetrics.hasVisibleShoulders) ||
+    (finalMetrics.isLikelyPortrait && finalMetrics.isLeftShoulderClipped && finalMetrics.isRightShoulderClipped)
   );
+  const clippedSidesLabel = finalMetrics.clippedShoulderSides
+    .map((s) => (s === "left" ? `IZQUIERDO (${finalMetrics.leftEdgeClippedPct}%)` : `DERECHO (${finalMetrics.rightEdgeClippedPct}%)`))
+    .join(" y ");
   const proportionWarning = !shoulderQualityPass
-    ? `⛔ CRITERIO DE CALIDAD VIOLADO — PERSONA SIN HOMBROS VISIBLES (cabeza ${finalMetrics.headHeightPct}%, hombros ${finalMetrics.shouldersHeightPct}%, expansión ${finalMetrics.shoulderExpansion}x). REGLA OBLIGATORIA: Nunca uses una imagen ampliada al rostro donde la persona quede sin hombros (cabeza flotante). Descarta esta foto y elige otra con plano busto/hombros completos visibles.`
-    : finalMetrics.isLikelyPortrait && finalMetrics.headHeightPct > 62
-      ? `⚠️ Primer plano cerrado (cabeza ${finalMetrics.headHeightPct}%, hombros ${finalMetrics.shouldersHeightPct}%). Asegúrate de que los hombros sigan completamente visibles en el encuadre final (en miniatura dual usa scale=${recommendedScaleForDualPortrait}).`
-      : undefined;
+    ? finalMetrics.isLeftShoulderClipped && finalMetrics.isRightShoulderClipped
+      ? `⛔ CRITERIO DE CALIDAD VIOLADO — HOMBROS CORTADOS EN LÍNEA RECTA en AMBOS bordes (${clippedSidesLabel}). La foto original recorta verticalmente los hombros; al colocarla en una miniatura se verá un corte recto artificial flotando. Descarta esta foto y elige un retrato más abierto con hombros completos sin recortar.`
+      : `⛔ CRITERIO DE CALIDAD VIOLADO — PERSONA SIN HOMBROS VISIBLES (cabeza ${finalMetrics.headHeightPct}%, hombros ${finalMetrics.shouldersHeightPct}%, expansión ${finalMetrics.shoulderExpansion}x). REGLA OBLIGATORIA: Nunca uses una imagen ampliada al rostro donde la persona quede sin hombros (cabeza flotante). Descarta esta foto y elige otra con plano busto/hombros completos visibles.`
+    : finalMetrics.isLikelyPortrait && !finalMetrics.hasCleanShoulderEdges
+      ? `⛔ ALERTA DE CORTE LATERAL DE HOMBRO — El borde ${clippedSidesLabel} viene cortado en línea recta desde la foto original. Si colocas a esta persona de modo que ese lado quede mirando hacia el centro del diseño (ej. borde derecho cortado en leftSubject o borde izquierdo cortado en rightSubject), el validador RECHAZARÁ el diseño con PORTRAIT_CLIPPED_SHOULDER_EDGE. Busca una foto con ambos hombros completos redondeados.`
+      : finalMetrics.isLikelyPortrait && finalMetrics.headHeightPct > 62
+        ? `⚠️ Primer plano cerrado (cabeza ${finalMetrics.headHeightPct}%, hombros ${finalMetrics.shouldersHeightPct}%). Asegúrate de que los hombros sigan completamente visibles en el encuadre final (en miniatura dual usa scale=${recommendedScaleForDualPortrait}).`
+        : undefined;
 
   // Gentle Camera Raw / Clarity enhancement (preserves alpha cleanly & avoids halftone moire artifacts!)
   const cFactor = Math.max(0, Math.min(1.2, clarity));
@@ -1662,6 +2026,10 @@ export async function enhanceSubjectPhoto(params: {
       bottomWidthRatio: finalMetrics.bottomWidthRatio,
       hasVisibleShoulders: finalMetrics.hasVisibleShoulders,
       isFloatingHeadNoShoulders: finalMetrics.isFloatingHeadNoShoulders,
+      leftEdgeClippedPct: finalMetrics.leftEdgeClippedPct,
+      rightEdgeClippedPct: finalMetrics.rightEdgeClippedPct,
+      clippedShoulderSides: finalMetrics.clippedShoulderSides,
+      hasCleanShoulderEdges: finalMetrics.hasCleanShoulderEdges,
       shoulderQualityPass,
       eyeLinePct: finalMetrics.eyeLinePct,
       headCenterXPct: finalMetrics.headCenterXPct,

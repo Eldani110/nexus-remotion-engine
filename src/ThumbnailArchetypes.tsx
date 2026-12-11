@@ -15,7 +15,7 @@ import {
 
 /** Subtle real-looking film grain overlay using SVG fractalNoise to unify composite layers. */
 export const FilmGrainOverlay: React.FC<{ opacity?: number }> = ({ opacity = 0.085 }) => (
-  <AbsoluteFill style={{ pointerEvents: "none", opacity, mixBlendMode: "overlay" }}>
+  <AbsoluteFill data-layout-ignore="true" style={{ pointerEvents: "none", opacity, mixBlendMode: "overlay" }}>
     <svg width="100%" height="100%" xmlns="http://www.w3.org/2000/svg">
       <filter id="nexusFilmGrain">
         <feTurbulence type="fractalNoise" baseFrequency="0.82" numOctaves="3" stitchTiles="stitch" />
@@ -48,6 +48,7 @@ export const LightLeakOverlay: React.FC<{
   const origin = posMap[position] || "92% 12%";
   return (
     <AbsoluteFill
+      data-layout-ignore="true"
       style={{
         pointerEvents: "none",
         opacity,
@@ -1105,6 +1106,7 @@ export const GrungeBrushBanner: React.FC<{
     >
       {/* Distressed Dry-Brush SVG Stroke */}
       <svg
+        data-layout-ignore="true"
         width="1280"
         height="148"
         viewBox="0 0 1280 148"
@@ -1391,15 +1393,14 @@ export const RivalryDualPortrait: React.FC<{
       }}
     />
 
-    {/* HUGE Left Protagonist Cutout — REAL Photoshop-style top-anchored zoom (torso bleeds cleanly behind bottomHook!) */}
+    {/* HUGE Left Protagonist Cutout — top-anchored zoom WITHOUT inner horizontal overflow:hidden guillotine! */}
     <div
       style={{
         position: "absolute",
         left: -48 - Math.round(Math.max(0, safeLeftScale - 1) * 60) + leftOffsetX,
         top: leftTop,
-        bottom: bottomHook ? 76 : -10,
+        height: leftImgH,
         width: 540,
-        overflow: "hidden",
         display: "flex",
         alignItems: "flex-start",
         justifyContent: "center",
@@ -1409,7 +1410,7 @@ export const RivalryDualPortrait: React.FC<{
       <Img
         src={leftSubjectImage}
         style={{
-          height: leftImgH,
+          height: "100%",
           width: "auto",
           maxWidth: "none",
           display: "block",
@@ -1418,15 +1419,14 @@ export const RivalryDualPortrait: React.FC<{
       />
     </div>
 
-    {/* HUGE Right Protagonist / Rival Cutout — exact mirrored REAL Photoshop-style zoom! */}
+    {/* HUGE Right Protagonist / Rival Cutout — mirrored top-anchored zoom WITHOUT inner horizontal overflow:hidden guillotine! */}
     <div
       style={{
         position: "absolute",
         right: -48 - Math.round(Math.max(0, safeRightScale - 1) * 60) - rightOffsetX,
         top: rightTop,
-        bottom: bottomHook ? 76 : -10,
+        height: rightImgH,
         width: 540,
-        overflow: "hidden",
         display: "flex",
         alignItems: "flex-start",
         justifyContent: "center",
@@ -1436,7 +1436,7 @@ export const RivalryDualPortrait: React.FC<{
       <Img
         src={rightSubjectImage}
         style={{
-          height: rightImgH,
+          height: "100%",
           width: "auto",
           maxWidth: "none",
           display: "block",

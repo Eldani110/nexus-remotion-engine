@@ -379,7 +379,12 @@ export async function buildDesignXRaySheet(params: {
   const passLabel = audit.pass ? "PASS" : "FAIL — CORREGIR";
   const balText = audit.metrics.portraitBalanceRatio ? `BAL:${audit.metrics.portraitBalanceRatio}x` : "BAL:N/A";
   const missingShoulders = audit.issues.some((i) => i.code === "PORTRAIT_MISSING_SHOULDERS" || i.code === "PORTRAIT_OVERZOOM_CUTS_SHOULDERS");
-  const shoulderTag = missingShoulders ? "⛔ SIN HOMBROS" : "HOMBROS:OK";
+  const clippedShoulder = audit.issues.some((i) => i.code === "PORTRAIT_CLIPPED_SHOULDER_EDGE");
+  const shoulderTag = missingShoulders
+    ? "⛔ SIN HOMBROS"
+    : clippedShoulder
+      ? "⛔ HOMBRO CORTADO"
+      : "HOMBROS:OK";
   const hudText = `X-RAY QA [${template.toUpperCase()}] · ${passLabel} · SCORE ${audit.score}/100 · ${shoulderTag} · ${balText} · DARK ${audit.metrics.darkPixelPct}% · ISSUES: ${audit.issues.length}`;
 
   // Template-specific lane annotations
@@ -1124,11 +1129,11 @@ export default ${id};
       xRayUrl,
       appliedPalette: { accentColor, highlightColor },
       portraitMetrics: {
-        subject: subjRes?.metrics ? { headHeightPct: subjRes.metrics.headHeightPct, shouldersHeightPct: subjRes.metrics.shouldersHeightPct, hasVisibleShoulders: subjRes.metrics.hasVisibleShoulders, eyeLinePct: subjRes.metrics.eyeLinePct, scaleApplied: baseScale } : undefined,
-        left: leftRes?.metrics ? { headHeightPct: leftRes.metrics.headHeightPct, shouldersHeightPct: leftRes.metrics.shouldersHeightPct, hasVisibleShoulders: leftRes.metrics.hasVisibleShoulders, eyeLinePct: leftRes.metrics.eyeLinePct, scaleApplied: leftScale } : undefined,
-        right: rightRes?.metrics ? { headHeightPct: rightRes.metrics.headHeightPct, shouldersHeightPct: rightRes.metrics.shouldersHeightPct, hasVisibleShoulders: rightRes.metrics.hasVisibleShoulders, eyeLinePct: rightRes.metrics.eyeLinePct, scaleApplied: rightScale } : undefined,
+        subject: subjRes?.metrics ? { headHeightPct: subjRes.metrics.headHeightPct, shouldersHeightPct: subjRes.metrics.shouldersHeightPct, hasVisibleShoulders: subjRes.metrics.hasVisibleShoulders, hasCleanShoulderEdges: subjRes.metrics.hasCleanShoulderEdges, leftEdgeClippedPct: subjRes.metrics.leftEdgeClippedPct, rightEdgeClippedPct: subjRes.metrics.rightEdgeClippedPct, eyeLinePct: subjRes.metrics.eyeLinePct, scaleApplied: baseScale } : undefined,
+        left: leftRes?.metrics ? { headHeightPct: leftRes.metrics.headHeightPct, shouldersHeightPct: leftRes.metrics.shouldersHeightPct, hasVisibleShoulders: leftRes.metrics.hasVisibleShoulders, hasCleanShoulderEdges: leftRes.metrics.hasCleanShoulderEdges, leftEdgeClippedPct: leftRes.metrics.leftEdgeClippedPct, rightEdgeClippedPct: leftRes.metrics.rightEdgeClippedPct, eyeLinePct: leftRes.metrics.eyeLinePct, scaleApplied: leftScale } : undefined,
+        right: rightRes?.metrics ? { headHeightPct: rightRes.metrics.headHeightPct, shouldersHeightPct: rightRes.metrics.shouldersHeightPct, hasVisibleShoulders: rightRes.metrics.hasVisibleShoulders, hasCleanShoulderEdges: rightRes.metrics.hasCleanShoulderEdges, leftEdgeClippedPct: rightRes.metrics.leftEdgeClippedPct, rightEdgeClippedPct: rightRes.metrics.rightEdgeClippedPct, eyeLinePct: rightRes.metrics.eyeLinePct, scaleApplied: rightScale } : undefined,
       },
-      howToRefine: `Para ajustar sin tocar CSS llama 'refine_design' con { "designId": "${id}", ... } (ej. swapSubjects: true, template: "rivalry_dual", backgroundBrightness: "brighter", accentColor: "#FFFC00", headline: "..." ).`,
+      howToRefine: `Puedes hacer ajustes rápidos con 'refine_design' ({ "designId": "${id}", ... }) O editar directamente el TSX libre de '${id}' con 'patch_composition' + 'render_design' para libertad creativa total (capas personalizadas, iluminación, collages, flechas, tipografía a medida).`,
     };
   }
 
@@ -1140,6 +1145,8 @@ export default ${id};
     preset: "youtube_thumbnail",
     thumbnailLegibilityCheck: true,
     returnBase64: true,
+    runDomAudit: true,
+    includeXRaySheet: false,
     designsDir,
     baseUrl,
   });
@@ -1175,11 +1182,11 @@ export default ${id};
     xRayUrl,
     appliedPalette: { accentColor, highlightColor },
     portraitMetrics: {
-      subject: subjRes?.metrics ? { headHeightPct: subjRes.metrics.headHeightPct, shouldersHeightPct: subjRes.metrics.shouldersHeightPct, hasVisibleShoulders: subjRes.metrics.hasVisibleShoulders, eyeLinePct: subjRes.metrics.eyeLinePct, scaleApplied: baseScale } : undefined,
-      left: leftRes?.metrics ? { headHeightPct: leftRes.metrics.headHeightPct, shouldersHeightPct: leftRes.metrics.shouldersHeightPct, hasVisibleShoulders: leftRes.metrics.hasVisibleShoulders, eyeLinePct: leftRes.metrics.eyeLinePct, scaleApplied: leftScale } : undefined,
-      right: rightRes?.metrics ? { headHeightPct: rightRes.metrics.headHeightPct, shouldersHeightPct: rightRes.metrics.shouldersHeightPct, hasVisibleShoulders: rightRes.metrics.hasVisibleShoulders, eyeLinePct: rightRes.metrics.eyeLinePct, scaleApplied: rightScale } : undefined,
+      subject: subjRes?.metrics ? { headHeightPct: subjRes.metrics.headHeightPct, shouldersHeightPct: subjRes.metrics.shouldersHeightPct, hasVisibleShoulders: subjRes.metrics.hasVisibleShoulders, hasCleanShoulderEdges: subjRes.metrics.hasCleanShoulderEdges, leftEdgeClippedPct: subjRes.metrics.leftEdgeClippedPct, rightEdgeClippedPct: subjRes.metrics.rightEdgeClippedPct, eyeLinePct: subjRes.metrics.eyeLinePct, scaleApplied: baseScale } : undefined,
+      left: leftRes?.metrics ? { headHeightPct: leftRes.metrics.headHeightPct, shouldersHeightPct: leftRes.metrics.shouldersHeightPct, hasVisibleShoulders: leftRes.metrics.hasVisibleShoulders, hasCleanShoulderEdges: leftRes.metrics.hasCleanShoulderEdges, leftEdgeClippedPct: leftRes.metrics.leftEdgeClippedPct, rightEdgeClippedPct: leftRes.metrics.rightEdgeClippedPct, eyeLinePct: leftRes.metrics.eyeLinePct, scaleApplied: leftScale } : undefined,
+      right: rightRes?.metrics ? { headHeightPct: rightRes.metrics.headHeightPct, shouldersHeightPct: rightRes.metrics.shouldersHeightPct, hasVisibleShoulders: rightRes.metrics.hasVisibleShoulders, hasCleanShoulderEdges: rightRes.metrics.hasCleanShoulderEdges, leftEdgeClippedPct: rightRes.metrics.leftEdgeClippedPct, rightEdgeClippedPct: rightRes.metrics.rightEdgeClippedPct, eyeLinePct: rightRes.metrics.eyeLinePct, scaleApplied: rightScale } : undefined,
     },
-    howToRefine: `Para ajustar cualquier detalle sin escribir CSS llama 'refine_design' con { "designId": "${id}", ... } (ej. swapSubjects: true, template: "rivalry_dual", backgroundBrightness: "brighter", accentColor: "#FFFC00", topLine: "...", mainStat: "...", highlightPill: "..." ).`,
+    howToRefine: `Puedes hacer ajustes rápidos con 'refine_design' ({ "designId": "${id}", ... }) O editar directamente el TSX libre de '${id}' con 'patch_composition' + 'render_design' para libertad creativa total (capas personalizadas, iluminación, collages, flechas, tipografía a medida).`,
   };
 }
 
