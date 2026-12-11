@@ -49,7 +49,8 @@ export type DesignTemplateId =
   | "mentor_keynote_waves"
   | "geopolitics_news_split"
   | "debate_hero_column"
-  | "podcast_stacked_bars";
+  | "podcast_stacked_bars"
+  | "narrator_bio_sepia";
 
 export interface DesignAssetInput {
   url?: string;
@@ -325,6 +326,13 @@ export const DESIGN_TEMPLATES_CATALOG = [
     bestFor: "Podcasts de negocios, marketing, entrevistas intensas o frases gancho conversacionales: 2 primerísimos planos macro flanqueando los bordes + 3 barras negras individuales con texto blanco limpio en oración + 1 barra final de color vibrante (naranja/rojo) centradas en columna",
     requiredFields: ["topLine", "mainStat", "highlightPill", "background", "leftSubject", "rightSubject"],
     optionalFields: ["accentColor", "leftScale", "rightScale"],
+  },
+  {
+    id: "narrator_bio_sepia",
+    label: "Biografía Documental con Narrador + Fondo Sepia (Estilo 'LA HISTORIA DE LOUIS VUITTON')",
+    bestFor: "Documentales biográficos e historias de marcas narradas por un creador: collage histórico sepia de fondo (1 o 2 fotos de archivo) + narrador moderno nítido en primer plano a la izquierda + personaje histórico integrado en tono cálido a la derecha + titular inferior blanco/dorado luminoso",
+    requiredFields: ["brandName", "background", "leftSubject", "rightSubject"],
+    optionalFields: ["prefixText", "rightBackground", "accentColor", "leftScale", "rightScale"],
   },
 ] as const;
 
@@ -1013,6 +1021,23 @@ function buildArchetypeJsx(params: {
     };
   }
 
+  if (template === "narrator_bio_sepia") {
+    return {
+      imports: ["NarratorBioSepia"],
+      jsx: `<NarratorBioSepia
+        prefixText=${escapeJsStr(recipe.prefixText || recipe.topLine || "LA HISTORIA DE")}
+        brandName=${escapeJsStr(recipe.brandName || recipe.headline || recipe.mainStat || "LOUIS VUITTON")}
+        leftSubjectImage=${escapeJsStr(resolvedLeft || resolvedSubject || "")}
+        rightSubjectImage=${escapeJsStr(resolvedRight || resolvedSubject || "")}
+        backgroundImage=${escapeJsStr(resolvedBg || resolvedArchivePhoto || "")}
+        ${resolvedRightBg || resolvedArchivePhoto ? `rightBackgroundImage=${escapeJsStr(resolvedRightBg || resolvedArchivePhoto || "")}` : ""}
+        accentColor=${escapeJsStr(recipe.accentColor && recipe.accentColor !== "auto" ? effectiveAccent : "#fde047")}
+        leftScale={${leftScale}}
+        rightScale={${rightScale}}${fontProp}
+      />`,
+    };
+  }
+
   if (template === "podcast_hero_quote") {
     const tint =
       recipe.tintColor !== undefined
@@ -1306,6 +1331,7 @@ export async function composeDesign(params: {
     geopolitics_news_split: "dark_drama",
     debate_hero_column: "finance_market",
     podcast_stacked_bars: "podcast_studio",
+    narrator_bio_sepia: "history_vintage",
   };
 
   const buildingObj = normalizeAssetObj(recipe.buildingImage);
@@ -1642,6 +1668,7 @@ export default ${id};
     "geopolitics_news_split",
     "debate_hero_column",
     "podcast_stacked_bars",
+    "narrator_bio_sepia",
     "concept_diagram_behind",
     "curve_story_grid",
     "whiteboard_mindmap",

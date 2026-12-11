@@ -3197,3 +3197,221 @@ export const PodcastStackedBars: React.FC<{
     </AbsoluteFill>
   );
 };
+
+// ============================================================================
+// 18. NARRATOR BIO SEPIA — Ref #18 ("LA HISTORIA DE / LOUIS VUITTON" · Sepia Archival Collage + Modern Left Host + Vintage Right Subject + Bottom Gold Title)
+// ============================================================================
+
+export const NarratorBioSepia: React.FC<{
+  prefixText?: string; // Default "LA HISTORIA DE" (crisp white uppercase)
+  brandName: string; // e.g. "LOUIS VUITTON" (luminous champagne-gold uppercase with soft bloom!)
+  leftSubjectImage: string; // Modern sharp foreground narrator / host on the left
+  rightSubjectImage: string; // Historical / biographical protagonist woven into center-right
+  backgroundImage: string; // Archival historical backdrop photo (sepia collage)
+  rightBackgroundImage?: string; // Optional 2nd archival photo seamlessly feathered on the right
+  accentColor?: string; // Default luminous champagne-gold "#fde047"
+  leftScale?: number;
+  rightScale?: number;
+  font?: VideoFontName; // Default "Montserrat" (exact bold documentary geometric uppercase!)
+}> = ({
+  prefixText = "LA HISTORIA DE",
+  brandName = "LOUIS VUITTON",
+  leftSubjectImage,
+  rightSubjectImage,
+  backgroundImage,
+  rightBackgroundImage,
+  accentColor = "#fde047",
+  leftScale = 1,
+  rightScale = 1,
+  font = "Montserrat",
+}) => {
+  const fontFamily = loadVideoFont(font);
+  const prefixSize = fitSingleLineFontSize(prefixText.toUpperCase(), fontFamily, 780, 42, 62, 900);
+  const brandSize = fitSingleLineFontSize(brandName.toUpperCase(), fontFamily, 870, 62, 102, 900);
+  const safeL = Math.max(0.75, Math.min(1.22, leftScale));
+  const safeR = Math.max(0.75, Math.min(1.22, rightScale));
+  const isGold =
+    accentColor.toLowerCase() === "#fde047" ||
+    accentColor.toLowerCase() === "#facc15" ||
+    accentColor.toLowerCase() === "#fdee00";
+
+  return (
+    <AbsoluteFill style={{ background: "#14100a", overflow: "hidden", fontFamily }}>
+      {/* Warm Aged Sepia Archival Backdrop (supports 1 or 2 seamlessly blended historical photos!) */}
+      <AbsoluteFill data-layout-role="background" style={{ zIndex: 1 }}>
+        <Img
+          src={backgroundImage}
+          style={{
+            position: "absolute",
+            left: 0,
+            top: 0,
+            width: rightBackgroundImage ? "64%" : "100%",
+            height: "100%",
+            objectFit: "cover",
+            objectPosition: "center 32%",
+            filter: "sepia(0.82) brightness(0.48) contrast(1.14) saturate(0.85)",
+          }}
+        />
+        {rightBackgroundImage && (
+          <div
+            style={{
+              position: "absolute",
+              right: 0,
+              top: 0,
+              width: "58%",
+              height: "100%",
+              overflow: "hidden",
+              WebkitMaskImage: "linear-gradient(to right, transparent 0%, rgba(0,0,0,0.95) 26%, rgba(0,0,0,1) 100%)",
+              maskImage: "linear-gradient(to right, transparent 0%, rgba(0,0,0,0.95) 26%, rgba(0,0,0,1) 100%)",
+            }}
+          >
+            <Img
+              src={rightBackgroundImage}
+              style={{
+                width: "100%",
+                height: "100%",
+                objectFit: "cover",
+                objectPosition: "center 32%",
+                filter: "sepia(0.82) brightness(0.46) contrast(1.16) saturate(0.85)",
+              }}
+            />
+          </div>
+        )}
+        {/* Warm sepia atmosphere & deep dark edges */}
+        <AbsoluteFill
+          data-layout-ignore="true"
+          style={{
+            background:
+              "linear-gradient(96deg, rgba(16,12,7,0.78) 0%, rgba(42,30,14,0.28) 38%, rgba(36,26,12,0.34) 72%, rgba(14,10,6,0.76) 100%)",
+          }}
+        />
+      </AbsoluteFill>
+
+      {/* Center-Right Biographical / Historical Subject — warmly integrated into the sepia past (midground zIndex: 5) */}
+      <div
+        style={{
+          position: "absolute",
+          left: 420,
+          width: 780,
+          bottom: -14,
+          height: Math.round(672 * safeR),
+          display: "flex",
+          justifyContent: "center",
+          alignItems: "flex-end",
+          zIndex: 5,
+        }}
+      >
+        <Img
+          src={rightSubjectImage}
+          style={{
+            height: "100%",
+            width: "auto",
+            maxWidth: "none",
+            display: "block",
+            filter:
+              "sepia(0.28) contrast(1.10) brightness(0.88) saturate(0.92) drop-shadow(0 14px 36px rgba(0,0,0,0.82))",
+          }}
+        />
+      </div>
+
+      {/* Smooth Bottom Dark Documentary Scrim — melts the lower torso smoothly behind the luminous gold title! */}
+      <AbsoluteFill
+        data-layout-ignore="true"
+        style={{
+          zIndex: 6,
+          pointerEvents: "none",
+          background:
+            "linear-gradient(to top, rgba(12,9,5,0.96) 0%, rgba(14,10,6,0.72) 24%, rgba(14,10,6,0.18) 44%, transparent 62%)",
+        }}
+      />
+
+      {/* Left Foreground Modern Narrator / Host — sharp, crisp, full-color presence (foreground zIndex: 7) */}
+      <div
+        style={{
+          position: "absolute",
+          left: -176,
+          width: 820,
+          bottom: -14,
+          height: Math.round(690 * safeL),
+          display: "flex",
+          justifyContent: "center",
+          alignItems: "flex-end",
+          zIndex: 7,
+        }}
+      >
+        <Img
+          src={leftSubjectImage}
+          style={{
+            height: "100%",
+            width: "auto",
+            maxWidth: "none",
+            display: "block",
+            filter: "contrast(1.06) saturate(1.04) drop-shadow(20px 10px 32px rgba(0,0,0,0.85))",
+          }}
+        />
+      </div>
+
+      {/* Bottom-Right Prestigious 2-Line Documentary Title (White Prefix + Luminous Champagne-Gold Brand Name!) */}
+      <div
+        style={{
+          position: "absolute",
+          left: 344,
+          right: 36,
+          bottom: 24,
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "center",
+          textAlign: "center",
+          zIndex: 10,
+        }}
+      >
+        {prefixText && (
+          <span
+            style={{
+              fontFamily,
+              fontSize: prefixSize,
+              fontWeight: 900,
+              color: "#ffffff",
+              textTransform: "uppercase",
+              letterSpacing: "0.02em",
+              lineHeight: 0.98,
+              whiteSpace: "nowrap",
+              textShadow: "0 6px 22px rgba(0,0,0,0.96), 0 2px 6px rgba(0,0,0,0.95)",
+            }}
+          >
+            {prefixText}
+          </span>
+        )}
+
+        <span
+          style={{
+            fontFamily,
+            fontSize: brandSize,
+            fontWeight: 900,
+            textTransform: "uppercase",
+            letterSpacing: "-0.015em",
+            lineHeight: 0.96,
+            marginTop: 2,
+            whiteSpace: "nowrap",
+            ...(isGold
+              ? {
+                  backgroundImage: "linear-gradient(180deg, #fffbeb 0%, #fef08a 42%, #facc15 100%)",
+                  WebkitBackgroundClip: "text",
+                  WebkitTextFillColor: "transparent",
+                  filter:
+                    "drop-shadow(0 0 26px rgba(250,204,21,0.48)) drop-shadow(0 8px 24px rgba(0,0,0,0.96))",
+                }
+              : {
+                  color: accentColor,
+                  textShadow: `0 0 26px ${accentColor}77, 0 8px 24px rgba(0,0,0,0.96)`,
+                }),
+          }}
+        >
+          {brandName}
+        </span>
+      </div>
+
+      <FilmGrainOverlay opacity={0.07} />
+    </AbsoluteFill>
+  );
+};

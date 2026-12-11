@@ -2391,6 +2391,7 @@ export {
   GeopoliticsNewsSplit,
   DebateHeroColumn,
   PodcastStackedBars,
+  NarratorBioSepia,
   type WhiteboardCluster,
 } from "./ViralThumbnailTemplates";
 
