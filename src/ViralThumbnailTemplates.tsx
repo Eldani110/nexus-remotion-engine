@@ -2213,3 +2213,191 @@ export const IntimateGlowPortrait: React.FC<{
     </AbsoluteFill>
   );
 };
+
+// ============================================================================
+// 13. EDITORIAL B&W HIGHLIGHT — Ref #13 ("Nadie le escuchaba" · Clean Off-White Studio + Yellow Marker Highlight + 2 Large B&W Portraits + Hand-Drawn Arrow)
+// ============================================================================
+
+export const EditorialBwHighlight: React.FC<{
+  headlineLeft: string; // e.g. "Nadie le" (respects sentence case!)
+  highlightWord: string; // e.g. "escuchaba" (tight sharp yellow marker rectangle!)
+  leftSubjectImage: string; // Foreground narrator/creator close-up cutout on left
+  rightSubjectImage: string; // Subject/public-figure close-up cutout on right
+  accentColor?: string; // Default vivid highlighter yellow "#fdee00"
+  monochrome?: boolean; // Default true — unifies both portraits in crisp Leica-grade B&W!
+  showArrow?: boolean; // Default true — organic hand-drawn black curved arrow pointing to right subject
+  leftScale?: number; // 0.75..1.25 (default 1)
+  rightScale?: number; // 0.75..1.25 (default 1)
+  font?: VideoFontName; // Default "Montserrat" (clean bold geometric sans)
+}> = ({
+  headlineLeft = "Nadie le",
+  highlightWord = "escuchaba",
+  leftSubjectImage,
+  rightSubjectImage,
+  accentColor = "#fdee00",
+  monochrome = true,
+  showArrow = true,
+  leftScale = 1,
+  rightScale = 1,
+  font = "Montserrat",
+}) => {
+  const fontFamily = loadVideoFont(font);
+  const fullPhrase = `${headlineLeft} ${highlightWord}`.trim();
+  const titleSize = fitSingleLineFontSize(fullPhrase, fontFamily, 1080, 56, 108, 800);
+  const safeL = Math.max(0.75, Math.min(1.25, leftScale));
+  const safeR = Math.max(0.75, Math.min(1.25, rightScale));
+  const bwFilter = monochrome ? "grayscale(1) contrast(1.16) brightness(1.02)" : "contrast(1.06) saturate(1.04)";
+
+  return (
+    <AbsoluteFill
+      style={{
+        background: "radial-gradient(ellipse 76% 72% at 50% 46%, #ffffff 0%, #f1f3f6 56%, #d3d7de 100%)",
+        overflow: "hidden",
+        fontFamily,
+      }}
+    >
+      {/* Subtle studio cyclorama edge vignette for soft photographic depth */}
+      <AbsoluteFill
+        data-layout-ignore="true"
+        style={{
+          zIndex: 1,
+          pointerEvents: "none",
+          background:
+            "radial-gradient(ellipse 80% 78% at 50% 44%, transparent 56%, rgba(15,23,42,0.14) 100%)",
+        }}
+      />
+
+      {/* Right Subject (Public Figure / Case Study) — crisp B&W studio cutout */}
+      <div
+        style={{
+          position: "absolute",
+          right: -14,
+          bottom: -16,
+          height: Math.round(575 * safeR),
+          display: "flex",
+          alignItems: "flex-end",
+          zIndex: 5,
+        }}
+      >
+        <Img
+          src={rightSubjectImage}
+          style={{
+            height: "100%",
+            width: "auto",
+            maxWidth: "none",
+            display: "block",
+            filter: `${bwFilter} drop-shadow(-10px 10px 22px rgba(0,0,0,0.18))`,
+          }}
+        />
+      </div>
+
+      {/* Left Subject (Narrator / Creator — slightly foreground plane matching the reference!) */}
+      <div
+        style={{
+          position: "absolute",
+          left: -18,
+          bottom: -16,
+          height: Math.round(585 * safeL),
+          display: "flex",
+          alignItems: "flex-end",
+          zIndex: 6,
+        }}
+      >
+        <Img
+          src={leftSubjectImage}
+          style={{
+            height: "100%",
+            width: "auto",
+            maxWidth: "none",
+            display: "block",
+            filter: `${bwFilter} drop-shadow(14px 10px 24px rgba(0,0,0,0.22))`,
+          }}
+        />
+      </div>
+
+      {/* Top Centered Single-Line Sentence-Case Editorial Headline + Sharp Yellow Marker Highlight */}
+      <div
+        style={{
+          position: "absolute",
+          top: 22,
+          left: 48,
+          right: 48,
+          display: "flex",
+          justifyContent: "center",
+          alignItems: "baseline",
+          gap: 18,
+          zIndex: 10,
+        }}
+      >
+        {headlineLeft && (
+          <span
+            style={{
+              fontFamily,
+              fontSize: titleSize,
+              fontWeight: 800,
+              color: "#09090b",
+              letterSpacing: "-0.03em",
+              lineHeight: 1.04,
+              whiteSpace: "nowrap",
+            }}
+          >
+            {headlineLeft}
+          </span>
+        )}
+        {highlightWord && (
+          <span
+            style={{
+              fontFamily,
+              fontSize: titleSize,
+              fontWeight: 800,
+              color: "#09090b",
+              background: accentColor,
+              padding: "2px 18px 6px",
+              letterSpacing: "-0.03em",
+              lineHeight: 1.04,
+              whiteSpace: "nowrap",
+              display: "inline-block",
+            }}
+          >
+            {highlightWord}
+          </span>
+        )}
+      </div>
+
+      {/* Hand-Drawn Organic Black Curved Marker Arrow (Top-Right, pointing gracefully to the right subject!) */}
+      {showArrow && (
+        <svg
+          data-layout-ignore="true"
+          width="175"
+          height="190"
+          viewBox="0 0 175 190"
+          style={{
+            position: "absolute",
+            right: 44,
+            top: 156,
+            zIndex: 9,
+            pointerEvents: "none",
+          }}
+        >
+          <path
+            d="M 114 14 C 154 58, 150 128, 52 146"
+            fill="none"
+            stroke="#09090b"
+            strokeWidth="8.5"
+            strokeLinecap="round"
+          />
+          <path
+            d="M 76 116 L 44 146 L 80 164"
+            fill="none"
+            stroke="#09090b"
+            strokeWidth="8.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      )}
+
+      <FilmGrainOverlay opacity={0.035} />
+    </AbsoluteFill>
+  );
+};

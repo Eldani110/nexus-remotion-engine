@@ -2386,6 +2386,7 @@ export {
   DarkStudioPodcast,
   BeforeAfterClean,
   IntimateGlowPortrait,
+  EditorialBwHighlight,
   type WhiteboardCluster,
 } from "./ViralThumbnailTemplates";
 

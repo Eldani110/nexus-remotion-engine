@@ -44,7 +44,8 @@ export type DesignTemplateId =
   | "origin_product_vintage"
   | "dark_studio_podcast"
   | "before_after_clean"
-  | "intimate_glow_portrait";
+  | "intimate_glow_portrait"
+  | "editorial_bw_highlight";
 
 export interface DesignAssetInput {
   url?: string;
@@ -286,6 +287,13 @@ export const DESIGN_TEMPLATES_CATALOG = [
     requiredFields: ["headline", "background"],
     optionalFields: ["subject", "accentColor", "subjectScale", "backgroundBrightness", "backgroundBlur"],
   },
+  {
+    id: "editorial_bw_highlight",
+    label: "Video-Ensayo Blanco y Negro + Resaltado Amarillo (Estilo 'Nadie le escuchaba')",
+    bestFor: "Video-ensayos, perfiles de personajes, análisis de comunicación/oratoria o casos de estudio: fondo estudio blanco-gris claro ultra limpio + titular en minúsculas/oración arriba con última palabra resaltada en marcador amarillo + 2 retratos grandes en B/N lado a lado + flecha curva dibujada a mano en tinta negra",
+    requiredFields: ["headline", "leftSubject", "rightSubject"],
+    optionalFields: ["highlightWord", "accentColor", "leftScale", "rightScale"],
+  },
 ] as const;
 
 function sanitizeId(raw: string): string {
@@ -514,7 +522,7 @@ export async function buildDesignXRaySheet(params: {
       <rect x="396" y="128" width="488" height="310" fill="none" stroke="#38bdf8" stroke-width="2.5" stroke-dasharray="8 5"/>
       <text x="406" y="120" fill="#38bdf8" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" font-weight="700">CARRIL TITULAR EXCLUSIVO (CERO COLISIÓN)</text>
     `;
-  } else if (template === "rivalry_dual") {
+  } else if (template === "rivalry_dual" || template === "editorial_bw_highlight") {
     laneOverlays = `
       <rect x="16" y="10" width="1248" height="136" fill="none" stroke="#38bdf8" stroke-width="2.5" stroke-dasharray="8 5"/>
       <text x="28" y="30" fill="#38bdf8" font-family="DejaVu Sans, Arial, sans-serif" font-size="13" font-weight="700">BANNER SUPERIOR (SAFE LINE y=146px)</text>
@@ -837,6 +845,37 @@ function buildArchetypeJsx(params: {
     };
   }
 
+  if (template === "editorial_bw_highlight") {
+    const explicitHighlight = (recipe.highlightWord || recipe.highlightPill || "").trim();
+    const rawHead = (recipe.headline || recipe.topLine || "Nadie le escuchaba").trim();
+    let hLeft = rawHead;
+    let hWord = explicitHighlight;
+    if (!hWord) {
+      const words = rawHead.split(/\s+/).filter(Boolean);
+      if (words.length >= 2) {
+        hWord = words.pop()!;
+        hLeft = words.join(" ");
+      } else {
+        hWord = rawHead;
+        hLeft = "";
+      }
+    } else if (hLeft.toLowerCase().endsWith(hWord.toLowerCase()) && hLeft.length > hWord.length) {
+      hLeft = hLeft.slice(0, hLeft.length - hWord.length).trim();
+    }
+    return {
+      imports: ["EditorialBwHighlight"],
+      jsx: `<EditorialBwHighlight
+        headlineLeft=${escapeJsStr(hLeft)}
+        highlightWord=${escapeJsStr(hWord)}
+        leftSubjectImage=${escapeJsStr(resolvedLeft || resolvedSubject || "")}
+        rightSubjectImage=${escapeJsStr(resolvedRight || resolvedSubject || "")}
+        accentColor=${escapeJsStr(recipe.accentColor && recipe.accentColor !== "auto" ? effectiveAccent : "#fdee00")}
+        leftScale={${leftScale}}
+        rightScale={${rightScale}}${fontProp}
+      />`,
+    };
+  }
+
   if (template === "podcast_hero_quote") {
     const tint =
       recipe.tintColor !== undefined
@@ -1125,6 +1164,7 @@ export async function composeDesign(params: {
     dark_studio_podcast: "podcast_studio",
     before_after_clean: "studio_spotlight",
     intimate_glow_portrait: "editorial_office",
+    editorial_bw_highlight: "minimal_clean",
   };
 
   const buildingObj = normalizeAssetObj(recipe.buildingImage);
@@ -1142,6 +1182,7 @@ export async function composeDesign(params: {
       "monochrome_brand_drama",
       "origin_product_vintage",
       "dark_studio_podcast",
+      "editorial_bw_highlight",
     ].includes(template);
 
   const resolvedBg = await resolveBackgroundOrAiBank(
@@ -1454,6 +1495,7 @@ export default ${id};
     "podcast_hero_quote",
     "podcast_faceoff_bold",
     "dark_studio_podcast",
+    "editorial_bw_highlight",
     "concept_diagram_behind",
     "curve_story_grid",
     "whiteboard_mindmap",
