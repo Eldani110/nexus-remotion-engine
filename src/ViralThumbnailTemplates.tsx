@@ -3415,3 +3415,212 @@ export const NarratorBioSepia: React.FC<{
     </AbsoluteFill>
   );
 };
+
+// ============================================================================
+// 19. FOUNDER TRAGEDY STONE — Ref #19 ("MURIÓ POBRE Y OLVIDADO · CHEVROLET" · Dark Stone Grunge + B&W Golden-Backlit Founder + Giant Logo + Glowing Brand Wordmark)
+// ============================================================================
+
+export const FounderTragedyStone: React.FC<{
+  headline: string; // e.g. "MURIÓ POBRE Y OLVIDADO" (massive full-width white curiosity headline)
+  subjectImage: string; // Archival B&W founder portrait on the left with warm golden rim backlight
+  logoImage: string; // Giant official brand logo on the right
+  brandName?: string; // Optional wide-tracked glowing wordmark under the logo (e.g. "CHEVROLET")
+  backgroundImage?: string; // Optional custom stone/grunge texture
+  accentColor?: string; // Default warm golden rim & wordmark glow "#facc15"
+  subjectScale?: number;
+  font?: VideoFontName; // Default "Montserrat"
+}> = ({
+  headline = "MURIÓ POBRE Y OLVIDADO",
+  subjectImage,
+  logoImage,
+  brandName,
+  backgroundImage,
+  accentColor = "#facc15",
+  subjectScale = 1,
+  font = "Montserrat",
+}) => {
+  const fontFamily = loadVideoFont(font);
+  const titleSize = fitSingleLineFontSize(headline.toUpperCase(), fontFamily, 1180, 48, 92, 900);
+  const wordmarkSize = brandName
+    ? fitSingleLineFontSize(brandName.toUpperCase(), fontFamily, 560, 42, 74, 900)
+    : 0;
+  const safeScale = Math.max(0.75, Math.min(1.22, subjectScale));
+  const subjH = Math.round(615 * safeScale);
+
+  return (
+    <AbsoluteFill
+      style={{
+        background:
+          "radial-gradient(ellipse 74% 72% at 54% 52%, #343942 0%, #1d2026 52%, #0a0b0e 88%, #040507 100%)",
+        overflow: "hidden",
+        fontFamily,
+      }}
+    >
+      {/* Procedural Rough Dark Stone / Concrete Grunge Wall Texture */}
+      <svg
+        data-layout-ignore="true"
+        width="1280"
+        height="720"
+        viewBox="0 0 1280 720"
+        style={{ position: "absolute", inset: 0, zIndex: 1, opacity: 0.62, mixBlendMode: "overlay", pointerEvents: "none" }}
+      >
+        <defs>
+          <filter id="stoneConcreteGrunge" x="0%" y="0%" width="100%" height="100%">
+            <feTurbulence type="fractalNoise" baseFrequency="0.045" numOctaves="5" seed="23" result="rock" />
+            <feColorMatrix in="rock" type="saturate" values="0" result="rockGray" />
+            <feColorMatrix
+              in="rockGray"
+              type="matrix"
+              values="2.1 0 0 0 -0.48  0 2.1 0 0 -0.48  0 0 2.1 0 -0.48  0 0 0 1 0"
+              result="rockHi"
+            />
+            <feTurbulence type="turbulence" baseFrequency="0.14" numOctaves="3" seed="61" result="speckleRaw" />
+            <feColorMatrix in="speckleRaw" type="saturate" values="0" result="speckle" />
+            <feBlend in="rockHi" in2="speckle" mode="multiply" />
+          </filter>
+        </defs>
+        <rect width="1280" height="720" filter="url(#stoneConcreteGrunge)" />
+      </svg>
+
+      {backgroundImage && (
+        <AbsoluteFill data-layout-role="background" style={{ zIndex: 2 }}>
+          <Img
+            src={backgroundImage}
+            style={{
+              width: "100%",
+              height: "100%",
+              objectFit: "cover",
+              opacity: 0.34,
+              mixBlendMode: "multiply",
+              filter: "grayscale(1) contrast(1.45)",
+            }}
+          />
+        </AbsoluteFill>
+      )}
+
+      {/* Deep Perimeter Stone Vignette + Top Scrim Behind Headline */}
+      <AbsoluteFill
+        data-layout-ignore="true"
+        style={{
+          zIndex: 3,
+          pointerEvents: "none",
+          background:
+            "radial-gradient(ellipse 68% 66% at 54% 52%, transparent 32%, rgba(4,5,7,0.82) 100%), linear-gradient(180deg, rgba(4,5,7,0.72) 0%, transparent 24%)",
+        }}
+      />
+
+      {/* Left Archival B&W Founder Cutout with Warm Golden Rim Backlight (exact Louis Chevrolet style!) */}
+      <div
+        style={{
+          position: "absolute",
+          left: -176,
+          width: 800,
+          bottom: -14,
+          height: subjH,
+          display: "flex",
+          justifyContent: "center",
+          alignItems: "flex-end",
+          zIndex: 6,
+        }}
+      >
+        <Img
+          src={subjectImage}
+          style={{
+            height: "100%",
+            width: "auto",
+            maxWidth: "none",
+            display: "block",
+            filter: `grayscale(1) contrast(1.22) brightness(1.02) drop-shadow(0 0 14px ${accentColor}cc) drop-shadow(0 0 34px ${accentColor}58) drop-shadow(14px 10px 26px rgba(0,0,0,0.88))`,
+          }}
+        />
+      </div>
+
+      {/* Right Giant Illuminated Brand Logo + Wide Tracked Glowing Wordmark Underneath */}
+      <div
+        style={{
+          position: "absolute",
+          left: 486,
+          right: 44,
+          top: 176,
+          bottom: 52,
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "center",
+          justifyContent: "center",
+          gap: 24,
+          zIndex: 7,
+        }}
+      >
+        <div
+          style={{
+            width: "100%",
+            height: brandName ? 310 : 410,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            filter: `drop-shadow(0 0 28px ${accentColor}66) drop-shadow(0 18px 34px rgba(0,0,0,0.88))`,
+          }}
+        >
+          <Img
+            src={logoImage}
+            style={{
+              maxWidth: "92%",
+              maxHeight: "100%",
+              objectFit: "contain",
+              display: "block",
+            }}
+          />
+        </div>
+
+        {brandName && (
+          <span
+            style={{
+              fontFamily,
+              fontSize: wordmarkSize,
+              fontWeight: 900,
+              color: "#ffffff",
+              textTransform: "uppercase",
+              letterSpacing: "0.14em",
+              lineHeight: 1,
+              whiteSpace: "nowrap",
+              textShadow: `0 0 14px ${accentColor}dd, 0 0 34px ${accentColor}78, 0 6px 20px rgba(0,0,0,0.95)`,
+            }}
+          >
+            {brandName}
+          </span>
+        )}
+      </div>
+
+      {/* Top Full-Width Massive Crisp White Curiosity Headline */}
+      <div
+        style={{
+          position: "absolute",
+          top: 22,
+          left: 32,
+          right: 32,
+          display: "flex",
+          justifyContent: "center",
+          zIndex: 10,
+        }}
+      >
+        <span
+          style={{
+            fontFamily,
+            fontSize: titleSize,
+            fontWeight: 900,
+            color: "#ffffff",
+            textTransform: "uppercase",
+            letterSpacing: "-0.025em",
+            lineHeight: 0.98,
+            whiteSpace: "nowrap",
+            textShadow: "0 8px 26px rgba(0,0,0,0.96), 0 2px 6px rgba(0,0,0,0.96)",
+          }}
+        >
+          {headline}
+        </span>
+      </div>
+
+      <FilmGrainOverlay opacity={0.085} />
+    </AbsoluteFill>
+  );
+};

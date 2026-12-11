@@ -44,7 +44,8 @@ export type DesignTemplateId =
   | "geopolitics_news_split"
   | "debate_hero_column"
   | "podcast_stacked_bars"
-  | "narrator_bio_sepia";
+  | "narrator_bio_sepia"
+  | "founder_tragedy_stone";
 
 export interface DesignAssetInput {
   url?: string;
@@ -285,6 +286,13 @@ export const DESIGN_TEMPLATES_CATALOG = [
     bestFor: "Documentales biográficos e historias de marcas narradas por un creador: collage histórico sepia de fondo (1 o 2 fotos de archivo) + narrador moderno nítido en primer plano a la izquierda + personaje histórico integrado en tono cálido a la derecha + titular inferior blanco/dorado luminoso",
     requiredFields: ["brandName", "background", "leftSubject", "rightSubject"],
     optionalFields: ["prefixText", "rightBackground", "accentColor", "leftScale", "rightScale"],
+  },
+  {
+    id: "founder_tragedy_stone",
+    label: "Tragedia / Fundador Olvidado sobre Piedra Oscura (Estilo 'MURIÓ POBRE Y OLVIDADO · CHEVROLET')",
+    bestFor: "Historias dramáticas de fundadores traicionados, arruinados u olvidados: muro de concreto/piedra oscura texturizado + titular gancho blanco de ancho completo arriba + retrato histórico B/N con contraluz dorada a la izquierda + logo oficial gigante a la derecha + nombre de marca espaciado luminoso debajo",
+    requiredFields: ["headline", "subject", "logo"],
+    optionalFields: ["brandName", "background", "accentColor", "subjectScale"],
   },
 ] as const;
 
@@ -962,6 +970,21 @@ function buildArchetypeJsx(params: {
     };
   }
 
+  if (template === "founder_tragedy_stone") {
+    return {
+      imports: ["FounderTragedyStone"],
+      jsx: `<FounderTragedyStone
+        headline=${escapeJsStr(recipe.headline || recipe.topLine || "MURIÓ POBRE Y OLVIDADO")}
+        subjectImage=${escapeJsStr(resolvedSubject || resolvedLeft || "")}
+        logoImage=${escapeJsStr(resolvedLogo || "")}
+        ${recipe.brandName ? `brandName=${escapeJsStr(recipe.brandName)}` : ""}
+        ${resolvedBg ? `backgroundImage=${escapeJsStr(resolvedBg)}` : ""}
+        accentColor=${escapeJsStr(recipe.accentColor && recipe.accentColor !== "auto" ? effectiveAccent : "#facc15")}
+        subjectScale={${singleSubjectScale}}${fontProp}
+      />`,
+    };
+  }
+
   if (template === "podcast_hero_quote") {
     const tint =
       recipe.tintColor !== undefined
@@ -1178,6 +1201,7 @@ export async function composeDesign(params: {
     debate_hero_column: "finance_market",
     podcast_stacked_bars: "podcast_studio",
     narrator_bio_sepia: "history_vintage",
+    founder_tragedy_stone: "dark_drama",
   };
 
   const buildingObj = normalizeAssetObj(recipe.buildingImage);
@@ -1196,6 +1220,7 @@ export async function composeDesign(params: {
       "dark_studio_podcast",
       "editorial_bw_highlight",
       "mentor_keynote_waves",
+      "founder_tragedy_stone",
     ].includes(template);
 
   const resolvedBg = await resolveBackgroundOrAiBank(
@@ -1514,6 +1539,7 @@ export default ${id};
     "debate_hero_column",
     "podcast_stacked_bars",
     "narrator_bio_sepia",
+    "founder_tragedy_stone",
     "concept_diagram_behind",
     "curve_story_grid",
     "brand_history",

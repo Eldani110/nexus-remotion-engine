@@ -2392,6 +2392,7 @@ export {
   DebateHeroColumn,
   PodcastStackedBars,
   NarratorBioSepia,
+  FounderTragedyStone,
   type WhiteboardCluster,
 } from "./ViralThumbnailTemplates";
 
