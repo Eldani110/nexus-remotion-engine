@@ -374,7 +374,41 @@ export async function auditDesignImage(params: {
   let portraitBalanceRatio: number | undefined;
   if (tsxSourcePath && fs.existsSync(tsxSourcePath)) {
     const src = fs.readFileSync(tsxSourcePath, "utf8");
-    const usesStudioKit = /(?:BrandHistoryBanner|RivalryDualPortrait|PodcastHeroQuote|DocumentaryPoster|CreatorReaction|EditorialCollage|SplitCompare|BrutalStat|ProductShowcase3D|EmpireOriginDocumentary|ConceptDiagramBehind|VintageQuoteSplit|CurveStoryGrid|WhiteboardMindmap|MonochromeBrandDrama|DownfallArrowLogo|PodcastFaceoffBold|OriginProductVintage|DarkStudioPodcast|BeforeAfterClean|StudioCurvedArrow|PhotoBackdrop|MultiColumnBackdrop|StudioStageBackdrop|MultiSubjectRow|GrungeBrushBanner|AutoFitText|CutoutSubject|TornPaperPhoto|ImpactText|HighlighterText|FramedPhoto|EditorialHighlightCard|DocumentStampCard|HeroMetricCard|ProcessFlowStrip|SplitCompareStage|CalloutStage|EditorialPhotoPin|VectorShowcase|SafeCanvas|FitText|SmartPortrait|StudioAtmosphere|BalancedHeadline|useDesignGrid)/.test(src);
+    const usesCalibratedThumbnailTemplate = /<(?:BrandHistoryBanner|RivalryDualPortrait|PodcastHeroQuote|DocumentaryPoster|CreatorReaction|EditorialCollage|SplitCompare|BrutalStat|ProductShowcase3D|EmpireOriginDocumentary|ConceptDiagramBehind|VintageQuoteSplit|CurveStoryGrid|WhiteboardMindmap|MonochromeBrandDrama|DownfallArrowLogo|PodcastFaceoffBold|OriginProductVintage|DarkStudioPodcast|BeforeAfterClean)\b/.test(src);
+    const usesStudioKit = usesCalibratedThumbnailTemplate || /(?:PhotoBackdrop|MultiColumnBackdrop|StudioStageBackdrop|MultiSubjectRow|GrungeBrushBanner|AutoFitText|CutoutSubject|TornPaperPhoto|ImpactText|HighlighterText|FramedPhoto|EditorialHighlightCard|DocumentStampCard|HeroMetricCard|ProcessFlowStrip|SplitCompareStage|CalloutStage|EditorialPhotoPin|VectorShowcase|SafeCanvas|FitText|SmartPortrait|StudioAtmosphere|BalancedHeadline|useDesignGrid)/.test(src);
+
+    // HARD LOCK FOR YOUTUBE THUMBNAILS:
+    // Hand-coded TSX thumbnails without one of the 20 studio-calibrated viral templates consistently degrade into flat PowerPoint/banner slides.
+    // Free TSX remains 100% unlocked for infographics, carousels, posts, flyers and fine patches ON TOP of a calibrated template!
+    if (isThumbnail && !usesCalibratedThumbnailTemplate) {
+      score -= 45;
+      issues.push({
+        code: "THUMBNAIL_MUST_USE_CALIBRATED_TEMPLATE",
+        severity: "error",
+        message: "⛔ BLOQUEO OBLIGATORIO DE MINIATURA YOUTUBE — Diseñaste esta miniatura a mano en TSX libre sin usar ninguna de las 20 Plantillas Virales Calibradas de 'compose_design'.",
+        fix: "PROHIBIDO crear miniaturas de YouTube desde cero con 'create_composition'. Llama OBLIGATORIAMENTE a 'compose_design' eligiendo la mejor de las 20 plantillas virales calibradas ('rivalry_dual', 'empire_origin', 'downfall_arrow_logo', 'monochrome_brand_drama', 'origin_product_vintage', 'vintage_quote_split', 'concept_diagram_behind', 'curve_story_grid', 'whiteboard_mindmap', 'podcast_faceoff_bold', 'dark_studio_podcast', 'before_after_clean', 'podcast_hero_quote', 'brand_history', 'documentary_poster', 'creator_reaction', 'editorial_collage', 'split_compare', 'brutal_stat', 'product_3d') con fondos del Banco IA ('search_ai_backgrounds') y logos oficiales de Iconify ('search_vectors' style:'logos').",
+      });
+
+      if (!/\/media\/(?:ai-backgrounds|stock|web-images)\//i.test(src)) {
+        score -= 40;
+        issues.push({
+          code: "CSS_GRADIENT_BG_FORBIDDEN_IN_THUMBNAIL",
+          severity: "error",
+          message: "⛔ FONDO CSS PLANO PROHIBIDO EN MINIATURA YOUTUBE — Usaste degradados/colores CSS en lugar de un fondo cinematográfico del Banco de Fondos IA ('search_ai_backgrounds') o fotografía real.",
+          fix: "Llama a 'search_ai_backgrounds' -> 'select_ai_background' y pasa ese fondo real en 'compose_design'.",
+        });
+      }
+
+      if (!/loadVideoFont\b/.test(src) && /(?:Arial|Helvetica|sans-serif)/i.test(src)) {
+        score -= 25;
+        issues.push({
+          code: "SYSTEM_FONT_IN_THUMBNAIL",
+          severity: "error",
+          message: "⛔ FUENTE GENÉRICA DEL SISTEMA (Arial/Helvetica) detectada en miniatura YouTube sin cargar tipografía de estudio ('loadVideoFont').",
+          fix: "Usa 'compose_design' (carga automáticamente ArchivoBlack, Anton, Montserrat, Oswald, BebasNeue, etc.).",
+        });
+      }
+    }
 
     if (/\b(?:WebkitMaskImage|maskImage)\s*:/i.test(src)) {
       score -= 25;
