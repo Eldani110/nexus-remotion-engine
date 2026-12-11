@@ -2784,3 +2784,210 @@ export const GeopoliticsNewsSplit: React.FC<{
     </AbsoluteFill>
   );
 };
+
+// ============================================================================
+// 16. DEBATE HERO COLUMN — Ref #16 ("LOS JÓVENES / ECHAN / A PEDRO SÁNCHEZ" · 2 Giant Outer Portraits + Towering 3-Tier Central Stack + Solid Crimson Bar)
+// ============================================================================
+
+export const DebateHeroColumn: React.FC<{
+  topLine: string; // e.g. "LOS JÓVENES" (tall bold white condensed)
+  heroWord: string; // e.g. "ECHAN" (COLOSSAL 2x-height centerpiece word!)
+  bottomRibbon: string; // e.g. "A PEDRO SÁNCHEZ" (crisp solid broadcast crimson bar underneath!)
+  backgroundImage: string; // Moody blurred thematic backdrop (charts, flags, economy, city)
+  leftSubjectImage: string; // Giant close-up left speaker pushed to outer left edge
+  rightSubjectImage: string; // Giant close-up right speaker pushed to outer right edge
+  accentColor?: string; // Default vivid broadcast crimson "#ef1d1d"
+  leftScale?: number;
+  rightScale?: number;
+  font?: VideoFontName; // Default "Oswald" (exact tall condensed broadcast impact!)
+}> = ({
+  topLine = "LOS JÓVENES",
+  heroWord = "ECHAN",
+  bottomRibbon = "A PEDRO SÁNCHEZ",
+  backgroundImage,
+  leftSubjectImage,
+  rightSubjectImage,
+  accentColor = "#ef1d1d",
+  leftScale = 1,
+  rightScale = 1,
+  font = "Oswald",
+}) => {
+  const fontFamily = loadVideoFont(font);
+  const ribbonFont = loadVideoFont("Montserrat");
+  const isCondensed = font === "Oswald" || font === "BebasNeue" || font === "Anton" || font === "BarlowCondensed";
+  const wFactor = isCondensed ? 1.38 : 1.0;
+
+  // Towering 3-tier center column sizing (fits cleanly inside x=418..862px, width 444px — ZERO eye/cheek overlap!)
+  const topSize = fitSingleLineFontSize(topLine.toUpperCase(), fontFamily, Math.round(415 * wFactor), 54, 96, 700);
+  const heroSize = fitSingleLineFontSize(heroWord.toUpperCase(), fontFamily, Math.round(420 * wFactor), 96, 186, 700);
+  const ribbonSize = fitSingleLineFontSize(bottomRibbon.toUpperCase(), ribbonFont, 396, 24, 38, 900);
+  const safeL = Math.max(0.75, Math.min(1.22, leftScale));
+  const safeR = Math.max(0.75, Math.min(1.22, rightScale));
+
+  // Auto contrast ink on the bottom ribbon bar (white on crimson/blue/dark, black on bright yellow/lime)
+  const hex = accentColor.replace("#", "");
+  const r = parseInt(hex.slice(0, 2), 16) || 239;
+  const g = parseInt(hex.slice(2, 4), 16) || 29;
+  const b = parseInt(hex.slice(4, 6), 16) || 29;
+  const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  const ribbonTextColor = lum > 0.64 ? "#090b10" : "#ffffff";
+
+  return (
+    <AbsoluteFill style={{ background: "#06080f", overflow: "hidden", fontFamily }}>
+      {/* Moody Blurred Thematic Backdrop (markets, flags, newsroom, city) */}
+      <AbsoluteFill data-layout-role="background" style={{ zIndex: 1 }}>
+        <Img
+          src={backgroundImage}
+          style={{
+            width: "100%",
+            height: "100%",
+            objectFit: "cover",
+            transform: "scale(1.08)",
+            filter: "blur(5px) brightness(0.46) saturate(1.25) contrast(1.18)",
+          }}
+        />
+        {/* Deep vertical center darkening column so white condensed letters pop at 100% contrast */}
+        <AbsoluteFill
+          data-layout-ignore="true"
+          style={{
+            background:
+              "radial-gradient(ellipse 46% 72% at 50% 42%, rgba(4,6,12,0.84) 0%, rgba(4,6,12,0.42) 62%, rgba(4,6,12,0.72) 100%)",
+          }}
+        />
+      </AbsoluteFill>
+
+      {/* Left Giant Close-Up Portrait pushed tight to left edge */}
+      <div
+        style={{
+          position: "absolute",
+          left: -178,
+          bottom: -14,
+          height: Math.round(640 * safeL),
+          display: "flex",
+          alignItems: "flex-end",
+          zIndex: 5,
+        }}
+      >
+        <Img
+          src={leftSubjectImage}
+          style={{
+            height: "100%",
+            width: "auto",
+            maxWidth: "none",
+            display: "block",
+            filter: "contrast(1.07) saturate(1.05) drop-shadow(20px 10px 34px rgba(0,0,0,0.9))",
+          }}
+        />
+      </div>
+
+      {/* Right Giant Close-Up Portrait pushed tight to right edge */}
+      <div
+        style={{
+          position: "absolute",
+          right: -172,
+          bottom: -14,
+          height: Math.round(640 * safeR),
+          display: "flex",
+          alignItems: "flex-end",
+          zIndex: 5,
+        }}
+      >
+        <Img
+          src={rightSubjectImage}
+          style={{
+            height: "100%",
+            width: "auto",
+            maxWidth: "none",
+            display: "block",
+            filter: "contrast(1.07) saturate(1.05) drop-shadow(-20px 10px 34px rgba(0,0,0,0.9))",
+          }}
+        />
+      </div>
+
+      {/* Towering 3-Tier Central Broadcast Headline Stack */}
+      <div
+        style={{
+          position: "absolute",
+          left: 416,
+          right: 416,
+          top: 44,
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "center",
+          textAlign: "center",
+          zIndex: 10,
+        }}
+      >
+        <span
+          style={{
+            fontFamily,
+            fontSize: topSize,
+            fontWeight: 700,
+            color: "#ffffff",
+            textTransform: "uppercase",
+            letterSpacing: "0.01em",
+            lineHeight: 0.94,
+            whiteSpace: "nowrap",
+            textShadow: "0 10px 30px rgba(0,0,0,0.96), 0 3px 8px rgba(0,0,0,0.96)",
+          }}
+        >
+          {topLine}
+        </span>
+
+        <span
+          style={{
+            fontFamily,
+            fontSize: heroSize,
+            fontWeight: 700,
+            color: "#ffffff",
+            textTransform: "uppercase",
+            letterSpacing: "-0.01em",
+            lineHeight: 0.88,
+            marginTop: 6,
+            whiteSpace: "nowrap",
+            textShadow: "0 14px 36px rgba(0,0,0,0.98), 0 4px 10px rgba(0,0,0,0.96)",
+          }}
+        >
+          {heroWord}
+        </span>
+
+        <div
+          style={{
+            marginTop: 18,
+            background: accentColor,
+            padding: "9px 24px 11px",
+            borderRadius: 4,
+            boxShadow: "0 14px 36px rgba(0,0,0,0.85)",
+          }}
+        >
+          <span
+            style={{
+              fontFamily: ribbonFont,
+              fontSize: ribbonSize,
+              fontWeight: 900,
+              color: ribbonTextColor,
+              textTransform: "uppercase",
+              letterSpacing: "-0.015em",
+              lineHeight: 1,
+              whiteSpace: "nowrap",
+            }}
+          >
+            {bottomRibbon}
+          </span>
+        </div>
+      </div>
+
+      {/* Subtle bottom grounding gradient */}
+      <AbsoluteFill
+        data-layout-ignore="true"
+        style={{
+          zIndex: 8,
+          pointerEvents: "none",
+          background: "linear-gradient(to top, rgba(4,6,12,0.65) 0%, transparent 16%)",
+        }}
+      />
+
+      <FilmGrainOverlay opacity={0.05} />
+    </AbsoluteFill>
+  );
+};

@@ -2389,6 +2389,7 @@ export {
   EditorialBwHighlight,
   MentorKeynoteWaves,
   GeopoliticsNewsSplit,
+  DebateHeroColumn,
   type WhiteboardCluster,
 } from "./ViralThumbnailTemplates";
 

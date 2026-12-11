@@ -47,7 +47,8 @@ export type DesignTemplateId =
   | "intimate_glow_portrait"
   | "editorial_bw_highlight"
   | "mentor_keynote_waves"
-  | "geopolitics_news_split";
+  | "geopolitics_news_split"
+  | "debate_hero_column";
 
 export interface DesignAssetInput {
   url?: string;
@@ -310,6 +311,13 @@ export const DESIGN_TEMPLATES_CATALOG = [
     requiredFields: ["topLine", "mainStat", "background", "subject"],
     optionalFields: ["accentColor", "subjectScale"],
   },
+  {
+    id: "debate_hero_column",
+    label: "Debate / Entrevista de Alto Impacto (Estilo 'LOS JÓVENES / ECHAN / A PEDRO SÁNCHEZ')",
+    bestFor: "Entrevistas políticas, debates económicos, podcasts polémicos o noticias virales: 2 primeros planos grandes en los bordes exteriores + columna tipográfica central monumental en 3 niveles (línea blanca + palabra gigante 2x + barra roja sólida inferior) sobre fondo temático difuminado",
+    requiredFields: ["topLine", "mainStat", "highlightPill", "background", "leftSubject", "rightSubject"],
+    optionalFields: ["accentColor", "leftScale", "rightScale"],
+  },
 ] as const;
 
 function sanitizeId(raw: string): string {
@@ -527,7 +535,7 @@ export async function buildDesignXRaySheet(params: {
 
   // Template-specific lane annotations
   let laneOverlays = "";
-  if (template === "podcast_hero_quote" || template === "podcast_faceoff_bold" || template === "dark_studio_podcast") {
+  if (template === "podcast_hero_quote" || template === "podcast_faceoff_bold" || template === "dark_studio_podcast" || template === "debate_hero_column") {
     laneOverlays = `
       <rect x="14" y="138" width="376" height="572" fill="none" stroke="#22c55e" stroke-width="2.5" stroke-dasharray="10 6"/>
       <text x="24" y="160" fill="#4ade80" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" font-weight="700">CARRIL IZQ ${leftHeadPct ? `(cabeza ${leftHeadPct}%)` : ""}</text>
@@ -953,6 +961,23 @@ function buildArchetypeJsx(params: {
     };
   }
 
+  if (template === "debate_hero_column") {
+    return {
+      imports: ["DebateHeroColumn"],
+      jsx: `<DebateHeroColumn
+        topLine=${escapeJsStr(recipe.topLine || "LOS JÓVENES")}
+        heroWord=${escapeJsStr(recipe.mainStat || recipe.headline || "ECHAN")}
+        bottomRibbon=${escapeJsStr(recipe.highlightPill || recipe.subtitle || "LA VERDAD")}
+        backgroundImage=${escapeJsStr(resolvedBg || "")}
+        leftSubjectImage=${escapeJsStr(resolvedLeft || resolvedSubject || "")}
+        rightSubjectImage=${escapeJsStr(resolvedRight || resolvedSubject || "")}
+        accentColor=${escapeJsStr(recipe.accentColor && recipe.accentColor !== "auto" ? effectiveAccent : "#ef1d1d")}
+        leftScale={${leftScale}}
+        rightScale={${rightScale}}${fontProp}
+      />`,
+    };
+  }
+
   if (template === "podcast_hero_quote") {
     const tint =
       recipe.tintColor !== undefined
@@ -1244,6 +1269,7 @@ export async function composeDesign(params: {
     editorial_bw_highlight: "minimal_clean",
     mentor_keynote_waves: "dark_drama",
     geopolitics_news_split: "dark_drama",
+    debate_hero_column: "finance_market",
   };
 
   const buildingObj = normalizeAssetObj(recipe.buildingImage);
@@ -1578,6 +1604,7 @@ export default ${id};
     "editorial_bw_highlight",
     "mentor_keynote_waves",
     "geopolitics_news_split",
+    "debate_hero_column",
     "concept_diagram_behind",
     "curve_story_grid",
     "whiteboard_mindmap",
