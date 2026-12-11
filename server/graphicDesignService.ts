@@ -5,6 +5,7 @@ import sharp from "sharp";
 import { renderStill, selectComposition } from "@remotion/renderer";
 import { removeBackground } from "@imgly/background-removal-node";
 import { upscaleImageBufferWaifu2x } from "./upscaleImageService";
+import { fetchRemoteImageWithRetry } from "./webImageService";
 import {
   auditCompositionLayoutGeometry,
   type CanvasRect,
@@ -1289,7 +1290,7 @@ export async function removeImageBackground(params: {
       }
     }
     if (!inputBuffer) {
-      const resp = await fetch(url, { redirect: "follow", signal: AbortSignal.timeout(45_000) });
+      const resp = await fetchRemoteImageWithRetry(url, 45_000);
       if (!resp.ok) {
         throw new Error(`No se pudo descargar la imagen desde URL (${resp.status})`);
       }
@@ -1433,7 +1434,7 @@ async function resolveInputImageBuffer(params: {
       }
     }
     if (!inputBuffer) {
-      const resp = await fetch(url, { redirect: "follow", signal: AbortSignal.timeout(45_000) });
+      const resp = await fetchRemoteImageWithRetry(url, 45_000);
       if (!resp.ok) throw new Error(`No se pudo descargar la imagen (${resp.status})`);
       inputBuffer = Buffer.from(await resp.arrayBuffer());
       sourceLabel = fileName || path.basename(new URL(url).pathname).replace(/\.[^.]+$/, "") || "photo";

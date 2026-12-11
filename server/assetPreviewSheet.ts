@@ -3,6 +3,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
+import { fetchRemoteImageWithRetry, isWikimediaUrl } from "./webImageService";
 
 const execFileAsync = promisify(execFile);
 
@@ -62,14 +63,7 @@ function escapeDrawtext(text: string): string {
 
 async function fetchRemoteThumbToFile(url: string, destPath: string): Promise<boolean> {
   try {
-    const resp = await fetch(url, {
-      redirect: "follow",
-      headers: {
-        "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
-        Accept: "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
-      },
-      signal: AbortSignal.timeout(6500),
-    });
+    const resp = await fetchRemoteImageWithRetry(url, 8000);
     if (!resp.ok) return false;
     const ct = (resp.headers.get("content-type") || "").toLowerCase();
     if (ct && !ct.includes("image") && !ct.includes("octet-stream")) return false;
@@ -113,9 +107,14 @@ export async function buildAssetVisualContactSheet(params: {
 
   try {
     const renderedPaths: Array<{ idx: number; path: string }> = [];
-    const CONCURRENCY = 5;
+    const hasWikiThumbs = capped.some((it) => it.previewUrl && isWikimediaUrl(it.previewUrl));
+    // Throttle concurrency gently on Wikimedia to prevent triggering thumb.wikimedia.org HTTP 429 burst limits
+    const CONCURRENCY = hasWikiThumbs ? 2 : 5;
 
     for (let start = 0; start < capped.length; start += CONCURRENCY) {
+      if (hasWikiThumbs && start > 0) {
+        await new Promise((r) => setTimeout(r, 220));
+      }
       const batch = capped.slice(start, start + CONCURRENCY);
       await Promise.all(
         batch.map(async (item, offset) => {

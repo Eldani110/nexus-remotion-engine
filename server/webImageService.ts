@@ -33,6 +33,126 @@ export interface WebImageItem {
 const CATALOG_FILE = "catalog.json";
 const BROWSER_UA =
   "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+export const WIKIMEDIA_UA =
+  "NexusAgents-RemotionServer/1.7 (https://nexusagents.thisoftcore.com; media-bot@thisoftcore.com)";
+
+export function isWikimediaUrl(rawUrl: string): boolean {
+  try {
+    const host = new URL(rawUrl).hostname.toLowerCase();
+    return /(^|\.)(wikimedia|wikipedia)\.org$/.test(host);
+  } catch {
+    return false;
+  }
+}
+
+function buildWikimediaFallbackUrls(rawUrl: string): string[] {
+  const out: string[] = [];
+  try {
+    const u = new URL(rawUrl);
+    if (!/(^|\.)(wikimedia|wikipedia)\.org$/i.test(u.hostname)) return out;
+    const cleanPath = u.pathname;
+    // Pattern: /wikipedia/<proj>/thumb/<h1/h2>/<Filename>/<N>px-<Filename>(.png)?
+    const m = cleanPath.match(/^(\/wikipedia\/[^/]+)\/thumb\/([^/]+\/[^/]+\/([^/]+))\/[^/]+$/);
+    if (m) {
+      const [, projPrefix, origRel, fileName] = m;
+      const isSvg = /\.svg$/i.test(fileName);
+      if (!isSvg) {
+        // Direct original bitmap on upload.wikimedia.org bypasses thumb.wikimedia.org 429 throttling!
+        out.push(`https://upload.wikimedia.org${projPrefix}/${origRel}`);
+      } else {
+        // Wikimedia standard pre-cached raster widths for SVGs (960px & 500px avoid 400 on non-standard sizes like 1024px)
+        out.push(`https://upload.wikimedia.org${projPrefix}/thumb/${origRel}/960px-${fileName}.png`);
+        out.push(`https://upload.wikimedia.org${projPrefix}/thumb/${origRel}/500px-${fileName}.png`);
+      }
+    }
+    // Also try clean upload.wikimedia.org without utm query params if host was thumb.wikimedia.org
+    if (u.hostname === "thumb.wikimedia.org") {
+      out.push(`https://upload.wikimedia.org${cleanPath}`);
+    } else if (u.search) {
+      out.push(`${u.origin}${cleanPath}`);
+    }
+  } catch {
+    // Ignore malformed URLs
+  }
+  return Array.from(new Set(out)).filter((x) => x !== rawUrl);
+}
+
+/**
+ * Resilient remote image fetcher used by download_web_image, enhance_subject, remove_background,
+ * prepare_background, extract_palette and asset contact sheets.
+ * - Uses Wikimedia's required identifying User-Agent on *.wikimedia.org / *.wikipedia.org
+ * - Retries transient HTTP 429/503 with short backoff
+ * - Automatically falls back from throttled thumb.wikimedia.org URLs to upload.wikimedia.org originals
+ * - Retries 403 hotlink blocks once without Referer
+ */
+export async function fetchRemoteImageWithRetry(
+  remoteUrl: string,
+  timeoutMs = 22_000,
+): Promise<Response> {
+  const candidates = [remoteUrl, ...buildWikimediaFallbackUrls(remoteUrl)];
+  let lastResp: Response | null = null;
+  let lastErr: unknown = null;
+
+  for (let cIdx = 0; cIdx < candidates.length; cIdx++) {
+    const targetUrl = candidates[cIdx];
+    const isWiki = isWikimediaUrl(targetUrl);
+    const maxAttempts = isWiki ? 2 : 2;
+
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      const headers: Record<string, string> = {
+        "User-Agent": isWiki ? WIKIMEDIA_UA : BROWSER_UA,
+        Accept: "image/avif,image/webp,image/apng,image/png,image/jpeg,image/*,*/*;q=0.8",
+      };
+      if (!isWiki && attempt === 0) {
+        try {
+          headers.Referer = new URL(targetUrl).origin + "/";
+        } catch {}
+      }
+
+      try {
+        const resp = await fetch(targetUrl, {
+          headers,
+          redirect: "follow",
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+        if (resp.ok) return resp;
+        lastResp = resp;
+
+        // On 429/503, pause briefly and either retry or move to next fallback (e.g. upload.wikimedia.org original)
+        if (resp.status === 429 || resp.status === 503) {
+          const retryAfterSec = Number(resp.headers.get("retry-after") || "0");
+          const waitMs =
+            Number.isFinite(retryAfterSec) && retryAfterSec > 0 && retryAfterSec <= 3
+              ? retryAfterSec * 1000
+              : 650 + attempt * 700;
+          await new Promise((r) => setTimeout(r, waitMs));
+          // If Wikimedia thumb rate-limited, jump right to the upload.wikimedia.org original fallback!
+          if (isWiki && cIdx === 0 && candidates.length > 1) break;
+          continue;
+        }
+
+        // On 403 for non-Wikimedia, retry once without Referer (attempt 1 omits Referer)
+        if (resp.status === 403 && !isWiki && attempt === 0) {
+          continue;
+        }
+
+        // On 400/404 for Wikimedia thumb size (e.g. 1024px rejected by Varnish), jump to next fallback immediately
+        if (isWiki && (resp.status === 400 || resp.status === 404 || resp.status === 403)) {
+          break;
+        }
+        break;
+      } catch (err) {
+        lastErr = err;
+        if (attempt === 0) {
+          await new Promise((r) => setTimeout(r, 400));
+        }
+      }
+    }
+  }
+
+  if (lastResp) return lastResp;
+  throw lastErr instanceof Error ? lastErr : new Error("Error de red descargando imagen remota.");
+}
 
 export function getWebImagesDir(mediaDir: string): string {
   const dir = path.join(mediaDir, "web-images");
@@ -171,13 +291,13 @@ async function searchWikimediaImages(params: {
       const origH = Number(info.height) || 0;
       if (origW < params.minWidth && origH < params.minWidth) continue;
 
-      // Prefer Wikimedia's 1600px thumburl for giant 8000px TIFF/JPG scans so downloads stay fast & crisp
+      // Prefer direct upload.wikimedia.org original up to 3400px (avoids thumb.wikimedia.org 429 rate limits)
       const downloadUrl =
-        origW > 2200 && info.thumburl ? String(info.thumburl) : String(info.url || "");
+        origW > 3400 && info.thumburl ? String(info.thumburl) : String(info.url || "");
       if (!downloadUrl) continue;
 
-      const effectiveW = origW > 2200 && info.thumbwidth ? Number(info.thumbwidth) : origW;
-      const effectiveH = origW > 2200 && info.thumbheight ? Number(info.thumbheight) : origH;
+      const effectiveW = origW > 3400 && info.thumbwidth ? Number(info.thumbwidth) : origW;
+      const effectiveH = origW > 3400 && info.thumbheight ? Number(info.thumbheight) : origH;
       const cleanTitle = String(p.title || "")
         .replace(/^File:/i, "")
         .replace(/\.[a-z0-9]+$/i, "")
@@ -613,15 +733,7 @@ export async function downloadAndCacheWebImage(params: {
     }
   }
 
-  const resp = await fetch(remoteUrl, {
-    headers: {
-      "User-Agent": BROWSER_UA,
-      Accept: "image/avif,image/webp,image/apng,image/png,image/jpeg,image/*,*/*;q=0.8",
-      Referer: new URL(remoteUrl).origin + "/",
-    },
-    redirect: "follow",
-    signal: AbortSignal.timeout(20_000),
-  });
+  const resp = await fetchRemoteImageWithRetry(remoteUrl, 22_000);
 
   if (!resp.ok) {
     throw new Error(`El servidor remoto rechazó la descarga de imagen (HTTP ${resp.status}).`);
