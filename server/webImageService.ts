@@ -205,8 +205,8 @@ function extractDomain(url?: string): string | undefined {
   }
 }
 
-function isWatermarkedDomain(url: string): boolean {
-  return /(shutterstock|gettyimages|istockphoto|alamy|dreamstime|123rf|depositphotos|vecteezy|stock\.adobe|pngwing|pngtree|pngegg|cleanpng|favpng|pngitem|kindpng|nicepng|seekpng|toppng|vhv\.rs|pngkey|pngfind|pngaaa|imgbin|kissclipart|pngmart|pngall|pngplay|pngguru|hiclipart|dlpng)/i.test(
+export function isWatermarkedDomain(url: string): boolean {
+  return /(shutterstock|gettyimages|istockphoto|alamy|dreamstime|123rf|depositphotos|vecteezy|stock\.adobe|magnific|freepik|rawpixel|elements\.envato|envato|canva\.com|stockcake|pngwing|pngtree|pngegg|cleanpng|favpng|pngitem|kindpng|nicepng|seekpng|toppng|vhv\.rs|pngkey|pngfind|pngaaa|imgbin|kissclipart|pngmart|pngall|pngplay|pngguru|hiclipart|dlpng|watermark|mockup[-_]?template|preview[-_]?watermark)/i.test(
     url,
   );
 }

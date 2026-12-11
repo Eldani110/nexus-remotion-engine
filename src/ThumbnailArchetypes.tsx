@@ -1342,11 +1342,13 @@ export const RivalryDualPortrait: React.FC<{
 }) => {
   const safeLeftScale = Math.max(0.65, Math.min(1.85, leftScale));
   const safeRightScale = Math.max(0.65, Math.min(1.85, rightScale));
-  const baseBandH = bottomHook ? 496 : 576;
-  const leftImgH = Math.round(baseBandH * safeLeftScale);
-  const rightImgH = Math.round(baseBandH * safeRightScale);
-  const leftTop = Math.max(142, Math.round(154 - (safeLeftScale - 1) * 28)) + leftOffsetY;
-  const rightTop = Math.max(142, Math.round(154 - (safeRightScale - 1) * 28)) + rightOffsetY;
+  const baseBandH = bottomHook ? 498 : 576;
+  const leftImgH = Math.min(bottomHook ? 536 : 620, Math.round(baseBandH * safeLeftScale));
+  const rightImgH = Math.min(bottomHook ? 536 : 620, Math.round(baseBandH * safeRightScale));
+  // Ground both busts flush behind the bottom gold bar (height 82px, zIndex 9) or bottom edge — ZERO floating bodies!
+  const floorBottom = bottomHook ? 76 : -8;
+  const leftBottom = floorBottom - leftOffsetY;
+  const rightBottom = floorBottom - rightOffsetY;
 
   return (
   <AbsoluteFill style={{ background: "#090d16", overflow: "hidden" }}>
@@ -1393,16 +1395,16 @@ export const RivalryDualPortrait: React.FC<{
       }}
     />
 
-    {/* HUGE Left Protagonist Cutout — top-anchored zoom WITHOUT inner horizontal overflow:hidden guillotine! */}
+    {/* HUGE Left Protagonist Cutout — bottom-grounded to gold bar / floor WITHOUT horizontal guillotine! */}
     <div
       style={{
         position: "absolute",
         left: -48 - Math.round(Math.max(0, safeLeftScale - 1) * 60) + leftOffsetX,
-        top: leftTop,
+        bottom: leftBottom,
         height: leftImgH,
         width: 540,
         display: "flex",
-        alignItems: "flex-start",
+        alignItems: "flex-end",
         justifyContent: "center",
         zIndex: 5,
       }}
@@ -1419,16 +1421,16 @@ export const RivalryDualPortrait: React.FC<{
       />
     </div>
 
-    {/* HUGE Right Protagonist / Rival Cutout — mirrored top-anchored zoom WITHOUT inner horizontal overflow:hidden guillotine! */}
+    {/* HUGE Right Protagonist / Rival Cutout — mirrored bottom-grounded WITHOUT horizontal guillotine! */}
     <div
       style={{
         position: "absolute",
         right: -48 - Math.round(Math.max(0, safeRightScale - 1) * 60) - rightOffsetX,
-        top: rightTop,
+        bottom: rightBottom,
         height: rightImgH,
         width: 540,
         display: "flex",
-        alignItems: "flex-start",
+        alignItems: "flex-end",
         justifyContent: "center",
         zIndex: 5,
       }}

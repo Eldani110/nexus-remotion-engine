@@ -21,6 +21,7 @@ import {
   type PortraitSilhouetteMetrics,
 } from "./graphicDesignService";
 import { selectAiBackground } from "./aiBackgroundBankService";
+import { isWatermarkedDomain } from "./webImageService";
 
 export type DesignTemplateId =
   | "podcast_hero_quote"
@@ -1396,6 +1397,120 @@ export default ${id};
   }
   const tsxSourcePath = path.join(projectRoot, "src", "custom", `${id}.tsx`);
 
+  // 6b. Hard Automated Anti-Bad-Input Quality Gates (runs on BOTH single renders and A/B/C variants!)
+  // Ensures bad assets (duplicated images, non-person icons in portrait slots, watermarked/text backgrounds,
+  // or stray non-bust framing mismatches) ALWAYS fail technical audit instead of slipping through!
+  const PERSON_REQUIRED_TEMPLATES = new Set<DesignTemplateId>([
+    "rivalry_dual",
+    "empire_origin",
+    "monochrome_brand_drama",
+    "downfall_arrow_logo",
+    "origin_product_vintage",
+    "podcast_hero_quote",
+    "podcast_faceoff_bold",
+    "dark_studio_podcast",
+    "concept_diagram_behind",
+    "curve_story_grid",
+    "whiteboard_mindmap",
+    "creator_reaction",
+    "brand_history",
+  ]);
+  const normalizeSlotAssetKey = (raw?: string): string => {
+    if (!raw || typeof raw !== "string") return "";
+    const trimmed = raw.trim();
+    if (!trimmed) return "";
+    try {
+      const u = new URL(trimmed);
+      return decodeURIComponent(path.basename(u.pathname)).toLowerCase();
+    } catch {
+      return decodeURIComponent(path.basename(trimmed.split("?")[0])).toLowerCase();
+    }
+  };
+  const applyAssetIntegrityGates = (audit?: DesignAuditReport) => {
+    if (!audit) return;
+
+    // Gate 1: DUPLICATE_ASSET_ACROSS_SLOTS (same file/URL reused across 2+ distinct visual slots!)
+    const rawSlotEntries: Array<[string, string | undefined]> = [
+      ["background", resolvedBg],
+      ["archivePhoto", resolvedArchivePhoto],
+      ["buildingImage", resolvedBuilding],
+      ["subject", typeof recipe.subject === "string" ? recipe.subject : (recipe.subject as any)?.url || subjRes?.url],
+      ["leftSubject", typeof recipe.leftSubject === "string" ? recipe.leftSubject : (recipe.leftSubject as any)?.url || leftRes?.url],
+      ["rightSubject", typeof recipe.rightSubject === "string" ? recipe.rightSubject : (recipe.rightSubject as any)?.url || rightRes?.url],
+      ["logo", typeof recipe.logo === "string" ? recipe.logo : (recipe.logo as any)?.url || resolvedLogo],
+      ["productImage", typeof recipe.productImage === "string" ? recipe.productImage : (recipe.productImage as any)?.url || resolvedProduct],
+      ["propImage", typeof recipe.propImage === "string" ? recipe.propImage : (recipe.propImage as any)?.url || resolvedProp],
+    ];
+    const seenAssets = new Map<string, string>();
+    const dupPairs: string[] = [];
+    for (const [slotName, val] of rawSlotEntries) {
+      const key = normalizeSlotAssetKey(val);
+      if (!key) continue;
+      const prevSlot = seenAssets.get(key);
+      if (prevSlot) {
+        dupPairs.push(`${prevSlot} y ${slotName} ("${key}")`);
+      } else {
+        seenAssets.set(key, slotName);
+      }
+    }
+    if (dupPairs.length > 0) {
+      audit.score = Math.max(0, audit.score - 35);
+      audit.issues.push({
+        code: "DUPLICATE_ASSET_ACROSS_SLOTS",
+        severity: "error",
+        message: `⛔ INSUMO REPETIDO EN MÚLTIPLES SLOTS: usaste el mismo archivo en ${dupPairs.join("; ")}. Cada slot visual debe tener un activo distinto y específico.`,
+        fix: "Descarga un fondo limpio del Banco de Fondos IA ('search_ai_backgrounds'), el logo oficial desde Iconify ('search_vectors' con style:'logos') y una foto real diferente para cada persona o foto histórica.",
+      });
+    }
+
+    // Gate 2: SUBJECT_NOT_PORTRAIT_IN_PERSON_SLOT (non-person icon/phone/object shoved into a human portrait slot!)
+    if (PERSON_REQUIRED_TEMPLATES.has(template)) {
+      const portraitChecks: Array<[string, PortraitSilhouetteMetrics | undefined]> = [
+        ["subject", subjRes?.metrics],
+        ["leftSubject", leftRes?.metrics],
+        ["rightSubject", rightRes?.metrics],
+      ];
+      for (const [slotName, m] of portraitChecks) {
+        if (!m) continue;
+        // If silhouette doesn't pass human portrait geometry (neither likely portrait nor floating head), reject!
+        if (!m.isLikelyPortrait && !m.isFloatingHeadNoShoulders) {
+          audit.score = Math.max(0, audit.score - 32);
+          audit.issues.push({
+            code: "SUBJECT_NOT_PORTRAIT_IN_PERSON_SLOT",
+            severity: "error",
+            message: `⛔ INSUMO INCORRECTO EN SLOT DE PERSONA ('${slotName}'): la imagen colocada en la plantilla '${template}' no tiene silueta de retrato humano con hombros (parece un ícono, objeto cuadrado o celular).`,
+            fix: "Busca una fotografía REAL de la persona protagonista con 'search_web_images' (o 'source: \"web\"' si Wikimedia no trae buenas opciones) en plano busto con hombros completos, procésala con 'enhance_subject' y reemplaza ese slot.",
+          });
+        }
+      }
+    }
+
+    // Gate 3: SUSPECT_WATERMARK_OR_TEXT_BG (background URL/filename looks like a watermarked stock or text-cluttered wallpaper!)
+    const bgSuspectRe = /(magnific|freepik|shutterstock|getty|alamy|istock|dreamstime|123rf|vecteezy|watermark|mockup|message[_ -]?bubbles|text[_ -]?bubbles|pattern[_ -]?wall|canva|template[_ -]?preview)/i;
+    for (const [bgSlot, bgUrl] of [
+      ["background", resolvedBg],
+      ["rightBackground", resolvedRightBg],
+      ["archivePhoto", resolvedArchivePhoto],
+    ] as Array<[string, string | undefined]>) {
+      if (!bgUrl) continue;
+      if (isWatermarkedDomain(bgUrl) || bgSuspectRe.test(bgUrl)) {
+        audit.score = Math.max(0, audit.score - 30);
+        audit.issues.push({
+          code: "SUSPECT_WATERMARK_OR_TEXT_BG",
+          severity: "error",
+          message: `⛔ FONDO CON POSIBLE MARCA DE AGUA O TEXTO PARÁSITO en '${bgSlot}' ("${normalizeSlotAssetKey(bgUrl)}").`,
+          fix: "OBLIGATORIO: reemplaza este fondo usando el Banco de Fondos IA calibrado ('search_ai_backgrounds' -> 'select_ai_background'), que garantiza 0 % marcas de agua, 0 % texto basura e iluminación cinematográfica de estudio.",
+        });
+      }
+    }
+
+    // Recompute pass/grade cleanly after hard gates!
+    const hasError = audit.issues.some((i) => i.severity === "error");
+    audit.pass = !hasError && audit.score >= 76;
+    audit.grade =
+      audit.score >= 92 ? "S" : audit.score >= 84 ? "A" : audit.score >= 74 ? "B" : audit.score >= 60 ? "C" : "F";
+  };
+
   // 7. Render single design OR 3 A/B/C YouTube Feed Simulator variants
   if (wantsVariants) {
     const varRes = await renderThumbnailVariants({
@@ -1410,6 +1525,9 @@ export default ${id};
       designsDir,
       baseUrl,
     });
+    if (Array.isArray(varRes.designAudits)) {
+      for (const da of varRes.designAudits) applyAssetIntegrityGates(da);
+    }
 
     // Also attach X-Ray Blueprint QA of Variant A!
     const primaryVariant = varRes.variants[0];
@@ -1467,6 +1585,7 @@ export default ${id};
     designsDir,
     baseUrl,
   });
+  applyAssetIntegrityGates(singleRes.designAudit);
 
   // Generate X-Ray Blueprint QA Sheet so the LLM sees exact spatial lanes & telemetry!
   const xrayName = `${id}_xray_${Date.now()}.jpg`;

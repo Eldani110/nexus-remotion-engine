@@ -11,7 +11,8 @@ export type LayoutDefectType =
   | "element_overlap"
   | "text_clipping"
   | "cramped_edge"
-  | "vertical_imbalance";
+  | "vertical_imbalance"
+  | "floating_subject";
 
 export interface CanvasRect {
   x: number;
@@ -35,6 +36,7 @@ export interface TextBoxSnapshot extends CanvasRect {
   textColor?: string;
   bgColor?: string;
   hasStroke?: boolean;
+  imgSrc?: string;
 }
 
 export interface FrameLayoutAuditResult {
@@ -173,6 +175,7 @@ interface RawDomNodeInfo {
   textColor?: string;
   bgColor?: string;
   hasStroke?: boolean;
+  imgSrc?: string;
 }
 
 interface RawDomFrameSnapshot {
@@ -494,6 +497,33 @@ function analyzeFrameDomGeometry(params: {
     }
   }
 
+  // 4. Floating Human Bust / Cutout Gap Detector (horizontal thumbnails 16:9):
+  // If a human portrait cutout (/media/cutouts/, non-logo) ends >96px above the canvas bottom (floating in mid-air
+  // instead of grounded to the bottom edge or a bottom ribbon bar at height - 82px), flag FLOATING_SUBJECT_GAP!
+  if (!isVertical && width >= 1000 && height >= 560) {
+    const nonPersonImgRe = /(logo|brand|icon|badge|product|prop|building|car|phone|arrow|stamp|sticker|vector|coin|chart)/i;
+    for (const n of foreground) {
+      if (n.tag !== "img" || !n.imgSrc) continue;
+      if (!/\/media\/cutouts\//i.test(n.imgSrc)) continue;
+      if (nonPersonImgRe.test(n.imgSrc)) continue;
+      if (n.h < height * 0.34) continue; // ignore small thumbnails/badges
+      const bottomY = n.y + n.h;
+      const gapToFloor = height - bottomY;
+      // Grounded cleanly if touching bottom (<= 16px) OR resting on a bottom hook bar (~74-96px from bottom)
+      if (gapToFloor > 106 && bottomY > height * 0.45) {
+        const box = clampRect({ x: n.x, y: n.y, w: n.w, h: n.h }, width, height);
+        defects.push({
+          type: "floating_subject",
+          severity: "error",
+          message: `Busto de persona flotando en el aire (${Math.round(gapToFloor)}px por encima del borde inferior): el corte del torso queda suspendido sin apoyarse en el piso ni en la barra inferior.`,
+          fixHint: "Ancla el contenedor del retrato al borde inferior ('bottom: 0' o sobre el zócalo con 'alignItems: flex-end') o usa 'framing: \"bust\"' y una escala mayor para apoyar los hombros en la base.",
+          box,
+        });
+        highlightBoxes.push({ ...box, severity: "error" });
+      }
+    }
+  }
+
   // Cap defects per frame so output stays razor-focused and readable for the agent
   const sortedDefects = [
     ...defects.filter((d) => d.severity === "error"),
@@ -674,7 +704,8 @@ const DOM_SNAPSHOT_IIFE = `(function(canvasW, canvasH) {
       zIndex: parseInt(style.zIndex || "0", 10) || 0,
       textColor: style.color || "",
       bgColor: (bg && bg !== "transparent" && bg !== "rgba(0, 0, 0, 0)") ? bg : "",
-      hasStroke: parseFloat(style.webkitTextStrokeWidth || "0") >= 2 || (style.textShadow && style.textShadow !== "none" && style.textShadow.length > 25)
+      hasStroke: parseFloat(style.webkitTextStrokeWidth || "0") >= 2 || (style.textShadow && style.textShadow !== "none" && style.textShadow.length > 25),
+      imgSrc: tag === "img" ? String(el.getAttribute("src") || el.currentSrc || "").slice(0, 260) : ""
     });
   }
   for (var i = 0; i < keptEls.length; i++) {

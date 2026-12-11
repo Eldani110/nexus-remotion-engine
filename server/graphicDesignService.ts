@@ -877,6 +877,16 @@ export async function renderGraphicDesign(params: {
             });
             if (d.box) filteredBoxes.push({ ...d.box, severity: sev });
             if (d.secondBox) filteredBoxes.push({ ...d.secondBox, severity: sev });
+          } else if (d.type === "floating_subject") {
+            filteredDefects.push(d);
+            designAudit.score = Math.max(0, designAudit.score - 28);
+            designAudit.issues.push({
+              code: "FLOATING_SUBJECT_GAP",
+              severity: "error",
+              message: `⛔ RETRATO FLOTANDO EN EL AIRE: ${d.message}`,
+              fix: d.fixHint || "Ancla la persona al borde inferior o a la barra inferior ('alignItems: flex-end', 'bottom: 0') y aumenta su escala para que el busto repose físicamente sobre la base.",
+            });
+            if (d.box) filteredBoxes.push({ ...d.box, severity: "error" });
           } else if (d.type === "vertical_imbalance") {
             filteredDefects.push(d);
             designAudit.score = Math.max(0, designAudit.score - 8);
@@ -1969,6 +1979,157 @@ export async function analyzeCutoutSilhouette(input: Buffer | string): Promise<P
  * 3) Camera-Raw / Clarity punch (selective contrast, saturation & sharpness)
  * 4) Real directional Light Wrap / Rim-Light painted ONLY on alpha edges so the cutout blends naturally into any background!
  */
+/**
+ * Connected-component alpha island cleaner for portrait cutouts.
+ * Removes disconnected floating artifacts left behind by background removal (e.g. a stray logo behind a shoulder,
+ * mic stand fragment, or background scrap) while keeping the main person body intact.
+ */
+async function cleanDisconnectedCutoutIslands(pngBuffer: Buffer): Promise<{ buffer: Buffer; removedIslands: number }> {
+  try {
+    const { data: fullData, info: fullInfo } = await sharp(pngBuffer)
+      .ensureAlpha()
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    const fullW = fullInfo.width;
+    const fullH = fullInfo.height;
+    if (fullW < 32 || fullH < 32) return { buffer: pngBuffer, removedIslands: 0 };
+
+    const gridW = Math.min(240, fullW);
+    const gridH = Math.max(24, Math.round((fullH / fullW) * gridW));
+    const small = await sharp(pngBuffer)
+      .ensureAlpha()
+      .resize(gridW, gridH, { fit: "fill", kernel: "nearest" })
+      .raw()
+      .toBuffer();
+
+    const n = gridW * gridH;
+    const labels = new Int32Array(n);
+    const compAreas: number[] = [0];
+    const compBoxes: Array<{ minX: number; maxX: number; minY: number; maxY: number }> = [
+      { minX: 0, maxX: 0, minY: 0, maxY: 0 },
+    ];
+    const queue = new Int32Array(n);
+    let nextLabel = 0;
+
+    for (let idx = 0; idx < n; idx++) {
+      if (labels[idx] !== 0) continue;
+      if (small[idx * 4 + 3] < 28) continue;
+      nextLabel++;
+      let head = 0;
+      let tail = 0;
+      queue[tail++] = idx;
+      labels[idx] = nextLabel;
+      let area = 0;
+      let minX = gridW;
+      let maxX = 0;
+      let minY = gridH;
+      let maxY = 0;
+
+      while (head < tail) {
+        const cur = queue[head++];
+        const cx = cur % gridW;
+        const cy = (cur - cx) / gridW;
+        area++;
+        if (cx < minX) minX = cx;
+        if (cx > maxX) maxX = cx;
+        if (cy < minY) minY = cy;
+        if (cy > maxY) maxY = cy;
+
+        // 4-connected neighbors
+        if (cx > 0) {
+          const nb = cur - 1;
+          if (labels[nb] === 0 && small[nb * 4 + 3] >= 28) {
+            labels[nb] = nextLabel;
+            queue[tail++] = nb;
+          }
+        }
+        if (cx + 1 < gridW) {
+          const nb = cur + 1;
+          if (labels[nb] === 0 && small[nb * 4 + 3] >= 28) {
+            labels[nb] = nextLabel;
+            queue[tail++] = nb;
+          }
+        }
+        if (cy > 0) {
+          const nb = cur - gridW;
+          if (labels[nb] === 0 && small[nb * 4 + 3] >= 28) {
+            labels[nb] = nextLabel;
+            queue[tail++] = nb;
+          }
+        }
+        if (cy + 1 < gridH) {
+          const nb = cur + gridW;
+          if (labels[nb] === 0 && small[nb * 4 + 3] >= 28) {
+            labels[nb] = nextLabel;
+            queue[tail++] = nb;
+          }
+        }
+      }
+      compAreas.push(area);
+      compBoxes.push({ minX, maxX, minY, maxY });
+    }
+
+    if (nextLabel <= 1) return { buffer: pngBuffer, removedIslands: 0 };
+
+    // Identify largest connected component (main person torso+head)
+    let mainLabel = 1;
+    for (let l = 2; l <= nextLabel; l++) {
+      if (compAreas[l] > compAreas[mainLabel]) mainLabel = l;
+    }
+    const mainArea = compAreas[mainLabel];
+    const mainBox = compBoxes[mainLabel];
+    const padX = Math.max(3, Math.round(gridW * 0.025));
+    const padY = Math.max(3, Math.round(gridH * 0.025));
+
+    const keep = new Uint8Array(nextLabel + 1);
+    keep[mainLabel] = 1;
+    let removedIslands = 0;
+
+    for (let l = 1; l <= nextLabel; l++) {
+      if (l === mainLabel) continue;
+      const b = compBoxes[l];
+      const touchesMainBox =
+        b.maxX >= mainBox.minX - padX &&
+        b.minX <= mainBox.maxX + padX &&
+        b.maxY >= mainBox.minY - padY &&
+        b.minY <= mainBox.maxY + padY;
+      // Keep only genuinely large secondary parts (>= 22% of main body, e.g. a second person in a group)
+      // OR tiny fragments tightly hugging the main body silhouette (hair locks / ears);
+      // Erase disconnected floating logos, badges, or background scraps!
+      if (compAreas[l] >= mainArea * 0.22 || (touchesMainBox && compAreas[l] < mainArea * 0.025)) {
+        keep[l] = 1;
+      } else {
+        removedIslands++;
+      }
+    }
+
+    if (removedIslands === 0) return { buffer: pngBuffer, removedIslands: 0 };
+
+    // Zero alpha of removed islands on full-resolution buffer
+    const outRaw = Buffer.from(fullData);
+    for (let y = 0; y < fullH; y++) {
+      const gy = Math.min(gridH - 1, Math.floor((y / fullH) * gridH));
+      for (let x = 0; x < fullW; x++) {
+        const gx = Math.min(gridW - 1, Math.floor((x / fullW) * gridW));
+        const lbl = labels[gy * gridW + gx];
+        if (lbl > 0 && !keep[lbl]) {
+          outRaw[(y * fullW + x) * 4 + 3] = 0;
+        }
+      }
+    }
+
+    const cleanedPng = await sharp(outRaw, {
+      raw: { width: fullW, height: fullH, channels: 4 },
+    })
+      .png()
+      .toBuffer();
+
+    return { buffer: cleanedPng, removedIslands };
+  } catch {
+    return { buffer: pngBuffer, removedIslands: 0 };
+  }
+}
+
 export async function enhanceSubjectPhoto(params: {
   base64?: string;
   url?: string;
@@ -2057,6 +2218,13 @@ export async function enhanceSubjectPhoto(params: {
       output: { format: "image/png", quality: 1 },
     });
     workingPng = Buffer.from(await resultBlob.arrayBuffer());
+  }
+
+  // Auto-clean disconnected floating islands (stray logos/badges/background scraps next to a portrait)
+  const isLikelyLogoOrIconFile = /(logo|brand|icon|badge|text|wordmark|vector|stamp|product)/i.test(sourceLabel);
+  if (!isLikelyLogoOrIconFile && framing !== "original") {
+    const islandClean = await cleanDisconnectedCutoutIslands(workingPng);
+    workingPng = islandClean.buffer;
   }
 
   try {
