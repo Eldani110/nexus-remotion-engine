@@ -1,6 +1,6 @@
 {
   "name": "nexus-remotion-engine",
-  "version": "1.8.1",
+  "version": "1.8.2",
   "description": "Nexus Agents Remotion Video & Declarative Graphic Design Engine (Whisper, Waifu2x ONNX, AI Background Bank, Audio Mastering)",
   "repository": {
     "type": "git",

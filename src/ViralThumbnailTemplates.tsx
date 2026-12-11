@@ -1739,8 +1739,8 @@ export const BeforeAfterClean: React.FC<{
   font = "Montserrat",
 }) => {
   const fontFamily = loadVideoFont(font);
-  const leftSize = fitSingleLineFontSize(leftLabel.toUpperCase(), fontFamily, 560, 48, 86, 900);
-  const rightSize = fitSingleLineFontSize(rightLabel.toUpperCase(), fontFamily, 560, 48, 86, 900);
+  const leftSize = fitSingleLineFontSize(leftLabel.toUpperCase(), fontFamily, 515, 34, 82, 900);
+  const rightSize = fitSingleLineFontSize(rightLabel.toUpperCase(), fontFamily, 515, 34, 82, 900);
   const sharedSize = Math.min(leftSize, rightSize);
 
   return (

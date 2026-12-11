@@ -322,12 +322,12 @@ export const DocumentaryPoster: React.FC<{
           )}
           <ImpactText
             font={font}
-            size={subjectSide === "center" ? 164 : 138}
+            size={subjectSide === "center" ? 164 : subjectImage ? 122 : 138}
             color={headlineColor}
             strokeWidth={11}
             align={textAlign}
             lineHeight={0.9}
-            style={{ maxWidth: subjectSide === "center" ? "96%" : "64%" }}
+            style={{ maxWidth: subjectSide === "center" ? "96%" : subjectImage ? "50%" : "64%" }}
           >
             {headlineMain}
           </ImpactText>

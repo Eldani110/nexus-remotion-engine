@@ -1463,23 +1463,48 @@ export default ${id};
       });
     }
 
+    // Gate 1b: EMPIRE_MISSING_DISTINCT_ARCHIVE_PHOTO (empire_origin MUST have its own distinct archival/historical photo in the center frame!)
+    if (template === "empire_origin") {
+      const effectiveCenterPhoto = resolvedArchivePhoto || resolvedBuilding || resolvedRightBg;
+      const bgKey = normalizeSlotAssetKey(resolvedBg);
+      const centerKey = normalizeSlotAssetKey(effectiveCenterPhoto);
+      if (!centerKey || (bgKey && centerKey === bgKey)) {
+        audit.score = Math.max(0, audit.score - 28);
+        audit.issues.push({
+          code: "EMPIRE_MISSING_DISTINCT_ARCHIVE_PHOTO",
+          severity: "error",
+          message: "⛔ FALTA FOTO HISTÓRICA DISTINTA EN 'empire_origin': omitiste 'archivePhoto' (o repetiste el mismo fondo), haciendo que el cuadro B&N central muestre exactamente la misma imagen que el fondo.",
+          fix: "Descarga una fotografía histórica/documental real distinta (ej. oficinas originales, equipo fundador o versión antigua del producto) y pásala en 'archivePhoto' dentro de 'compose_design' / 'refine_design'.",
+        });
+      }
+    }
+
     // Gate 2: SUBJECT_NOT_PORTRAIT_IN_PERSON_SLOT (non-person icon/phone/object shoved into a human portrait slot!)
+    // Refined so real humans gesturing/raising a hand do NOT trigger false positives while icons/logos/phones ALWAYS fail.
     if (PERSON_REQUIRED_TEMPLATES.has(template)) {
-      const portraitChecks: Array<[string, PortraitSilhouetteMetrics | undefined]> = [
-        ["subject", subjRes?.metrics],
-        ["leftSubject", leftRes?.metrics],
-        ["rightSubject", rightRes?.metrics],
+      const nonPersonSlotRe = /(logo|icon|badge|vector|symbol|phone|product|brand|vec_|wa_icon)/i;
+      const portraitChecks: Array<[string, PortraitSilhouetteMetrics | undefined, string | undefined]> = [
+        ["subject", subjRes?.metrics, typeof recipe.subject === "string" ? recipe.subject : (recipe.subject as any)?.url || subjRes?.url],
+        ["leftSubject", leftRes?.metrics, typeof recipe.leftSubject === "string" ? recipe.leftSubject : (recipe.leftSubject as any)?.url || leftRes?.url],
+        ["rightSubject", rightRes?.metrics, typeof recipe.rightSubject === "string" ? recipe.rightSubject : (recipe.rightSubject as any)?.url || rightRes?.url],
       ];
-      for (const [slotName, m] of portraitChecks) {
+      for (const [slotName, m, slotUrl] of portraitChecks) {
         if (!m) continue;
-        // If silhouette doesn't pass human portrait geometry (neither likely portrait nor floating head), reject!
-        if (!m.isLikelyPortrait && !m.isFloatingHeadNoShoulders) {
+        const looksLikeIconByName = Boolean(slotUrl && nonPersonSlotRe.test(slotUrl));
+        const topWidthRatio = m.headPeakW / Math.max(1, m.width);
+        const looksLikeBoxOrIconShape =
+          m.aspectRatio >= 0.90 &&
+          m.aspectRatio <= 1.12 &&
+          topWidthRatio >= 0.78 &&
+          m.shoulderExpansion < 1.12 &&
+          m.bottomWidthRatio < 1.08;
+        if (looksLikeIconByName || (!m.isLikelyPortrait && !m.isFloatingHeadNoShoulders && looksLikeBoxOrIconShape)) {
           audit.score = Math.max(0, audit.score - 32);
           audit.issues.push({
             code: "SUBJECT_NOT_PORTRAIT_IN_PERSON_SLOT",
             severity: "error",
-            message: `⛔ INSUMO INCORRECTO EN SLOT DE PERSONA ('${slotName}'): la imagen colocada en la plantilla '${template}' no tiene silueta de retrato humano con hombros (parece un ícono, objeto cuadrado o celular).`,
-            fix: "Busca una fotografía REAL de la persona protagonista con 'search_web_images' (o 'source: \"web\"' si Wikimedia no trae buenas opciones) en plano busto con hombros completos, procésala con 'enhance_subject' y reemplaza ese slot.",
+            message: `⛔ INSUMO INCORRECTO EN SLOT DE PERSONA ('${slotName}'): la imagen colocada en la plantilla '${template}' parece un ícono, logo u objeto cuadrado en lugar de un retrato humano real.`,
+            fix: "Busca una fotografía REAL de la persona protagonista con 'search_web_images' (o 'source: \"web\"') en plano busto limpio (sin botellas ni objetos delante), procésala con 'enhance_subject' y reemplaza ese slot.",
           });
         }
       }
