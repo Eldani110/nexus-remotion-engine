@@ -17,7 +17,7 @@ import {
   removeImageBackground,
   renderGraphicDesign,
   renderThumbnailVariants,
-  type DesignAuditResult,
+  type DesignAuditReport,
   type PortraitSilhouetteMetrics,
 } from "./graphicDesignService";
 import { selectAiBackground } from "./aiBackgroundBankService";
@@ -31,7 +31,18 @@ export type DesignTemplateId =
   | "editorial_collage"
   | "split_compare"
   | "brutal_stat"
-  | "product_3d";
+  | "product_3d"
+  | "empire_origin"
+  | "concept_diagram_behind"
+  | "vintage_quote_split"
+  | "curve_story_grid"
+  | "whiteboard_mindmap"
+  | "monochrome_brand_drama"
+  | "downfall_arrow_logo"
+  | "podcast_faceoff_bold"
+  | "origin_product_vintage"
+  | "dark_studio_podcast"
+  | "before_after_clean";
 
 export interface DesignAssetInput {
   url?: string;
@@ -70,6 +81,23 @@ export interface ComposeDesignRecipe {
   leftLabel?: string;
   rightLabel?: string;
   centerBadgeText?: string;
+  // Extended slots for the 11 viral studio templates
+  archivePhoto?: AssetInputOrString;
+  headlineLeft?: string;
+  headlineAccent?: string;
+  mainLine?: string;
+  accentLine?: string;
+  highlightWord?: string;
+  mainWord?: string;
+  actLeftTitle?: string;
+  actLeftSub?: string;
+  actRightTitle?: string;
+  actRightSub?: string;
+  pointLabels?: string[];
+  curveLabels?: string[];
+  clusters?: Array<{ title: string; bullets: string[] }>;
+  invertLogoToWhite?: boolean;
+  arrowColor?: string;
   // Real photographic / pre-made AI Bank assets (URLs, base64 from chat attachmentIndex, or "ai:<category>" shortcut!)
   background?: AssetInputOrString;
   rightBackground?: AssetInputOrString;
@@ -171,6 +199,83 @@ export const DESIGN_TEMPLATES_CATALOG = [
     bestFor: "Producto o captura en perspectiva 3D flotante con halo luminoso + titular limpio a la izquierda",
     requiredFields: ["headline", "productImage"],
     optionalFields: ["background", "subBadge", "accentColor"],
+  },
+  {
+    id: "empire_origin",
+    label: "Documental de Imperio / Marca (Estilo '¿CÓMO CREÓ SU IMPERIO?' — Arcor)",
+    bestFor: "Fondo oscuro real de productos de la marca + titular blanco ancho arriba + logo oficial grande con aura dorada a la izquierda + foto histórica B/N inclinada al centro + flecha roja curva limpia + fundador a la derecha",
+    requiredFields: ["headline", "background", "logo", "archivePhoto", "subject"],
+    optionalFields: ["accentColor", "arrowColor", "subjectScale", "backgroundBrightness", "backgroundBlur"],
+  },
+  {
+    id: "concept_diagram_behind",
+    label: "Educativo / Framework / Diagrama en Cuadrícula Blanca (Estilo 'STORYTELLING')",
+    bestFor: "Hoja cuadriculada blanca limpia + 1 palabra gigante negra detrás de la cabeza + gráfica de 3 actos/framework pasando por detrás del protagonista centrado",
+    requiredFields: ["headline", "subject"],
+    optionalFields: ["actLeftTitle", "actLeftSub", "actRightTitle", "actRightSub", "pointLabels", "accentColor", "subjectScale"],
+  },
+  {
+    id: "vintage_quote_split",
+    label: "Mentalidad / Disciplina / Conferencia Vintage (Estilo 'TE FALTA DISCIPLINA? MIRA ESTO')",
+    bestFor: "Foto vintage/sepia de mentor o conferencista a la izquierda fundiéndose a negro mate a la derecha + titular gigante en cursiva condensada con remate rojo/amarillo",
+    requiredFields: ["background", "topLine", "mainLine", "accentLine"],
+    optionalFields: ["accentColor", "tone"],
+  },
+  {
+    id: "curve_story_grid",
+    label: "Tutorial / Curva Narrativa con Pincelada (Estilo 'Addicting Storytelling')",
+    bestFor: "Cuadrícula blanca + curva orgánica negra con círculos y flechas de marcador azul/acento + protagonista centrado + título inferior con pincelada de color en la palabra clave",
+    requiredFields: ["highlightWord", "mainWord", "subject"],
+    optionalFields: ["accentColor", "curveLabels", "subjectScale"],
+  },
+  {
+    id: "whiteboard_mindmap",
+    label: "Pizarra / Mapa Mental de Creador (Estilo 'Storytelling Adictivo')",
+    bestFor: "Pared de color vibrante + pizarra blanca enmarcada con mapa mental radial de 5 nodos y título central resaltado + presentador en primer plano a la izquierda",
+    requiredFields: ["topLine", "mainLine", "subject"],
+    optionalFields: ["accentColor", "clusters", "subjectScale"],
+  },
+  {
+    id: "monochrome_brand_drama",
+    label: "Historia Dramática de Marca (Estilo 'LA HISTORIA DE NIKE')",
+    bestFor: "Fondo rojo/marca texturizado grunge oscuro + titular blanco limpio arriba + retrato del fundador en blanco y negro de alto contraste a la izquierda + logo gigante blanco a la derecha",
+    requiredFields: ["headline", "subject", "logo"],
+    optionalFields: ["background", "accentColor", "invertLogoToWhite", "subjectScale"],
+  },
+  {
+    id: "downfall_arrow_logo",
+    label: "Caída / Error Fatal de Marca (Estilo 'EL ERROR QUE LOS MATÓ' — Kodak)",
+    bestFor: "Oficina/escena B/N difuminada + fundador histórico B/N a la izquierda + flecha roja curva apuntando al logo gigante a la derecha + titular masivo blanco/amarillo abajo",
+    requiredFields: ["headlineLeft", "headlineAccent", "background", "subject", "logo"],
+    optionalFields: ["accentColor", "arrowColor", "subjectScale"],
+  },
+  {
+    id: "podcast_faceoff_bold",
+    label: "Podcast / Entrevista Primer Plano Impactante (Estilo 'ESDR #56 · ESTÁS ATRAPADO')",
+    bestFor: "Fondo bokeh azul/estudio + badge de episodio arriba izquierda + 2 rostros grandes frente a frente + 1 palabra blanca enorme arriba de 1 bloque amarillo/negro al centro",
+    requiredFields: ["topLine", "highlightPill", "background", "leftSubject", "rightSubject"],
+    optionalFields: ["brandBadge", "accentColor", "leftScale", "rightScale"],
+  },
+  {
+    id: "origin_product_vintage",
+    label: "Origen Humilde + Producto Icónico (Estilo 'LA HISTORIA DE HERSHEY')",
+    bestFor: "Pared vintage marrón/kraft texturizada + titular blanco grande arriba + protagonista histórico en B/N a la izquierda + foto real inclinada del producto icónico a la derecha",
+    requiredFields: ["headline", "subject", "productImage"],
+    optionalFields: ["background", "accentColor", "subjectScale"],
+  },
+  {
+    id: "dark_studio_podcast",
+    label: "Podcast Oscuro Minimalista (Estilo 'El emperador no tiene ropa')",
+    bestFor: "Fondo negro puro con sutil luz azul lateral + 2 ponentes conversando a izquierda y derecha + frase geométrica limpia en minúsculas/oración al centro rematada en bloque amarillo",
+    requiredFields: ["topLine", "mainStat", "highlightPill", "leftSubject", "rightSubject"],
+    optionalFields: ["accentColor", "leftScale", "rightScale"],
+  },
+  {
+    id: "before_after_clean",
+    label: "Transformación Antes vs Después Limpia (Estilo 'ANTES / DESPUÉS')",
+    bestFor: "División 50/50 ultra limpia sin adornos artificiales: foto opaca 'ANTES' a la izquierda vs foto luminosa cinematográfica 'DESPUÉS' a la derecha con 2 títulos blancos limpios arriba",
+    requiredFields: ["background", "rightBackground"],
+    optionalFields: ["leftLabel", "rightLabel"],
   },
 ] as const;
 
@@ -363,7 +468,7 @@ export async function buildDesignXRaySheet(params: {
   imagePath: string;
   outPath: string;
   template: DesignTemplateId;
-  audit: DesignAuditResult;
+  audit: DesignAuditReport;
   leftHeadPct?: number;
   rightHeadPct?: number;
 }): Promise<{ base64: string; width: number; height: number }> {
@@ -376,7 +481,7 @@ export async function buildDesignXRaySheet(params: {
   const baseImg = await sharp(imagePath).resize(W, H, { fit: "cover" }).png().toBuffer();
 
   const passColor = audit.pass ? "#22c55e" : "#ef4444";
-  const passLabel = audit.pass ? "PASS" : "FAIL — CORREGIR";
+  const passLabel = audit.pass ? "TÉCNICO OK (EVALÚA ESTÉTICA)" : "FAIL TÉCNICO — CORREGIR";
   const balText = audit.metrics.portraitBalanceRatio ? `BAL:${audit.metrics.portraitBalanceRatio}x` : "BAL:N/A";
   const missingShoulders = audit.issues.some((i) => i.code === "PORTRAIT_MISSING_SHOULDERS" || i.code === "PORTRAIT_OVERZOOM_CUTS_SHOULDERS");
   const clippedShoulder = audit.issues.some((i) => i.code === "PORTRAIT_CLIPPED_SHOULDER_EDGE");
@@ -385,11 +490,11 @@ export async function buildDesignXRaySheet(params: {
     : clippedShoulder
       ? "⛔ HOMBRO CORTADO"
       : "HOMBROS:OK";
-  const hudText = `X-RAY QA [${template.toUpperCase()}] · ${passLabel} · SCORE ${audit.score}/100 · ${shoulderTag} · ${balText} · DARK ${audit.metrics.darkPixelPct}% · ISSUES: ${audit.issues.length}`;
+  const hudText = `X-RAY QA [${template.toUpperCase()}] · ${passLabel} · TEC ${audit.score}/100 · ${shoulderTag} · ${balText} · DARK ${audit.metrics.darkPixelPct}% · ISSUES: ${audit.issues.length}`;
 
   // Template-specific lane annotations
   let laneOverlays = "";
-  if (template === "podcast_hero_quote") {
+  if (template === "podcast_hero_quote" || template === "podcast_faceoff_bold" || template === "dark_studio_podcast") {
     laneOverlays = `
       <rect x="14" y="138" width="376" height="572" fill="none" stroke="#22c55e" stroke-width="2.5" stroke-dasharray="10 6"/>
       <text x="24" y="160" fill="#4ade80" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" font-weight="700">CARRIL IZQ ${leftHeadPct ? `(cabeza ${leftHeadPct}%)` : ""}</text>
@@ -487,6 +592,7 @@ function buildArchetypeJsx(params: {
   resolvedLogo?: string;
   resolvedProduct?: string;
   resolvedProp?: string;
+  resolvedArchivePhoto?: string;
   accentColor: string;
   highlightColor: string;
   leftScale: number;
@@ -505,6 +611,7 @@ function buildArchetypeJsx(params: {
     resolvedLogo,
     resolvedProduct,
     resolvedProp,
+    resolvedArchivePhoto,
     accentColor,
     highlightColor,
     leftScale,
@@ -528,6 +635,177 @@ function buildArchetypeJsx(params: {
       ? Math.max(0, Math.min(12, recipe.backgroundBlur))
       : undefined;
   const singleSubjectScale = recipe.subjectScale ?? leftScale ?? 1;
+
+  if (template === "empire_origin") {
+    return {
+      imports: ["EmpireOriginDocumentary"],
+      jsx: `<EmpireOriginDocumentary
+        headline=${escapeJsStr(recipe.headline || "¿CÓMO CREÓ SU IMPERIO?")}
+        backgroundImage=${escapeJsStr(resolvedBg || "")}
+        logoImage=${escapeJsStr(resolvedLogo || "")}
+        archivePhotoImage=${escapeJsStr(resolvedArchivePhoto || resolvedBuilding || resolvedRightBg || resolvedBg || "")}
+        subjectImage=${escapeJsStr(resolvedSubject || resolvedRight || resolvedLeft || "")}
+        accentColor=${escapeJsStr(effectiveAccent)}
+        ${recipe.arrowColor ? `arrowColor=${escapeJsStr(recipe.arrowColor)}` : ""}
+        subjectScale={${singleSubjectScale}}
+        ${recipe.subjectOffsetX !== undefined ? `subjectOffsetX={${recipe.subjectOffsetX}}` : ""}
+        ${recipe.subjectOffsetY !== undefined ? `subjectOffsetY={${recipe.subjectOffsetY}}` : ""}
+        backgroundBrightness={${bgBrightNum}}
+        ${bgBlurNum !== undefined ? `backgroundBlur={${bgBlurNum}}` : ""}${fontProp}
+      />`,
+    };
+  }
+
+  if (template === "concept_diagram_behind") {
+    return {
+      imports: ["ConceptDiagramBehind"],
+      jsx: `<ConceptDiagramBehind
+        headline=${escapeJsStr(recipe.headline || recipe.brandName || "STORYTELLING")}
+        subjectImage=${escapeJsStr(resolvedSubject || resolvedLeft || "")}
+        ${recipe.actLeftTitle ? `actLeftTitle=${escapeJsStr(recipe.actLeftTitle)}` : ""}
+        ${recipe.actLeftSub ? `actLeftSub=${escapeJsStr(recipe.actLeftSub)}` : ""}
+        ${recipe.actRightTitle ? `actRightTitle=${escapeJsStr(recipe.actRightTitle)}` : ""}
+        ${recipe.actRightSub ? `actRightSub=${escapeJsStr(recipe.actRightSub)}` : ""}
+        ${Array.isArray(recipe.pointLabels) && recipe.pointLabels.length > 0 ? `pointLabels={${JSON.stringify(recipe.pointLabels)}}` : ""}
+        ${recipe.accentColor && recipe.accentColor !== "auto" ? `accentColor=${escapeJsStr(effectiveAccent)}` : ""}
+        subjectScale={${singleSubjectScale}}
+        ${recipe.subjectOffsetY !== undefined ? `subjectOffsetY={${recipe.subjectOffsetY}}` : ""}${fontProp}
+      />`,
+    };
+  }
+
+  if (template === "vintage_quote_split") {
+    return {
+      imports: ["VintageQuoteSplit"],
+      jsx: `<VintageQuoteSplit
+        backgroundImage=${escapeJsStr(resolvedBg || resolvedSubject || "")}
+        topLine=${escapeJsStr(recipe.topLine || recipe.prefixText || "TE FALTA")}
+        mainLine=${escapeJsStr(recipe.mainLine || recipe.headline || "DISCIPLINA?")}
+        accentLine=${escapeJsStr(recipe.accentLine || recipe.highlightPill || "MIRA ESTO")}
+        accentColor=${escapeJsStr(recipe.accentColor && recipe.accentColor !== "auto" ? effectiveAccent : "#ef3b2d")}
+        ${recipe.tone ? `tone=${escapeJsStr(recipe.tone === "cinematic_warm" ? "warm_sepia" : recipe.tone)}` : ""}${fontProp}
+      />`,
+    };
+  }
+
+  if (template === "curve_story_grid") {
+    return {
+      imports: ["CurveStoryGrid"],
+      jsx: `<CurveStoryGrid
+        highlightWord=${escapeJsStr(recipe.highlightWord || recipe.highlightPill || recipe.topLine || "Storytelling")}
+        mainWord=${escapeJsStr(recipe.mainWord || recipe.headline || recipe.mainLine || "Adictivo")}
+        subjectImage=${escapeJsStr(resolvedSubject || resolvedLeft || "")}
+        accentColor=${escapeJsStr(recipe.accentColor && recipe.accentColor !== "auto" ? effectiveAccent : "#0ea5e9")}
+        ${Array.isArray(recipe.curveLabels) && recipe.curveLabels.length > 0 ? `curveLabels={${JSON.stringify(recipe.curveLabels)}}` : ""}
+        subjectScale={${singleSubjectScale}}
+        ${recipe.subjectOffsetY !== undefined ? `subjectOffsetY={${recipe.subjectOffsetY}}` : ""}${fontProp}
+      />`,
+    };
+  }
+
+  if (template === "whiteboard_mindmap") {
+    return {
+      imports: ["WhiteboardMindmap"],
+      jsx: `<WhiteboardMindmap
+        headlineTop=${escapeJsStr(recipe.topLine || recipe.highlightWord || "Storytelling")}
+        headlineBottom=${escapeJsStr(recipe.mainLine || recipe.mainWord || recipe.headline || "Adictivo")}
+        subjectImage=${escapeJsStr(resolvedSubject || resolvedLeft || "")}
+        accentColor=${escapeJsStr(recipe.accentColor && recipe.accentColor !== "auto" ? effectiveAccent : "#facc15")}
+        ${Array.isArray(recipe.clusters) && recipe.clusters.length > 0 ? `clusters={${JSON.stringify(recipe.clusters)}}` : ""}
+        subjectScale={${singleSubjectScale}}${fontProp}
+      />`,
+    };
+  }
+
+  if (template === "monochrome_brand_drama") {
+    return {
+      imports: ["MonochromeBrandDrama"],
+      jsx: `<MonochromeBrandDrama
+        headline=${escapeJsStr(recipe.headline || (recipe.brandName ? `LA HISTORIA DE ${recipe.brandName}` : "LA HISTORIA DE LA MARCA"))}
+        subjectImage=${escapeJsStr(resolvedSubject || resolvedLeft || "")}
+        logoImage=${escapeJsStr(resolvedLogo || "")}
+        ${resolvedBg ? `backgroundImage=${escapeJsStr(resolvedBg)}` : ""}
+        accentColor=${escapeJsStr(recipe.accentColor && recipe.accentColor !== "auto" ? effectiveAccent : "#991b1b")}
+        ${recipe.invertLogoToWhite !== undefined ? `invertLogoToWhite={${Boolean(recipe.invertLogoToWhite)}}` : ""}
+        subjectScale={${singleSubjectScale}}${fontProp}
+      />`,
+    };
+  }
+
+  if (template === "downfall_arrow_logo") {
+    return {
+      imports: ["DownfallArrowLogo"],
+      jsx: `<DownfallArrowLogo
+        headlineLeft=${escapeJsStr(recipe.headlineLeft || recipe.topLine || "EL ERROR QUE")}
+        headlineAccent=${escapeJsStr(recipe.headlineAccent || recipe.highlightPill || "LOS MATÓ")}
+        backgroundImage=${escapeJsStr(resolvedBg || "")}
+        subjectImage=${escapeJsStr(resolvedSubject || resolvedLeft || "")}
+        logoImage=${escapeJsStr(resolvedLogo || resolvedProduct || "")}
+        accentColor=${escapeJsStr(recipe.accentColor && recipe.accentColor !== "auto" ? effectiveAccent : "#facc15")}
+        ${recipe.arrowColor ? `arrowColor=${escapeJsStr(recipe.arrowColor)}` : ""}
+        subjectScale={${singleSubjectScale}}${fontProp}
+      />`,
+    };
+  }
+
+  if (template === "podcast_faceoff_bold") {
+    return {
+      imports: ["PodcastFaceoffBold"],
+      jsx: `<PodcastFaceoffBold
+        ${recipe.brandBadge ? `brandBadge=${escapeJsStr(recipe.brandBadge)}` : ""}
+        topLine=${escapeJsStr(recipe.topLine || recipe.headline || "ESTÁS")}
+        highlightPill=${escapeJsStr(recipe.highlightPill || recipe.accentLine || "ATRAPADO")}
+        backgroundImage=${escapeJsStr(resolvedBg || "")}
+        leftSubjectImage=${escapeJsStr(resolvedLeft || resolvedSubject || "")}
+        rightSubjectImage=${escapeJsStr(resolvedRight || resolvedSubject || "")}
+        accentColor=${escapeJsStr(recipe.accentColor && recipe.accentColor !== "auto" ? effectiveAccent : "#facc15")}
+        leftScale={${leftScale}}
+        rightScale={${rightScale}}${fontProp}
+      />`,
+    };
+  }
+
+  if (template === "origin_product_vintage") {
+    return {
+      imports: ["OriginProductVintage"],
+      jsx: `<OriginProductVintage
+        headline=${escapeJsStr(recipe.headline || (recipe.brandName ? `LA HISTORIA DE ${recipe.brandName}` : "LA HISTORIA DE LA MARCA"))}
+        subjectImage=${escapeJsStr(resolvedSubject || resolvedLeft || "")}
+        productImage=${escapeJsStr(resolvedProduct || resolvedLogo || resolvedProp || "")}
+        ${resolvedBg ? `backgroundImage=${escapeJsStr(resolvedBg)}` : ""}
+        accentColor=${escapeJsStr(recipe.accentColor && recipe.accentColor !== "auto" ? effectiveAccent : "#754c24")}
+        subjectScale={${singleSubjectScale}}${fontProp}
+      />`,
+    };
+  }
+
+  if (template === "dark_studio_podcast") {
+    return {
+      imports: ["DarkStudioPodcast"],
+      jsx: `<DarkStudioPodcast
+        topLine=${escapeJsStr(recipe.topLine || "El")}
+        mainStat=${escapeJsStr(recipe.mainStat || recipe.headline || "emperador\nno tiene")}
+        highlightPill=${escapeJsStr(recipe.highlightPill || "ropa")}
+        leftSubjectImage=${escapeJsStr(resolvedLeft || resolvedSubject || "")}
+        rightSubjectImage=${escapeJsStr(resolvedRight || resolvedSubject || "")}
+        accentColor=${escapeJsStr(recipe.accentColor && recipe.accentColor !== "auto" ? effectiveAccent : "#facc15")}
+        leftScale={${leftScale}}
+        rightScale={${rightScale}}${fontProp}
+      />`,
+    };
+  }
+
+  if (template === "before_after_clean") {
+    return {
+      imports: ["BeforeAfterClean"],
+      jsx: `<BeforeAfterClean
+        backgroundImage=${escapeJsStr(resolvedBg || "")}
+        rightBackgroundImage=${escapeJsStr(resolvedRightBg || resolvedBg || "")}
+        leftLabel=${escapeJsStr(recipe.leftLabel || "ANTES")}
+        rightLabel=${escapeJsStr(recipe.rightLabel || "DESPUÉS")}${fontProp}
+      />`,
+    };
+  }
 
   if (template === "podcast_hero_quote") {
     const tint =
@@ -792,15 +1070,39 @@ export async function composeDesign(params: {
     split_compare: "rivalry_vs",
     brutal_stat: "finance_market",
     product_3d: "studio_spotlight",
+    empire_origin: "dark_drama",
+    concept_diagram_behind: "minimal_clean",
+    vintage_quote_split: "history_vintage",
+    curve_story_grid: "minimal_clean",
+    whiteboard_mindmap: "minimal_clean",
+    monochrome_brand_drama: "dark_drama",
+    downfall_arrow_logo: "dark_drama",
+    podcast_faceoff_bold: "podcast_studio",
+    origin_product_vintage: "history_vintage",
+    dark_studio_podcast: "podcast_studio",
+    before_after_clean: "studio_spotlight",
   };
 
   const buildingObj = normalizeAssetObj(recipe.buildingImage);
   const productObj = normalizeAssetObj(recipe.productImage);
   const propObj = normalizeAssetObj(recipe.propImage);
+  const archivePhotoObj = normalizeAssetObj(recipe.archivePhoto);
+
+  const needsAutoBg =
+    !recipe.background &&
+    ![
+      "brand_history",
+      "concept_diagram_behind",
+      "curve_story_grid",
+      "whiteboard_mindmap",
+      "monochrome_brand_drama",
+      "origin_product_vintage",
+      "dark_studio_podcast",
+    ].includes(template);
 
   const resolvedBg = await resolveBackgroundOrAiBank(
     recipe.background,
-    recipe.aiBackgroundCategory || (!recipe.background && template !== "brand_history" ? defaultAiCatByTemplate[template] : undefined),
+    recipe.aiBackgroundCategory || (needsAutoBg ? defaultAiCatByTemplate[template] : undefined),
     recipe.aiBackgroundQuery,
     `${id}_bg`,
     1,
@@ -820,6 +1122,9 @@ export async function composeDesign(params: {
     : undefined;
   const resolvedProp = propObj
     ? await importRawImageIfBase64({ asset: propObj, label: `${id}_prop`, mediaDir, baseUrl })
+    : undefined;
+  const resolvedArchivePhoto = archivePhotoObj
+    ? await importRawImageIfBase64({ asset: archivePhotoObj, label: `${id}_archive`, mediaDir, baseUrl })
     : undefined;
 
   // 2. Resolve & clean official brand logo
@@ -920,6 +1225,7 @@ export async function composeDesign(params: {
     resolvedLogo,
     resolvedProduct,
     resolvedProp,
+    resolvedArchivePhoto,
     accentColor,
     highlightColor,
     leftScale,
@@ -938,7 +1244,15 @@ export async function composeDesign(params: {
         ? "rivalry_dual"
         : template === "rivalry_dual"
           ? "podcast_hero_quote"
-          : template;
+          : template === "podcast_faceoff_bold"
+            ? "dark_studio_podcast"
+            : template === "dark_studio_podcast"
+              ? "podcast_faceoff_bold"
+              : template === "empire_origin"
+                ? "downfall_arrow_logo"
+                : template === "concept_diagram_behind"
+                  ? "curve_story_grid"
+                  : template;
     const builtB = buildArchetypeJsx({
       template: altTemplate,
       recipe,
@@ -951,6 +1265,7 @@ export async function composeDesign(params: {
       resolvedLogo,
       resolvedProduct,
       resolvedProp,
+      resolvedArchivePhoto,
       accentColor,
       highlightColor,
       leftScale,
@@ -969,6 +1284,7 @@ export async function composeDesign(params: {
       resolvedLogo,
       resolvedProduct,
       resolvedProp,
+      resolvedArchivePhoto,
       accentColor,
       highlightColor,
       leftScale,
@@ -1037,6 +1353,7 @@ export default ${id};
     logo: resolvedLogo ?? recipe.logo,
     productImage: resolvedProduct ?? recipe.productImage,
     propImage: resolvedProp ?? recipe.propImage,
+    archivePhoto: resolvedArchivePhoto ?? recipe.archivePhoto,
   };
   const recipePath = path.join(designsDir, `${id}.design.json`);
   fs.writeFileSync(recipePath, JSON.stringify(persistedRecipe, null, 2), "utf8");

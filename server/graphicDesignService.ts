@@ -373,7 +373,7 @@ export async function auditDesignImage(params: {
   let portraitBalanceRatio: number | undefined;
   if (tsxSourcePath && fs.existsSync(tsxSourcePath)) {
     const src = fs.readFileSync(tsxSourcePath, "utf8");
-    const usesStudioKit = /(?:BrandHistoryBanner|RivalryDualPortrait|PodcastHeroQuote|DocumentaryPoster|CreatorReaction|EditorialCollage|SplitCompare|BrutalStat|ProductShowcase3D|PhotoBackdrop|MultiColumnBackdrop|StudioStageBackdrop|MultiSubjectRow|GrungeBrushBanner|AutoFitText|CutoutSubject|TornPaperPhoto|ImpactText|HighlighterText|FramedPhoto|EditorialHighlightCard|DocumentStampCard|HeroMetricCard|ProcessFlowStrip|SplitCompareStage|CalloutStage|EditorialPhotoPin|VectorShowcase|SafeCanvas|FitText|SmartPortrait|StudioAtmosphere|BalancedHeadline|useDesignGrid)/.test(src);
+    const usesStudioKit = /(?:BrandHistoryBanner|RivalryDualPortrait|PodcastHeroQuote|DocumentaryPoster|CreatorReaction|EditorialCollage|SplitCompare|BrutalStat|ProductShowcase3D|EmpireOriginDocumentary|ConceptDiagramBehind|VintageQuoteSplit|CurveStoryGrid|WhiteboardMindmap|MonochromeBrandDrama|DownfallArrowLogo|PodcastFaceoffBold|OriginProductVintage|DarkStudioPodcast|BeforeAfterClean|StudioCurvedArrow|PhotoBackdrop|MultiColumnBackdrop|StudioStageBackdrop|MultiSubjectRow|GrungeBrushBanner|AutoFitText|CutoutSubject|TornPaperPhoto|ImpactText|HighlighterText|FramedPhoto|EditorialHighlightCard|DocumentStampCard|HeroMetricCard|ProcessFlowStrip|SplitCompareStage|CalloutStage|EditorialPhotoPin|VectorShowcase|SafeCanvas|FitText|SmartPortrait|StudioAtmosphere|BalancedHeadline|useDesignGrid)/.test(src);
 
     if (/\b(?:WebkitMaskImage|maskImage)\s*:/i.test(src)) {
       score -= 25;
@@ -439,11 +439,20 @@ export async function auditDesignImage(params: {
               } else if (isRightProp && !isLeftProp) {
                 placement = "right";
               } else if (isSubjectProp) {
-                if (/<BrandHistoryBanner\b/.test(src) || /subjectSide\s*=\s*["']left["']/.test(src)) {
+                if (
+                  /<(?:BrandHistoryBanner|MonochromeBrandDrama|DownfallArrowLogo|OriginProductVintage|WhiteboardMindmap)\b/.test(src) ||
+                  /subjectSide\s*=\s*["']left["']/.test(src)
+                ) {
                   placement = "left";
-                } else if (/subjectSide\s*=\s*["']center["']/.test(src)) {
+                } else if (
+                  /<(?:ConceptDiagramBehind|CurveStoryGrid)\b/.test(src) ||
+                  /subjectSide\s*=\s*["']center["']/.test(src)
+                ) {
                   placement = "center";
-                } else if (/<(?:DocumentaryPoster|CreatorReaction|BrutalStat)\b/.test(src) || /subjectSide\s*=\s*["']right["']/.test(src)) {
+                } else if (
+                  /<(?:DocumentaryPoster|CreatorReaction|BrutalStat|EmpireOriginDocumentary)\b/.test(src) ||
+                  /subjectSide\s*=\s*["']right["']/.test(src)
+                ) {
                   placement = "right";
                 }
               }
@@ -612,7 +621,7 @@ async function buildFreeDesignXRaySheet(params: {
   const baseImg = await sharp(imagePath).resize(W, H, { fit: "fill" }).png().toBuffer();
 
   const passColor = audit.pass ? "#22c55e" : "#ef4444";
-  const passLabel = audit.pass ? "PASS" : "FAIL — CORREGIR";
+  const passLabel = audit.pass ? "TÉCNICO OK (EVALÚA ESTÉTICA)" : "FAIL TÉCNICO — CORREGIR";
   const missingShoulders = audit.issues.some((i) => i.code === "PORTRAIT_MISSING_SHOULDERS" || i.code === "PORTRAIT_OVERZOOM_CUTS_SHOULDERS");
   const clippedShoulder = audit.issues.some((i) => i.code === "PORTRAIT_CLIPPED_SHOULDER_EDGE");
   const shoulderTag = missingShoulders
@@ -622,7 +631,7 @@ async function buildFreeDesignXRaySheet(params: {
       : "HOMBROS:OK";
   const domErrs = domAudit ? domAudit.errorCount : 0;
   const domWarns = domAudit ? domAudit.warningCount : 0;
-  const hudText = `X-RAY DOM QA [${compositionId}] · ${passLabel} · SCORE ${audit.score}/100 · ${shoulderTag} · DOM:${domErrs}E/${domWarns}W · DARK ${audit.metrics.darkPixelPct}%`;
+  const hudText = `X-RAY DOM QA [${compositionId}] · ${passLabel} · TEC ${audit.score}/100 · ${shoulderTag} · DOM:${domErrs}E/${domWarns}W · DARK ${audit.metrics.darkPixelPct}%`;
 
   const domBoxesSvg = (domAudit?.highlightBoxes || [])
     .slice(0, 10)
@@ -2581,7 +2590,7 @@ export async function analyzeReferenceDesign(params: {
     source: sourceLabel,
     dimensions: { width: origW, height: origH, aspectRatio: ar },
     recommendedPreset,
-    palette: paletteRes.palette,
+    palette: paletteRes.dominantColors,
     recommendedPalette: paletteRes.recommendedPalette,
     lighting: {
       lightTemperature,

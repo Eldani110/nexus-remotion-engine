@@ -1,0 +1,1845 @@
+import React from "react";
+import { AbsoluteFill, Img } from "remotion";
+import { loadVideoFont, type VideoFontName } from "./FontsLibrary";
+import { fitSingleLineFontSize, FilmGrainOverlay, LightLeakOverlay } from "./ThumbnailArchetypes";
+
+// ============================================================================
+// SHARED STUDIO CURVED ARROW (Sleek tapered YouTube editorial arrow — NEVER Paint!)
+// ============================================================================
+
+export const StudioCurvedArrow: React.FC<{
+  direction?: "right-to-left" | "left-to-right";
+  color?: string;
+  outlineColor?: string;
+  width?: number;
+  height?: number;
+  rotateDeg?: number;
+  style?: React.CSSProperties;
+}> = ({
+  direction = "left-to-right",
+  color = "#ef233c",
+  outlineColor = "#ffffff",
+  width = 230,
+  height = 130,
+  rotateDeg = 0,
+  style,
+}) => {
+  // Sleek tapered organic arc arrow pointing RIGHT by default; mirrored when right-to-left
+  const flip = direction === "right-to-left";
+  return (
+    <svg
+      data-layout-ignore="true"
+      width={width}
+      height={height}
+      viewBox="0 0 260 150"
+      style={{
+        overflow: "visible",
+        transform: `${flip ? "scaleX(-1) " : ""}rotate(${rotateDeg}deg)`,
+        filter: "drop-shadow(0 10px 18px rgba(0,0,0,0.68))",
+        pointerEvents: "none",
+        ...style,
+      }}
+    >
+      {/* Clean outer white outline */}
+      <path
+        d="M 16 122 C 42 54, 118 28, 194 46 L 184 18 L 248 64 L 178 106 L 190 76 C 128 64, 68 78, 26 128 Z"
+        fill={color}
+        stroke={outlineColor}
+        strokeWidth={10}
+        strokeLinejoin="round"
+        strokeLinecap="round"
+        paintOrder="stroke fill"
+      />
+    </svg>
+  );
+};
+
+// ============================================================================
+// 1. EMPIRE ORIGIN DOCUMENTARY — Ref #1 ("¿CÓMO CREÓ SU IMPERIO?" · Arcor)
+// ============================================================================
+
+export const EmpireOriginDocumentary: React.FC<{
+  headline: string; // e.g. "¿CÓMO CREÓ SU IMPERIO?"
+  backgroundImage: string; // Real close-up photo of iconic brand products/context
+  logoImage: string; // Official brand logo PNG (clean, NEVER fake CSS circle!)
+  archivePhotoImage: string; // Historical B&W factory/origin/team photo
+  subjectImage: string; // Founder cutout PNG (bottom-right)
+  accentColor?: string; // Warm golden/brand glow behind logo
+  arrowColor?: string;
+  subjectScale?: number;
+  subjectOffsetX?: number;
+  subjectOffsetY?: number;
+  backgroundBrightness?: number;
+  backgroundBlur?: number;
+  font?: VideoFontName;
+}> = ({
+  headline = "¿CÓMO CREÓ SU IMPERIO?",
+  backgroundImage,
+  logoImage,
+  archivePhotoImage,
+  subjectImage,
+  accentColor = "#facc15",
+  arrowColor = "#ef233c",
+  subjectScale = 1,
+  subjectOffsetX = 0,
+  subjectOffsetY = 0,
+  backgroundBrightness = 1,
+  backgroundBlur = 2.5,
+  font = "Montserrat",
+}) => {
+  const fontFamily = loadVideoFont(font);
+  const titleSize = fitSingleLineFontSize(headline.toUpperCase(), fontFamily, 1180, 48, 86, 900);
+  const safeScale = Math.max(0.75, Math.min(1.32, subjectScale));
+  const subjH = Math.round(545 * safeScale);
+
+  return (
+    <AbsoluteFill style={{ background: "#090704", overflow: "hidden", fontFamily }}>
+      {/* Real visible product/scene backdrop (warm moody grade, texture clearly visible!) */}
+      <AbsoluteFill data-layout-role="background" style={{ zIndex: 1 }}>
+        <Img
+          src={backgroundImage}
+          style={{
+            width: "100%",
+            height: "100%",
+            objectFit: "cover",
+            transform: "scale(1.06)",
+            filter: `${backgroundBlur > 0 ? `blur(${backgroundBlur}px) ` : ""}brightness(${(0.54 * backgroundBrightness).toFixed(2)}) contrast(1.14) saturate(1.08)`,
+          }}
+        />
+        <AbsoluteFill
+          data-layout-ignore="true"
+          style={{
+            background:
+              "linear-gradient(180deg, rgba(6,5,3,0.78) 0%, rgba(6,5,3,0.18) 28%, rgba(6,5,3,0.14) 72%, rgba(6,5,3,0.62) 100%)",
+          }}
+        />
+        {/* Warm golden spotlight behind brand logo */}
+        <AbsoluteFill
+          data-layout-ignore="true"
+          style={{
+            background: `radial-gradient(circle at 24% 58%, ${accentColor}58 0%, transparent 32%)`,
+          }}
+        />
+      </AbsoluteFill>
+
+      {/* Top Bold Clean Headline */}
+      <div
+        style={{
+          position: "absolute",
+          top: 26,
+          left: 44,
+          right: 44,
+          display: "flex",
+          justifyContent: "center",
+          zIndex: 10,
+        }}
+      >
+        <span
+          style={{
+            fontFamily,
+            fontSize: titleSize,
+            fontWeight: 900,
+            color: "#ffffff",
+            textTransform: "uppercase",
+            letterSpacing: "-0.02em",
+            lineHeight: 1.02,
+            whiteSpace: "nowrap",
+            textShadow: "0 6px 22px rgba(0,0,0,0.95), 0 2px 6px rgba(0,0,0,0.95)",
+          }}
+        >
+          {headline}
+        </span>
+      </div>
+
+      {/* Center Tilted Vintage B&W Archival Photo */}
+      <div
+        data-layout-ignore="true"
+        style={{
+          position: "absolute",
+          left: 510,
+          top: 196,
+          width: 470,
+          height: 390,
+          background: "#f1efe9",
+          border: "8px solid #0e0e0e",
+          boxShadow: "0 24px 54px rgba(0,0,0,0.85)",
+          transform: "rotate(1.6deg)",
+          overflow: "hidden",
+          zIndex: 4,
+        }}
+      >
+        <Img
+          src={archivePhotoImage}
+          style={{
+            width: "100%",
+            height: "100%",
+            objectFit: "cover",
+            filter: "grayscale(1) contrast(1.16) brightness(1.04)",
+          }}
+        />
+      </div>
+
+      {/* Left Prominent Official Brand Logo with Golden Aura */}
+      <div
+        style={{
+          position: "absolute",
+          left: 56,
+          top: 236,
+          width: 430,
+          height: 310,
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          zIndex: 7,
+          filter: `drop-shadow(0 0 34px ${accentColor}88) drop-shadow(0 18px 34px rgba(0,0,0,0.88))`,
+        }}
+      >
+        <Img
+          src={logoImage}
+          style={{
+            maxWidth: "100%",
+            maxHeight: "100%",
+            objectFit: "contain",
+          }}
+        />
+      </div>
+
+      {/* Sleek Curved Red Studio Arrow pointing from archival photo -> brand logo */}
+      <StudioCurvedArrow
+        direction="right-to-left"
+        color={arrowColor}
+        outlineColor="#ffffff"
+        width={245}
+        height={138}
+        rotateDeg={18}
+        style={{
+          position: "absolute",
+          left: 492,
+          top: 342,
+          zIndex: 9,
+        }}
+      />
+
+      {/* Right Founder Cutout — grounded cleanly to bottom edge */}
+      <div
+        style={{
+          position: "absolute",
+          right: -28 - subjectOffsetX,
+          bottom: -8 - subjectOffsetY,
+          height: subjH,
+          display: "flex",
+          alignItems: "flex-end",
+          zIndex: 8,
+        }}
+      >
+        <Img
+          src={subjectImage}
+          style={{
+            height: "100%",
+            width: "auto",
+            maxWidth: "none",
+            display: "block",
+            filter: "drop-shadow(-18px 12px 28px rgba(0,0,0,0.86))",
+          }}
+        />
+      </div>
+
+      <FilmGrainOverlay opacity={0.055} />
+    </AbsoluteFill>
+  );
+};
+
+// ============================================================================
+// 2. CONCEPT DIAGRAM BEHIND — Ref #2 ("STORYTELLING" · White Grid + 3-Act Graph)
+// ============================================================================
+
+export const ConceptDiagramBehind: React.FC<{
+  headline: string; // 1 huge word e.g. "STORYTELLING"
+  subjectImage: string; // Centered crisp portrait cutout
+  actLeftTitle?: string; // e.g. "Primer Acto"
+  actLeftSub?: string; // e.g. "(Preparación)"
+  actRightTitle?: string; // e.g. "Tercer Acto"
+  actRightSub?: string; // e.g. "(Resolución)"
+  pointLabels?: string[]; // Up to 6 milestone labels along the arc
+  accentColor?: string;
+  subjectScale?: number;
+  subjectOffsetY?: number;
+  font?: VideoFontName;
+}> = ({
+  headline = "STORYTELLING",
+  subjectImage,
+  actLeftTitle = "Primer Acto",
+  actLeftSub = "(Preparación)",
+  actRightTitle = "Tercer Acto",
+  actRightSub = "(Resolución)",
+  pointLabels = ["Comienzo", "Incidente", "Clímax 1", "Obstáculo", "Clímax 2", "Resolución"],
+  accentColor = "#0f172a",
+  subjectScale = 1,
+  subjectOffsetY = 0,
+  font = "Montserrat",
+}) => {
+  const fontFamily = loadVideoFont(font);
+  const titleSize = fitSingleLineFontSize(headline.toUpperCase(), fontFamily, 1230, 88, 178, 900);
+  const safeScale = Math.max(0.75, Math.min(1.28, subjectScale));
+  const subjH = Math.round(675 * safeScale);
+
+  const l0 = pointLabels[0] || "Comienzo";
+  const l1 = pointLabels[1] || "Incidente";
+  const l2 = pointLabels[2] || "Clímax 1";
+  const l3 = pointLabels[3] || "Obstáculo";
+  const l4 = pointLabels[4] || "Clímax 2";
+  const l5 = pointLabels[5] || "Resolución";
+
+  return (
+    <AbsoluteFill style={{ background: "#f7f8fa", overflow: "hidden", fontFamily }}>
+      {/* Crisp Architectural Millimeter Grid Paper */}
+      <AbsoluteFill
+        data-layout-ignore="true"
+        style={{
+          backgroundImage:
+            "linear-gradient(to right, rgba(15,23,42,0.14) 1px, transparent 1px), linear-gradient(to bottom, rgba(15,23,42,0.14) 1px, transparent 1px)",
+          backgroundSize: "52px 52px",
+          zIndex: 1,
+        }}
+      />
+
+      {/* MASSIVE Bold Black Headline BEHIND subject's crown */}
+      <div
+        style={{
+          position: "absolute",
+          top: 8,
+          left: 16,
+          right: 16,
+          display: "flex",
+          justifyContent: "center",
+          zIndex: 2,
+        }}
+      >
+        <span
+          style={{
+            fontFamily,
+            fontSize: titleSize,
+            fontWeight: 900,
+            color: "#090b10",
+            textTransform: "uppercase",
+            letterSpacing: "-0.035em",
+            lineHeight: 0.92,
+            whiteSpace: "nowrap",
+          }}
+        >
+          {headline}
+        </span>
+      </div>
+
+      {/* Sleek Structural 3-Act Narrative Diagram SVG passing BEHIND subject */}
+      <svg
+        data-layout-ignore="true"
+        width={1280}
+        height={720}
+        viewBox="0 0 1280 720"
+        style={{ position: "absolute", inset: 0, zIndex: 3, pointerEvents: "none" }}
+      >
+        {/* Baseline */}
+        <line x1="66" y1="494" x2="1248" y2="494" stroke="#111827" strokeWidth="3.5" />
+        {/* Act 1 & Act 2 vertical dividers */}
+        <line x1="368" y1="306" x2="368" y2="578" stroke="#111827" strokeWidth="3.5" />
+        <line x1="946" y1="244" x2="946" y2="578" stroke="#111827" strokeWidth="3.5" />
+        {/* Rising Tension & Falling Resolution Bold Line */}
+        <polyline
+          points="66,482 368,424 946,306 1230,492"
+          fill="none"
+          stroke={accentColor}
+          strokeWidth="16"
+          strokeLinejoin="round"
+          strokeLinecap="round"
+        />
+        {/* Milestone ticks */}
+        <line x1="66" y1="444" x2="66" y2="494" stroke="#111827" strokeWidth="3" />
+        <line x1="184" y1="422" x2="184" y2="458" stroke="#111827" strokeWidth="3" />
+        <line x1="464" y1="366" x2="464" y2="404" stroke="#111827" strokeWidth="3" />
+        <line x1="838" y1="286" x2="838" y2="326" stroke="#111827" strokeWidth="3" />
+        {/* Climax starburst nodes */}
+        <circle cx="368" cy="424" r="12" fill="#ffffff" stroke="#111827" strokeWidth="5" />
+        <circle cx="946" cy="306" r="14" fill="#ffffff" stroke="#111827" strokeWidth="5" />
+        {/* Clean editorial diagram labels */}
+        <text x="66" y="432" textAnchor="middle" fill="#111827" fontFamily="DejaVu Sans, Arial, sans-serif" fontSize="20" fontWeight="600">{l0}</text>
+        <text x="184" y="408" textAnchor="middle" fill="#111827" fontFamily="DejaVu Sans, Arial, sans-serif" fontSize="20" fontWeight="600">{l1}</text>
+        <text x="368" y="286" textAnchor="middle" fill="#090b10" fontFamily="DejaVu Sans, Arial, sans-serif" fontSize="21" fontWeight="800">{l2}</text>
+        <text x="464" y="352" textAnchor="middle" fill="#111827" fontFamily="DejaVu Sans, Arial, sans-serif" fontSize="20" fontWeight="600">{l3}</text>
+        <text x="946" y="226" textAnchor="middle" fill="#090b10" fontFamily="DejaVu Sans, Arial, sans-serif" fontSize="22" fontWeight="800">{l4}</text>
+        <text x="1186" y="424" textAnchor="middle" fill="#111827" fontFamily="DejaVu Sans, Arial, sans-serif" fontSize="20" fontWeight="600">{l5}</text>
+        {/* Bottom Act captions */}
+        <text x="218" y="544" textAnchor="middle" fill="#0f172a" fontFamily="DejaVu Sans, Arial, sans-serif" fontSize="34" fontWeight="700">{actLeftTitle}</text>
+        <text x="218" y="582" textAnchor="middle" fill="#334155" fontFamily="DejaVu Sans, Arial, sans-serif" fontSize="26" fontWeight="500">{actLeftSub}</text>
+        <text x="1098" y="544" textAnchor="middle" fill="#0f172a" fontFamily="DejaVu Sans, Arial, sans-serif" fontSize="34" fontWeight="700">{actRightTitle}</text>
+        <text x="1098" y="582" textAnchor="middle" fill="#334155" fontFamily="DejaVu Sans, Arial, sans-serif" fontSize="26" fontWeight="500">{actRightSub}</text>
+      </svg>
+
+      {/* Centered Crisp Subject Cutout in Foreground */}
+      <div
+        style={{
+          position: "absolute",
+          left: "50%",
+          bottom: -10 - subjectOffsetY,
+          transform: "translateX(-50%)",
+          height: subjH,
+          display: "flex",
+          alignItems: "flex-end",
+          zIndex: 6,
+        }}
+      >
+        <Img
+          src={subjectImage}
+          style={{
+            height: "100%",
+            width: "auto",
+            maxWidth: "none",
+            display: "block",
+            filter: "drop-shadow(0 16px 32px rgba(0,0,0,0.34))",
+          }}
+        />
+      </div>
+
+      {/* Grounding dark vignette along very bottom edge */}
+      <AbsoluteFill
+        data-layout-ignore="true"
+        style={{
+          zIndex: 8,
+          pointerEvents: "none",
+          background: "linear-gradient(to top, rgba(4,6,10,0.92) 0%, rgba(4,6,10,0.36) 14%, transparent 32%)",
+        }}
+      />
+    </AbsoluteFill>
+  );
+};
+
+// ============================================================================
+// 3. VINTAGE QUOTE SPLIT — Ref #3 ("TE FALTA DISCIPLINA? MIRA ESTO")
+// ============================================================================
+
+export const VintageQuoteSplit: React.FC<{
+  backgroundImage: string; // Real vintage/lecture/mentor photo (positioned left)
+  topLine: string; // e.g. "TE FALTA"
+  mainLine: string; // e.g. "DISCIPLINA?"
+  accentLine: string; // e.g. "MIRA ESTO"
+  accentColor?: string; // default vivid crimson "#ef3b2d"
+  tone?: "warm_sepia" | "noir" | "natural";
+  backgroundPosition?: string;
+  font?: VideoFontName;
+}> = ({
+  backgroundImage,
+  topLine = "TE FALTA",
+  mainLine = "DISCIPLINA?",
+  accentLine = "MIRA ESTO",
+  accentColor = "#ef3b2d",
+  tone = "warm_sepia",
+  backgroundPosition = "22% 30%",
+  font = "Anton",
+}) => {
+  const fontFamily = loadVideoFont(font);
+  const longest = [topLine, mainLine, accentLine].reduce((a, b) => (b.length > a.length ? b : a), "");
+  const fontSize = fitSingleLineFontSize(longest.toUpperCase(), fontFamily, 620, 74, 146, 900);
+  const imgFilter =
+    tone === "warm_sepia"
+      ? "sepia(0.38) grayscale(0.45) contrast(1.08) brightness(0.92)"
+      : tone === "noir"
+        ? "grayscale(1) contrast(1.18) brightness(0.88)"
+        : "contrast(1.1) brightness(0.92)";
+
+  return (
+    <AbsoluteFill style={{ background: "#1b1c19", overflow: "hidden", fontFamily }}>
+      {/* Left Vintage/Editorial Photo smoothly dissolving into dark matte right panel */}
+      <div
+        data-layout-role="background"
+        style={{
+          position: "absolute",
+          left: 0,
+          top: 0,
+          bottom: 0,
+          width: "66%",
+          zIndex: 1,
+        }}
+      >
+        <Img
+          src={backgroundImage}
+          style={{
+            width: "100%",
+            height: "100%",
+            objectFit: "cover",
+            objectPosition: backgroundPosition,
+            filter: imgFilter,
+          }}
+        />
+      </div>
+
+      {/* Smooth seamless matte fade from photo into solid right panel */}
+      <AbsoluteFill
+        data-layout-ignore="true"
+        style={{
+          zIndex: 2,
+          background:
+            "linear-gradient(90deg, rgba(27,28,25,0.06) 0%, rgba(27,28,25,0.22) 38%, rgba(27,28,25,0.92) 58%, #1b1c19 67%, #1b1c19 100%)",
+        }}
+      />
+
+      {/* Right Massive Italic Condensed Stacked Headline */}
+      <div
+        style={{
+          position: "absolute",
+          right: 48,
+          top: 0,
+          bottom: 0,
+          width: 660,
+          display: "flex",
+          flexDirection: "column",
+          justifyContent: "center",
+          alignItems: "center",
+          textAlign: "center",
+          zIndex: 6,
+          gap: 6,
+        }}
+      >
+        {[topLine, mainLine].filter(Boolean).map((ln, i) => (
+          <div
+            key={i}
+            style={{
+              fontFamily,
+              fontSize,
+              fontWeight: 900,
+              fontStyle: "italic",
+              color: "#f8fafc",
+              textTransform: "uppercase",
+              lineHeight: 0.94,
+              letterSpacing: "0.01em",
+              textShadow: "0 8px 24px rgba(0,0,0,0.65)",
+              whiteSpace: "nowrap",
+            }}
+          >
+            {ln}
+          </div>
+        ))}
+        <div
+          style={{
+            fontFamily,
+            fontSize,
+            fontWeight: 900,
+            fontStyle: "italic",
+            color: accentColor,
+            textTransform: "uppercase",
+            lineHeight: 0.94,
+            letterSpacing: "0.01em",
+            textShadow: "0 8px 24px rgba(0,0,0,0.65)",
+            whiteSpace: "nowrap",
+          }}
+        >
+          {accentLine}
+        </div>
+      </div>
+
+      <FilmGrainOverlay opacity={0.07} />
+    </AbsoluteFill>
+  );
+};
+
+// ============================================================================
+// 4. CURVE STORY GRID — Ref #4 ("Addicting Storytelling" · White Grid + Wave + Brush Pill)
+// ============================================================================
+
+export const CurveStoryGrid: React.FC<{
+  highlightWord: string; // e.g. "Addicting" (inside vibrant brush pill!)
+  mainWord: string; // e.g. "Storytelling" (bold white underneath!)
+  subjectImage: string; // Centered crisp cutout
+  accentColor?: string; // Default electric blue "#0284c7"
+  curveLabels?: string[]; // Up to 4 short handwritten curve labels
+  subjectScale?: number;
+  subjectOffsetY?: number;
+  font?: VideoFontName;
+}> = ({
+  highlightWord = "Storytelling",
+  mainWord = "Adictivo",
+  subjectImage,
+  accentColor = "#0ea5e9",
+  curveLabels = ["el gancho", "el ritmo", "tensión", "clímax"],
+  subjectScale = 1,
+  subjectOffsetY = 0,
+  font = "Montserrat",
+}) => {
+  const fontFamily = loadVideoFont(font);
+  const pillSize = fitSingleLineFontSize(highlightWord, fontFamily, 680, 56, 98, 900);
+  const mainSize = fitSingleLineFontSize(mainWord, fontFamily, 760, 62, 108, 900);
+  const safeScale = Math.max(0.75, Math.min(1.25, subjectScale));
+  const subjH = Math.round(700 * safeScale);
+
+  return (
+    <AbsoluteFill style={{ background: "#ffffff", overflow: "hidden", fontFamily }}>
+      {/* Clean White Studio Grid */}
+      <AbsoluteFill
+        data-layout-ignore="true"
+        style={{
+          backgroundImage:
+            "linear-gradient(to right, rgba(15,23,42,0.12) 1.5px, transparent 1.5px), linear-gradient(to bottom, rgba(15,23,42,0.12) 1.5px, transparent 1.5px)",
+          backgroundSize: "74px 74px",
+          zIndex: 1,
+        }}
+      />
+
+      {/* Organic Narrative Wave Curve + Hand-drawn Marker Rings & Arrows */}
+      <svg
+        data-layout-ignore="true"
+        width={1280}
+        height={720}
+        viewBox="0 0 1280 720"
+        style={{ position: "absolute", inset: 0, zIndex: 2, pointerEvents: "none" }}
+      >
+        <path
+          d="M -10 475 C 80 320, 175 265, 255 340 C 335 415, 395 365, 510 295 C 660 210, 825 275, 955 110 C 1020 30, 1060 95, 1125 265 C 1170 380, 1235 385, 1300 375"
+          fill="none"
+          stroke="#0f172a"
+          strokeWidth="10"
+          strokeLinecap="round"
+        />
+        {/* Accent hand-drawn rings on key tension inflection points */}
+        <ellipse cx="18" cy="462" rx="28" ry="24" fill="none" stroke={accentColor} strokeWidth="10" transform="rotate(-14 18 462)" />
+        <ellipse cx="362" cy="382" rx="30" ry="26" fill="none" stroke={accentColor} strokeWidth="10" transform="rotate(10 362 382)" />
+        <ellipse cx="1018" cy="68" rx="36" ry="26" fill="none" stroke={accentColor} strokeWidth="11" transform="rotate(-8 1018 68)" />
+        <ellipse cx="1224" cy="378" rx="34" ry="28" fill="none" stroke={accentColor} strokeWidth="11" transform="rotate(16 1224 378)" />
+        {/* Accent directional arrows hugging curve */}
+        <path d="M 150 278 Q 230 264 292 326" fill="none" stroke={accentColor} strokeWidth="10" strokeLinecap="round" />
+        <polyline points="274,332 296,330 292,306" fill="none" stroke={accentColor} strokeWidth="10" strokeLinecap="round" strokeLinejoin="round" />
+        <path d="M 1110 132 L 1168 262" fill="none" stroke={accentColor} strokeWidth="10" strokeLinecap="round" />
+        <polyline points="1146,254 1170,266 1178,240" fill="none" stroke={accentColor} strokeWidth="10" strokeLinecap="round" strokeLinejoin="round" />
+        {/* Editorial italic curve annotations */}
+        <text x="115" y="485" fill="#1e293b" fontFamily="Georgia, serif" fontStyle="italic" fontSize="30" fontWeight="600">{curveLabels[0] || "el gancho"}</text>
+        <text x="64" y="346" fill="#1e293b" fontFamily="Georgia, serif" fontStyle="italic" fontSize="30" fontWeight="600" transform="rotate(-32 64 346)">{curveLabels[1] || "el ritmo"}</text>
+        <text x="862" y="218" fill="#1e293b" fontFamily="Georgia, serif" fontStyle="italic" fontSize="30" fontWeight="600" transform="rotate(-48 862 218)">{curveLabels[2] || "tensión"}</text>
+        <text x="1055" y="212" fill="#1e293b" fontFamily="Georgia, serif" fontStyle="italic" fontSize="30" fontWeight="600" transform="rotate(68 1055 212)">{curveLabels[3] || "clímax"}</text>
+      </svg>
+
+      {/* Centered Speaker Portrait */}
+      <div
+        style={{
+          position: "absolute",
+          left: "50%",
+          bottom: -14 - subjectOffsetY,
+          transform: "translateX(-50%)",
+          height: subjH,
+          display: "flex",
+          alignItems: "flex-end",
+          zIndex: 5,
+        }}
+      >
+        <Img
+          src={subjectImage}
+          style={{
+            height: "100%",
+            width: "auto",
+            maxWidth: "none",
+            display: "block",
+            filter: "drop-shadow(0 18px 34px rgba(0,0,0,0.34))",
+          }}
+        />
+      </div>
+
+      {/* Smooth Dark Bottom Scrim for Ultra-Legible Bottom Title */}
+      <AbsoluteFill
+        data-layout-ignore="true"
+        style={{
+          zIndex: 7,
+          pointerEvents: "none",
+          background:
+            "linear-gradient(to top, rgba(4,7,12,0.96) 0%, rgba(4,7,12,0.72) 24%, rgba(4,7,12,0.14) 44%, transparent 56%)",
+        }}
+      />
+
+      {/* Bottom Centered Headline with Accent Highlight Brush Pill */}
+      <div
+        style={{
+          position: "absolute",
+          left: 80,
+          right: 80,
+          bottom: 24,
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "center",
+          gap: 6,
+          zIndex: 9,
+        }}
+      >
+        <div
+          style={{
+            background: accentColor,
+            padding: "4px 28px 8px",
+            borderRadius: 20,
+            boxShadow: "0 12px 28px rgba(0,0,0,0.5)",
+          }}
+        >
+          <span
+            style={{
+              fontFamily,
+              fontSize: pillSize,
+              fontWeight: 900,
+              color: "#04080f",
+              letterSpacing: "-0.025em",
+              lineHeight: 1.02,
+              whiteSpace: "nowrap",
+            }}
+          >
+            {highlightWord}
+          </span>
+        </div>
+        <span
+          style={{
+            fontFamily,
+            fontSize: mainSize,
+            fontWeight: 900,
+            color: "#ffffff",
+            letterSpacing: "-0.03em",
+            lineHeight: 0.98,
+            whiteSpace: "nowrap",
+            textShadow: "0 8px 24px rgba(0,0,0,0.9)",
+          }}
+        >
+          {mainWord}
+        </span>
+      </div>
+    </AbsoluteFill>
+  );
+};
+
+// ============================================================================
+// 5. WHITEBOARD MINDMAP — Ref #5 ("Storytelling Adictivo" · Host + Whiteboard)
+// ============================================================================
+
+export interface WhiteboardCluster {
+  title: string;
+  bullets: string[];
+}
+
+export const WhiteboardMindmap: React.FC<{
+  headlineTop: string; // e.g. "Storytelling"
+  headlineBottom: string; // e.g. "Adictivo"
+  subjectImage: string; // Host cutout on left
+  accentColor?: string; // Studio wall & highlighter color (default "#facc15")
+  clusters?: WhiteboardCluster[]; // Up to 5 radial mind-map nodes!
+  subjectScale?: number;
+  font?: VideoFontName;
+}> = ({
+  headlineTop = "Storytelling",
+  headlineBottom = "Adictivo",
+  subjectImage,
+  accentColor = "#facc15",
+  clusters = [
+    { title: "ESTRUCTURA", bullets: ["Gancho", "Conflicto", "Clímax", "Resolución"] },
+    { title: "PERSONAJES", bullets: ["Protagonista", "Objetivo", "Obstáculos"] },
+    { title: "EMOCIÓN", bullets: ["Curiosidad", "Sorpresa", "Tensión", "Alivio"] },
+    { title: "PRUEBAS", bullets: ["Casos reales", "Datos clave", "Ejemplos"] },
+    { title: "CIERRE", bullets: ["Resumen", "Mensaje", "Llamado"] },
+  ],
+  subjectScale = 1,
+  font = "Montserrat",
+}) => {
+  const fontFamily = loadVideoFont(font);
+  const safeScale = Math.max(0.75, Math.min(1.25, subjectScale));
+  const subjH = Math.round(706 * safeScale);
+  const c0 = clusters[0] || { title: "CLAVE 1", bullets: ["Paso A", "Paso B"] };
+  const c1 = clusters[1] || { title: "CLAVE 2", bullets: ["Paso A", "Paso B"] };
+  const c2 = clusters[2] || { title: "CLAVE 3", bullets: ["Paso A", "Paso B"] };
+  const c3 = clusters[3] || { title: "CLAVE 4", bullets: ["Paso A", "Paso B"] };
+  const c4 = clusters[4] || { title: "CLAVE 5", bullets: ["Paso A", "Paso B"] };
+
+  const renderNode = (c: WhiteboardCluster, pos: React.CSSProperties) => (
+    <div style={{ position: "absolute", width: 230, ...pos }}>
+      <div
+        style={{
+          fontFamily,
+          fontSize: 22,
+          fontWeight: 900,
+          color: "#0f172a",
+          textTransform: "uppercase",
+          letterSpacing: "0.02em",
+          borderBottom: `4px solid ${accentColor}`,
+          display: "inline-block",
+          paddingBottom: 2,
+          marginBottom: 6,
+        }}
+      >
+        {c.title}
+      </div>
+      <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+        {c.bullets.slice(0, 4).map((b, i) => (
+          <div
+            key={i}
+            style={{
+              fontFamily,
+              fontSize: 17,
+              fontWeight: 700,
+              color: "#1e293b",
+              lineHeight: 1.25,
+            }}
+          >
+            – {b}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+
+  return (
+    <AbsoluteFill
+      style={{
+        background: `linear-gradient(135deg, ${accentColor} 0%, #eab308 100%)`,
+        overflow: "hidden",
+        fontFamily,
+      }}
+    >
+      {/* Framed Studio Aluminum Whiteboard on the Right */}
+      <div
+        style={{
+          position: "absolute",
+          left: 390,
+          top: 22,
+          right: -12,
+          bottom: 36,
+          background: "linear-gradient(160deg, #ffffff 0%, #f1f5f9 100%)",
+          border: "12px solid #94a3b8",
+          borderRadius: 12,
+          boxShadow: "0 24px 60px rgba(0,0,0,0.42), inset 0 2px 14px rgba(0,0,0,0.08)",
+          zIndex: 2,
+          overflow: "hidden",
+        }}
+      >
+        {/* Radial Mind-Map Connector Arrows (pointing cleanly to each cluster without touching text) */}
+        <svg
+          data-layout-ignore="true"
+          width={900}
+          height={660}
+          viewBox="0 0 900 660"
+          style={{ position: "absolute", inset: 0, pointerEvents: "none" }}
+        >
+          <line x1="350" y1="242" x2="255" y2="196" stroke="#0f172a" strokeWidth="4" strokeLinecap="round" />
+          <line x1="468" y1="226" x2="468" y2="174" stroke="#0f172a" strokeWidth="4" strokeLinecap="round" />
+          <line x1="600" y1="242" x2="674" y2="194" stroke="#0f172a" strokeWidth="4" strokeLinecap="round" />
+          <line x1="372" y1="406" x2="322" y2="444" stroke="#0f172a" strokeWidth="4" strokeLinecap="round" />
+          <line x1="572" y1="406" x2="634" y2="444" stroke="#0f172a" strokeWidth="4" strokeLinecap="round" />
+        </svg>
+
+        {/* Central Highlighted Whiteboard Title */}
+        <div
+          style={{
+            position: "absolute",
+            left: 274,
+            top: 238,
+            width: 396,
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "center",
+            textAlign: "center",
+            zIndex: 4,
+          }}
+        >
+          <div
+            style={{
+              background: accentColor,
+              padding: "6px 26px 8px",
+              borderRadius: 12,
+              transform: "rotate(-1deg)",
+              boxShadow: "0 6px 14px rgba(0,0,0,0.08)",
+            }}
+          >
+            <span
+              style={{
+                fontFamily,
+                fontSize: fitSingleLineFontSize(headlineTop, fontFamily, 356, 36, 56, 900),
+                fontWeight: 900,
+                color: "#090b10",
+                lineHeight: 1.02,
+                whiteSpace: "nowrap",
+              }}
+            >
+              {headlineTop}
+            </span>
+          </div>
+          <div
+            style={{
+              marginTop: 4,
+              fontFamily,
+              fontSize: fitSingleLineFontSize(headlineBottom, fontFamily, 356, 40, 62, 900),
+              fontWeight: 900,
+              color: "#090b10",
+              lineHeight: 1.02,
+              whiteSpace: "nowrap",
+            }}
+          >
+            {headlineBottom}
+          </div>
+        </div>
+
+        {/* 5 Radial Mind-Map Clusters — positioned cleanly clear of left host portrait */}
+        {renderNode(c0, { left: 106, top: 28 })}
+        {renderNode(c1, { left: 374, top: 24 })}
+        {renderNode(c2, { left: 644, top: 28 })}
+        {renderNode(c3, { left: 226, top: 454 })}
+        {renderNode(c4, { left: 604, top: 454 })}
+      </div>
+
+      {/* Host Portrait in Left Foreground Overlapping Whiteboard Edge */}
+      <div
+        data-layout-ignore="true"
+        style={{
+          position: "absolute",
+          left: -46,
+          bottom: -10,
+          height: subjH,
+          display: "flex",
+          alignItems: "flex-end",
+          zIndex: 7,
+        }}
+      >
+        <Img
+          src={subjectImage}
+          style={{
+            height: "100%",
+            width: "auto",
+            maxWidth: "none",
+            display: "block",
+            filter: "drop-shadow(18px 10px 28px rgba(0,0,0,0.48))",
+          }}
+        />
+      </div>
+    </AbsoluteFill>
+  );
+};
+
+// ============================================================================
+// 6. MONOCHROME BRAND DRAMA — Ref #6 ("LA HISTORIA DE NIKE" · Crimson Wall + B&W Hero + Giant Logo)
+// ============================================================================
+
+export const MonochromeBrandDrama: React.FC<{
+  headline: string; // e.g. "LA HISTORIA DE NIKE"
+  subjectImage: string; // Founder cutout rendered in dramatic high-contrast B&W
+  logoImage: string; // Official brand logo rendered crisp pure white on right
+  backgroundImage?: string; // Optional grunge texture photo
+  accentColor?: string; // Default deep dramatic crimson "#991b1b"
+  invertLogoToWhite?: boolean;
+  subjectScale?: number;
+  font?: VideoFontName;
+}> = ({
+  headline = "LA HISTORIA DE LA MARCA",
+  subjectImage,
+  logoImage,
+  backgroundImage,
+  accentColor = "#991b1b",
+  invertLogoToWhite = false,
+  subjectScale = 1,
+  font = "Montserrat",
+}) => {
+  const fontFamily = loadVideoFont(font);
+  const titleSize = fitSingleLineFontSize(headline.toUpperCase(), fontFamily, 1080, 48, 88, 900);
+  const safeScale = Math.max(0.75, Math.min(1.28, subjectScale));
+  const subjH = Math.round(595 * safeScale);
+
+  return (
+    <AbsoluteFill
+      style={{
+        backgroundColor: accentColor,
+        backgroundImage: `radial-gradient(ellipse 85% 80% at 62% 52%, transparent 0%, rgba(0,0,0,0.52) 66%, rgba(0,0,0,0.88) 100%)`,
+        overflow: "hidden",
+        fontFamily,
+      }}
+    >
+      {/* Optional real textured backdrop blended cleanly with brand color */}
+      {backgroundImage && (
+        <AbsoluteFill data-layout-role="background" style={{ zIndex: 1 }}>
+          <Img
+            src={backgroundImage}
+            style={{
+              width: "100%",
+              height: "100%",
+              objectFit: "cover",
+              opacity: 0.42,
+              mixBlendMode: "multiply",
+              filter: "grayscale(1) contrast(1.45)",
+            }}
+          />
+        </AbsoluteFill>
+      )}
+      <AbsoluteFill
+        data-layout-ignore="true"
+        style={{
+          zIndex: 2,
+          background:
+            "radial-gradient(ellipse at 50% 45%, transparent 32%, rgba(0,0,0,0.68) 100%)",
+        }}
+      />
+
+      {/* Top Crisp White Tracked Title */}
+      <div
+        style={{
+          position: "absolute",
+          top: 24,
+          left: 40,
+          right: 40,
+          display: "flex",
+          justifyContent: "center",
+          zIndex: 10,
+        }}
+      >
+        <span
+          style={{
+            fontFamily,
+            fontSize: titleSize,
+            fontWeight: 900,
+            color: "#ffffff",
+            textTransform: "uppercase",
+            letterSpacing: "0.02em",
+            lineHeight: 1.0,
+            whiteSpace: "nowrap",
+            textShadow: "0 8px 26px rgba(0,0,0,0.92)",
+          }}
+        >
+          {headline}
+        </span>
+      </div>
+
+      {/* Left Dramatic High-Contrast B&W Founder Cutout */}
+      <div
+        style={{
+          position: "absolute",
+          left: -18,
+          bottom: -10,
+          height: subjH,
+          display: "flex",
+          alignItems: "flex-end",
+          zIndex: 6,
+        }}
+      >
+        <Img
+          src={subjectImage}
+          style={{
+            height: "100%",
+            width: "auto",
+            maxWidth: "none",
+            display: "block",
+            filter: "grayscale(1) contrast(1.24) brightness(1.02) drop-shadow(18px 0 36px rgba(0,0,0,0.95))",
+          }}
+        />
+      </div>
+
+      {/* Right Giant Brand Logo */}
+      <div
+        style={{
+          position: "absolute",
+          right: 54,
+          top: 210,
+          width: 590,
+          height: 410,
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          zIndex: 7,
+          filter: "drop-shadow(0 18px 34px rgba(0,0,0,0.86))",
+        }}
+      >
+        <Img
+          src={logoImage}
+          style={{
+            maxWidth: "100%",
+            maxHeight: "100%",
+            objectFit: "contain",
+            filter: invertLogoToWhite ? "brightness(0) invert(1)" : undefined,
+          }}
+        />
+      </div>
+
+      <FilmGrainOverlay opacity={0.11} />
+    </AbsoluteFill>
+  );
+};
+
+// ============================================================================
+// 7. DOWNFALL ARROW LOGO — Ref #7 ("EL ERROR QUE LOS MATÓ" · Kodak Style)
+// ============================================================================
+
+export const DownfallArrowLogo: React.FC<{
+  headlineLeft: string; // e.g. "EL ERROR QUE"
+  headlineAccent: string; // e.g. "LOS MATÓ"
+  backgroundImage: string; // Moody dark office/scene photo
+  subjectImage: string; // Historical founder portrait on left (B&W)
+  logoImage: string; // Prominent brand logo on right
+  accentColor?: string; // Highlight color for bottom accent text (default "#facc15")
+  arrowColor?: string; // Default crimson "#ef233c"
+  monochromeSubject?: boolean;
+  subjectScale?: number;
+  font?: VideoFontName;
+}> = ({
+  headlineLeft = "EL ERROR QUE",
+  headlineAccent = "LOS MATÓ",
+  backgroundImage,
+  subjectImage,
+  logoImage,
+  accentColor = "#facc15",
+  arrowColor = "#ef233c",
+  monochromeSubject = true,
+  subjectScale = 1,
+  font = "Anton",
+}) => {
+  const fontFamily = loadVideoFont(font);
+  const fullText = `${headlineLeft} ${headlineAccent}`.trim().toUpperCase();
+  const titleSize = fitSingleLineFontSize(fullText, fontFamily, 1180, 66, 134, 900);
+  const safeScale = Math.max(0.75, Math.min(1.25, subjectScale));
+  const subjH = Math.round(690 * safeScale);
+
+  return (
+    <AbsoluteFill style={{ background: "#090a0d", overflow: "hidden", fontFamily }}>
+      {/* Moody Blurred Monochrome Background */}
+      <AbsoluteFill data-layout-role="background" style={{ zIndex: 1 }}>
+        <Img
+          src={backgroundImage}
+          style={{
+            width: "100%",
+            height: "100%",
+            objectFit: "cover",
+            transform: "scale(1.06)",
+            filter: "grayscale(1) blur(3px) brightness(0.46) contrast(1.22)",
+          }}
+        />
+        <AbsoluteFill
+          data-layout-ignore="true"
+          style={{
+            background: "linear-gradient(180deg, rgba(0,0,0,0.34) 0%, rgba(0,0,0,0.22) 55%, rgba(0,0,0,0.92) 100%)",
+          }}
+        />
+      </AbsoluteFill>
+
+      {/* Left Large Founder Portrait */}
+      <div
+        style={{
+          position: "absolute",
+          left: -14,
+          bottom: -10,
+          height: subjH,
+          display: "flex",
+          alignItems: "flex-end",
+          zIndex: 5,
+        }}
+      >
+        <Img
+          src={subjectImage}
+          style={{
+            height: "100%",
+            width: "auto",
+            maxWidth: "none",
+            display: "block",
+            filter: `${monochromeSubject ? "grayscale(1) contrast(1.18) " : ""}drop-shadow(18px 10px 30px rgba(0,0,0,0.88))`,
+          }}
+        />
+      </div>
+
+      {/* Curved Red Studio Arrow Arching from Founder -> Logo */}
+      <StudioCurvedArrow
+        direction="left-to-right"
+        color={arrowColor}
+        outlineColor="#ffffff"
+        width={255}
+        height={145}
+        rotateDeg={-6}
+        style={{
+          position: "absolute",
+          left: 486,
+          top: 170,
+          zIndex: 8,
+        }}
+      />
+
+      {/* Right Dramatic Brand Logo */}
+      <div
+        style={{
+          position: "absolute",
+          right: 76,
+          top: 66,
+          width: 440,
+          height: 410,
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          zIndex: 6,
+          filter: "drop-shadow(0 22px 42px rgba(0,0,0,0.92))",
+        }}
+      >
+        <Img
+          src={logoImage}
+          style={{
+            maxWidth: "100%",
+            maxHeight: "100%",
+            objectFit: "contain",
+          }}
+        />
+      </div>
+
+      {/* Massive Bottom Full-Width Condensed Headline */}
+      <div
+        style={{
+          position: "absolute",
+          left: 36,
+          right: 36,
+          bottom: 24,
+          display: "flex",
+          justifyContent: "center",
+          alignItems: "baseline",
+          gap: 22,
+          zIndex: 10,
+        }}
+      >
+        <span
+          style={{
+            fontFamily,
+            fontSize: titleSize,
+            fontWeight: 900,
+            color: "#ffffff",
+            textTransform: "uppercase",
+            lineHeight: 0.96,
+            letterSpacing: "0.01em",
+            whiteSpace: "nowrap",
+            paintOrder: "stroke fill",
+            WebkitTextStroke: "10px #000000",
+            textShadow: "0 10px 26px rgba(0,0,0,0.95)",
+          }}
+        >
+          {headlineLeft}
+        </span>
+        <span
+          style={{
+            fontFamily,
+            fontSize: titleSize,
+            fontWeight: 900,
+            color: accentColor,
+            textTransform: "uppercase",
+            lineHeight: 0.96,
+            letterSpacing: "0.01em",
+            whiteSpace: "nowrap",
+            paintOrder: "stroke fill",
+            WebkitTextStroke: "10px #000000",
+            textShadow: "0 10px 26px rgba(0,0,0,0.95)",
+          }}
+        >
+          {headlineAccent}
+        </span>
+      </div>
+
+      <FilmGrainOverlay opacity={0.075} />
+    </AbsoluteFill>
+  );
+};
+
+// ============================================================================
+// 8. PODCAST FACEOFF BOLD — Ref #8 ("ESDR #56 · ESTÁS ATRAPADO")
+// ============================================================================
+
+export const PodcastFaceoffBold: React.FC<{
+  brandBadge?: string; // e.g. "ESDR #56"
+  topLine: string; // e.g. "ESTÁS"
+  highlightPill: string; // e.g. "ATRAPADO"
+  backgroundImage: string; // Blurred deep blue/studio bokeh background
+  leftSubjectImage: string;
+  rightSubjectImage: string;
+  accentColor?: string; // Default electric yellow "#facc15"
+  leftScale?: number;
+  rightScale?: number;
+  font?: VideoFontName;
+}> = ({
+  brandBadge,
+  topLine = "ESTÁS",
+  highlightPill = "ATRAPADO",
+  backgroundImage,
+  leftSubjectImage,
+  rightSubjectImage,
+  accentColor = "#facc15",
+  leftScale = 1,
+  rightScale = 1,
+  font = "Anton",
+}) => {
+  const fontFamily = loadVideoFont(font);
+  const topSize = fitSingleLineFontSize(topLine.toUpperCase(), fontFamily, 420, 74, 152, 900);
+  const pillSize = fitSingleLineFontSize(highlightPill.toUpperCase(), fontFamily, 440, 62, 126, 900);
+  const safeL = Math.max(0.75, Math.min(1.28, leftScale));
+  const safeR = Math.max(0.75, Math.min(1.28, rightScale));
+
+  return (
+    <AbsoluteFill style={{ background: "#030b1a", overflow: "hidden", fontFamily }}>
+      {/* Rich Studio Blue Bokeh Backdrop */}
+      <AbsoluteFill data-layout-role="background" style={{ zIndex: 1 }}>
+        <Img
+          src={backgroundImage}
+          style={{
+            width: "100%",
+            height: "100%",
+            objectFit: "cover",
+            transform: "scale(1.08)",
+            filter: "blur(6px) brightness(0.62) saturate(1.32) contrast(1.14)",
+          }}
+        />
+        <AbsoluteFill
+          data-layout-ignore="true"
+          style={{
+            background: "radial-gradient(ellipse at 50% 44%, rgba(3,11,26,0.18) 0%, rgba(3,11,26,0.72) 100%)",
+          }}
+        />
+      </AbsoluteFill>
+
+      {/* Left Close-Up Conversational Subject */}
+      <div
+        style={{
+          position: "absolute",
+          left: -42,
+          bottom: -12,
+          height: Math.round(670 * safeL),
+          display: "flex",
+          alignItems: "flex-end",
+          zIndex: 5,
+        }}
+      >
+        <Img
+          src={leftSubjectImage}
+          style={{
+            height: "100%",
+            width: "auto",
+            maxWidth: "none",
+            display: "block",
+            filter: "drop-shadow(16px 10px 30px rgba(0,0,0,0.82))",
+          }}
+        />
+      </div>
+
+      {/* Right Close-Up Conversational Subject */}
+      <div
+        style={{
+          position: "absolute",
+          right: -42,
+          bottom: -12,
+          height: Math.round(670 * safeR),
+          display: "flex",
+          alignItems: "flex-end",
+          zIndex: 5,
+        }}
+      >
+        <Img
+          src={rightSubjectImage}
+          style={{
+            height: "100%",
+            width: "auto",
+            maxWidth: "none",
+            display: "block",
+            filter: "drop-shadow(-16px 10px 30px rgba(0,0,0,0.82))",
+          }}
+        />
+      </div>
+
+      {/* Top-Left Episode Tag Badge */}
+      {brandBadge && (
+        <div
+          style={{
+            position: "absolute",
+            left: 44,
+            top: 32,
+            background: accentColor,
+            padding: "6px 16px 7px",
+            zIndex: 10,
+            boxShadow: "0 10px 24px rgba(0,0,0,0.55)",
+          }}
+        >
+          <span
+            style={{
+              fontFamily: loadVideoFont("Montserrat"),
+              fontSize: 36,
+              fontWeight: 900,
+              fontStyle: "italic",
+              color: "#090b10",
+              letterSpacing: "-0.02em",
+              lineHeight: 1,
+            }}
+          >
+            {brandBadge}
+          </span>
+        </div>
+      )}
+
+      {/* Center Bold Stacked White + Accent Block */}
+      <div
+        style={{
+          position: "absolute",
+          left: 380,
+          right: 380,
+          top: 96,
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "center",
+          gap: 8,
+          zIndex: 9,
+        }}
+      >
+        <span
+          style={{
+            fontFamily,
+            fontSize: topSize,
+            fontWeight: 900,
+            color: "#ffffff",
+            textTransform: "uppercase",
+            lineHeight: 0.9,
+            whiteSpace: "nowrap",
+            textShadow: "0 10px 28px rgba(0,0,0,0.92)",
+          }}
+        >
+          {topLine}
+        </span>
+        <div
+          style={{
+            background: accentColor,
+            padding: "6px 26px 8px",
+            boxShadow: "0 14px 36px rgba(0,0,0,0.75)",
+          }}
+        >
+          <span
+            style={{
+              fontFamily,
+              fontSize: pillSize,
+              fontWeight: 900,
+              color: "#090b10",
+              textTransform: "uppercase",
+              lineHeight: 0.94,
+              whiteSpace: "nowrap",
+            }}
+          >
+            {highlightPill}
+          </span>
+        </div>
+      </div>
+
+      <FilmGrainOverlay opacity={0.05} />
+    </AbsoluteFill>
+  );
+};
+
+// ============================================================================
+// 9. ORIGIN PRODUCT VINTAGE — Ref #9 ("LA HISTORIA DE HERSHEY" · Kraft Wall + B&W + Product)
+// ============================================================================
+
+export const OriginProductVintage: React.FC<{
+  headline: string; // e.g. "LA HISTORIA DE HERSHEY"
+  subjectImage: string; // Vintage B&W founder/origin cutout on left
+  productImage: string; // Iconic tilted product/packaging cutout on right
+  backgroundImage?: string; // Optional kraft/vintage paper texture
+  accentColor?: string; // Default warm vintage chocolate-kraft "#6e4720"
+  subjectScale?: number;
+  font?: VideoFontName;
+}> = ({
+  headline = "LA HISTORIA DE LA MARCA",
+  subjectImage,
+  productImage,
+  backgroundImage,
+  accentColor = "#754c24",
+  subjectScale = 1,
+  font = "ArchivoBlack",
+}) => {
+  const fontFamily = loadVideoFont(font);
+  const titleSize = fitSingleLineFontSize(headline.toUpperCase(), fontFamily, 1180, 48, 86, 900);
+  const safeScale = Math.max(0.75, Math.min(1.25, subjectScale));
+  const subjH = Math.round(690 * safeScale);
+
+  return (
+    <AbsoluteFill
+      style={{
+        background: `radial-gradient(ellipse 80% 75% at 58% 52%, ${accentColor} 0%, #3d240f 75%, #211207 100%)`,
+        overflow: "hidden",
+        fontFamily,
+      }}
+    >
+      {backgroundImage && (
+        <AbsoluteFill data-layout-role="background" style={{ zIndex: 1 }}>
+          <Img
+            src={backgroundImage}
+            style={{
+              width: "100%",
+              height: "100%",
+              objectFit: "cover",
+              opacity: 0.45,
+              mixBlendMode: "multiply",
+              filter: "sepia(0.5) contrast(1.25)",
+            }}
+          />
+        </AbsoluteFill>
+      )}
+      <AbsoluteFill
+        data-layout-ignore="true"
+        style={{
+          zIndex: 2,
+          background: "linear-gradient(180deg, rgba(16,9,4,0.52) 0%, rgba(16,9,4,0.06) 24%, rgba(16,9,4,0.34) 100%)",
+        }}
+      />
+
+      {/* Left Authentic Vintage B&W Cutout */}
+      <div
+        style={{
+          position: "absolute",
+          left: -18,
+          bottom: -10,
+          height: subjH,
+          display: "flex",
+          alignItems: "flex-end",
+          zIndex: 5,
+        }}
+      >
+        <Img
+          src={subjectImage}
+          style={{
+            height: "100%",
+            width: "auto",
+            maxWidth: "none",
+            display: "block",
+            filter: "grayscale(1) contrast(1.22) drop-shadow(18px 12px 26px rgba(0,0,0,0.78))",
+          }}
+        />
+      </div>
+
+      {/* Right Iconic Tilted Product Photo */}
+      <div
+        style={{
+          position: "absolute",
+          right: 34,
+          top: 158,
+          width: 690,
+          height: 520,
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          transform: "rotate(-4deg)",
+          zIndex: 6,
+          filter: "drop-shadow(0 26px 40px rgba(0,0,0,0.78))",
+        }}
+      >
+        <Img
+          src={productImage}
+          style={{
+            maxWidth: "100%",
+            maxHeight: "100%",
+            objectFit: "contain",
+          }}
+        />
+      </div>
+
+      {/* Top Giant Bold White Headline */}
+      <div
+        style={{
+          position: "absolute",
+          top: 22,
+          left: 38,
+          right: 38,
+          display: "flex",
+          justifyContent: "center",
+          zIndex: 10,
+        }}
+      >
+        <span
+          style={{
+            fontFamily,
+            fontSize: titleSize,
+            fontWeight: 900,
+            color: "#ffffff",
+            textTransform: "uppercase",
+            letterSpacing: "-0.02em",
+            lineHeight: 1.0,
+            whiteSpace: "nowrap",
+            textShadow: "0 8px 24px rgba(0,0,0,0.94), 0 2px 6px rgba(0,0,0,0.95)",
+          }}
+        >
+          {headline}
+        </span>
+      </div>
+
+      <FilmGrainOverlay opacity={0.1} />
+    </AbsoluteFill>
+  );
+};
+
+// ============================================================================
+// 10. DARK STUDIO PODCAST — Ref #10 ("El emperador no tiene ropa" · Pitch-Black 2-Host)
+// ============================================================================
+
+export const DarkStudioPodcast: React.FC<{
+  topLine: string; // e.g. "El"
+  mainStat: string; // e.g. "emperador\nno tiene"
+  highlightPill: string; // e.g. "ropa"
+  leftSubjectImage: string;
+  rightSubjectImage: string;
+  accentColor?: string; // Default yellow "#facc15"
+  rimColor?: string; // Cool blue studio rim "#3b82f6"
+  leftScale?: number;
+  rightScale?: number;
+  font?: VideoFontName;
+}> = ({
+  topLine = "El",
+  mainStat = "emperador\nno tiene",
+  highlightPill = "ropa",
+  leftSubjectImage,
+  rightSubjectImage,
+  accentColor = "#facc15",
+  rimColor = "#2563eb",
+  leftScale = 1,
+  rightScale = 1,
+  font = "Montserrat",
+}) => {
+  const fontFamily = loadVideoFont(font);
+  const middleLines = mainStat.split(/\n+/).filter(Boolean);
+  const allWhite = [topLine, ...middleLines].filter(Boolean);
+  const longest = allWhite.reduce((a, b) => (b.length > a.length ? b : a), "");
+  const whiteSize = fitSingleLineFontSize(longest, fontFamily, 390, 44, 68, 900);
+  const pillSize = fitSingleLineFontSize(highlightPill, fontFamily, 320, 48, 72, 900);
+  const safeL = Math.max(0.75, Math.min(1.25, leftScale));
+  const safeR = Math.max(0.75, Math.min(1.25, rightScale));
+
+  return (
+    <AbsoluteFill style={{ background: "#030408", overflow: "hidden", fontFamily }}>
+      {/* Deep Pitch-Black Studio with Subtle Cool Side Rim Glows */}
+      <AbsoluteFill
+        data-layout-ignore="true"
+        style={{
+          zIndex: 1,
+          background: `radial-gradient(circle at 22% 52%, ${rimColor}2e 0%, transparent 40%), radial-gradient(circle at 82% 48%, ${rimColor}28 0%, transparent 40%)`,
+        }}
+      />
+
+      {/* Left Host Cutout */}
+      <div
+        style={{
+          position: "absolute",
+          left: -46,
+          bottom: -10,
+          height: Math.round(690 * safeL),
+          display: "flex",
+          alignItems: "flex-end",
+          zIndex: 5,
+        }}
+      >
+        <Img
+          src={leftSubjectImage}
+          style={{
+            height: "100%",
+            width: "auto",
+            maxWidth: "none",
+            display: "block",
+            filter: `drop-shadow(16px 8px 28px rgba(0,0,0,0.92)) drop-shadow(0 0 18px ${rimColor}33)`,
+          }}
+        />
+      </div>
+
+      {/* Right Guest Cutout */}
+      <div
+        style={{
+          position: "absolute",
+          right: -46,
+          bottom: -10,
+          height: Math.round(675 * safeR),
+          display: "flex",
+          alignItems: "flex-end",
+          zIndex: 5,
+        }}
+      >
+        <Img
+          src={rightSubjectImage}
+          style={{
+            height: "100%",
+            width: "auto",
+            maxWidth: "none",
+            display: "block",
+            filter: `drop-shadow(-16px 8px 28px rgba(0,0,0,0.92)) drop-shadow(0 0 18px ${rimColor}33)`,
+          }}
+        />
+      </div>
+
+      {/* Clean Geometric Center Quote Stack */}
+      <div
+        style={{
+          position: "absolute",
+          left: 420,
+          right: 420,
+          top: 170,
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "center",
+          textAlign: "center",
+          gap: 4,
+          zIndex: 9,
+        }}
+      >
+        {allWhite.map((ln, idx) => (
+          <span
+            key={idx}
+            style={{
+              fontFamily,
+              fontSize: whiteSize,
+              fontWeight: 900,
+              color: "#ffffff",
+              letterSpacing: "-0.03em",
+              lineHeight: 1.06,
+              whiteSpace: "nowrap",
+              textShadow: "0 8px 26px rgba(0,0,0,0.95)",
+            }}
+          >
+            {ln}
+          </span>
+        ))}
+        <div
+          style={{
+            marginTop: 12,
+            background: accentColor,
+            padding: "6px 26px 10px",
+            boxShadow: "0 14px 34px rgba(0,0,0,0.85)",
+          }}
+        >
+          <span
+            style={{
+              fontFamily,
+              fontSize: pillSize,
+              fontWeight: 900,
+              color: "#05070c",
+              letterSpacing: "-0.03em",
+              lineHeight: 1,
+              whiteSpace: "nowrap",
+            }}
+          >
+            {highlightPill}
+          </span>
+        </div>
+      </div>
+
+      <LightLeakOverlay color={`${rimColor}22`} position="top-right" opacity={0.5} />
+      <FilmGrainOverlay opacity={0.05} />
+    </AbsoluteFill>
+  );
+};
+
+// ============================================================================
+// 11. BEFORE / AFTER CLEAN — Ref #11 ("ANTES / DESPUÉS" · Pure Minimalist 50/50)
+// ============================================================================
+
+export const BeforeAfterClean: React.FC<{
+  backgroundImage: string; // Left "ANTES" photo
+  rightBackgroundImage: string; // Right "DESPUÉS" photo
+  leftLabel?: string; // Default "ANTES"
+  rightLabel?: string; // Default "DESPUÉS"
+  gradeBefore?: boolean; // Gently dulls left side for clear contrast
+  gradeAfter?: boolean; // Enhances warmth/punch on right side
+  font?: VideoFontName;
+}> = ({
+  backgroundImage,
+  rightBackgroundImage,
+  leftLabel = "ANTES",
+  rightLabel = "DESPUÉS",
+  gradeBefore = true,
+  gradeAfter = true,
+  font = "Montserrat",
+}) => {
+  const fontFamily = loadVideoFont(font);
+  const leftSize = fitSingleLineFontSize(leftLabel.toUpperCase(), fontFamily, 560, 48, 86, 900);
+  const rightSize = fitSingleLineFontSize(rightLabel.toUpperCase(), fontFamily, 560, 48, 86, 900);
+  const sharedSize = Math.min(leftSize, rightSize);
+
+  return (
+    <AbsoluteFill style={{ background: "#090b10", overflow: "hidden", fontFamily, display: "flex", flexDirection: "row" }}>
+      {/* Left 50% BEFORE */}
+      <div style={{ position: "relative", width: "50%", height: "100%", overflow: "hidden" }}>
+        <Img
+          src={backgroundImage}
+          style={{
+            width: "100%",
+            height: "100%",
+            objectFit: "cover",
+            filter: gradeBefore ? "saturate(0.72) contrast(0.96) brightness(0.88)" : undefined,
+          }}
+        />
+        <div
+          data-layout-ignore="true"
+          style={{
+            position: "absolute",
+            inset: 0,
+            background: "linear-gradient(180deg, rgba(0,0,0,0.42) 0%, transparent 28%)",
+          }}
+        />
+        <div
+          style={{
+            position: "absolute",
+            top: 26,
+            left: 24,
+            right: 24,
+            display: "flex",
+            justifyContent: "center",
+            zIndex: 6,
+          }}
+        >
+          <span
+            style={{
+              fontFamily,
+              fontSize: sharedSize,
+              fontWeight: 900,
+              color: "#ffffff",
+              textTransform: "uppercase",
+              letterSpacing: "-0.02em",
+              lineHeight: 1,
+              whiteSpace: "nowrap",
+              textShadow: "0 6px 20px rgba(0,0,0,0.88), 0 2px 6px rgba(0,0,0,0.9)",
+            }}
+          >
+            {leftLabel}
+          </span>
+        </div>
+      </div>
+
+      {/* Right 50% AFTER */}
+      <div style={{ position: "relative", width: "50%", height: "100%", overflow: "hidden" }}>
+        <Img
+          src={rightBackgroundImage}
+          style={{
+            width: "100%",
+            height: "100%",
+            objectFit: "cover",
+            filter: gradeAfter ? "saturate(1.16) contrast(1.08) brightness(1.03)" : undefined,
+          }}
+        />
+        <div
+          data-layout-ignore="true"
+          style={{
+            position: "absolute",
+            inset: 0,
+            background: "linear-gradient(180deg, rgba(0,0,0,0.42) 0%, transparent 28%)",
+          }}
+        />
+        <div
+          style={{
+            position: "absolute",
+            top: 26,
+            left: 24,
+            right: 24,
+            display: "flex",
+            justifyContent: "center",
+            zIndex: 6,
+          }}
+        >
+          <span
+            style={{
+              fontFamily,
+              fontSize: sharedSize,
+              fontWeight: 900,
+              color: "#ffffff",
+              textTransform: "uppercase",
+              letterSpacing: "-0.02em",
+              lineHeight: 1,
+              whiteSpace: "nowrap",
+              textShadow: "0 6px 20px rgba(0,0,0,0.88), 0 2px 6px rgba(0,0,0,0.9)",
+            }}
+          >
+            {rightLabel}
+          </span>
+        </div>
+      </div>
+    </AbsoluteFill>
+  );
+};

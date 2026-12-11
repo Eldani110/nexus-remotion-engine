@@ -1867,3 +1867,21 @@ export const PodcastHeroQuote: React.FC<{
     </AbsoluteFill>
   );
 };
+
+// Re-export the 11 viral YouTube studio templates & reusable StudioCurvedArrow
+export {
+  StudioCurvedArrow,
+  EmpireOriginDocumentary,
+  ConceptDiagramBehind,
+  VintageQuoteSplit,
+  CurveStoryGrid,
+  WhiteboardMindmap,
+  MonochromeBrandDrama,
+  DownfallArrowLogo,
+  PodcastFaceoffBold,
+  OriginProductVintage,
+  DarkStudioPodcast,
+  BeforeAfterClean,
+  type WhiteboardCluster,
+} from "./ViralThumbnailTemplates";
+
