@@ -3624,3 +3624,220 @@ export const FounderTragedyStone: React.FC<{
     </AbsoluteFill>
   );
 };
+
+// ============================================================================
+// 20. DOCUMENTARY EPIC CENTER — Ref #20 ("| DOCUMENTAL COMPLETO" · Centered Towering Hero + Epic Scenic/Prop Montage + Bottom-Left Orange Bar Lockup)
+// ============================================================================
+
+export const DocumentaryEpicCenter: React.FC<{
+  topLine: string; // e.g. "DOCUMENTAL" (bold white uppercase, left-aligned)
+  bottomLine: string; // e.g. "COMPLETO" (second bold white uppercase line)
+  subjectImage: string; // Towering centered protagonist portrait (head near top, full shoulders at bottom)
+  backgroundImage: string; // Vibrant epic backdrop (sky, gold, empire, city, nature)
+  rightPropImage?: string; // Optional right-side iconic prop/vehicle/product cutout or photo
+  leftPropImage?: string; // Optional left-side secondary scene/landmark smoothly feathered
+  accentColor?: string; // Default vivid documentary amber-orange "#f59e0b"
+  subjectScale?: number;
+  font?: VideoFontName; // Default "Montserrat" (exact bold documentary geometric uppercase!)
+}> = ({
+  topLine = "DOCUMENTAL",
+  bottomLine = "COMPLETO",
+  subjectImage,
+  backgroundImage,
+  rightPropImage,
+  leftPropImage,
+  accentColor = "#f59e0b",
+  subjectScale = 1,
+  font = "Montserrat",
+}) => {
+  const fontFamily = loadVideoFont(font);
+  const longest = topLine.length >= bottomLine.length ? topLine : bottomLine;
+  const titleSize = fitSingleLineFontSize(longest.toUpperCase(), fontFamily, 690, 58, 94, 900);
+  const safeScale = Math.max(0.75, Math.min(1.25, subjectScale));
+  const subjH = Math.round(706 * safeScale);
+
+  return (
+    <AbsoluteFill style={{ background: "#0b1320", overflow: "hidden", fontFamily }}>
+      {/* Vibrant Epic Scenic / Empire Backdrop (keeps sky & details bright and cinematic!) */}
+      <AbsoluteFill data-layout-role="background" style={{ zIndex: 1 }}>
+        <Img
+          src={backgroundImage}
+          style={{
+            width: "100%",
+            height: "100%",
+            objectFit: "cover",
+            objectPosition: "center center",
+            filter: "contrast(1.10) saturate(1.18) brightness(0.96)",
+          }}
+        />
+      </AbsoluteFill>
+
+      {/* Optional Left Secondary Landmark / Scene feathered organically into the left third */}
+      {leftPropImage && (
+        <div
+          style={{
+            position: "absolute",
+            left: 0,
+            top: 0,
+            width: "44%",
+            height: "88%",
+            zIndex: 2,
+            overflow: "hidden",
+            WebkitMaskImage:
+              "linear-gradient(to right, rgba(0,0,0,1) 0%, rgba(0,0,0,0.92) 55%, transparent 100%)",
+            maskImage:
+              "linear-gradient(to right, rgba(0,0,0,1) 0%, rgba(0,0,0,0.92) 55%, transparent 100%)",
+          }}
+        >
+          <Img
+            src={leftPropImage}
+            style={{
+              width: "100%",
+              height: "100%",
+              objectFit: "cover",
+              objectPosition: "center center",
+              filter: "contrast(1.12) saturate(1.16)",
+            }}
+          />
+        </div>
+      )}
+
+      {/* Optional Right Midground Iconic Prop / Vehicle / Landmark (tucks cleanly behind hero's right shoulder!) */}
+      {rightPropImage && (
+        <div
+          style={{
+            position: "absolute",
+            right: -12,
+            bottom: 84,
+            width: 500,
+            height: 340,
+            display: "flex",
+            alignItems: "flex-end",
+            justifyContent: "flex-end",
+            zIndex: 4,
+            filter: "drop-shadow(-14px 18px 28px rgba(0,0,0,0.72))",
+          }}
+        >
+          <Img
+            src={rightPropImage}
+            style={{
+              maxWidth: "100%",
+              maxHeight: "100%",
+              objectFit: "contain",
+              borderRadius: 10,
+              display: "block",
+              filter: "contrast(1.10) saturate(1.08)",
+            }}
+          />
+        </div>
+      )}
+
+      {/* Towering Centered Hero Protagonist Portrait (fills the visual heart of the frame!) */}
+      <div
+        style={{
+          position: "absolute",
+          left: "50%",
+          transform: "translateX(-50%)",
+          bottom: -16,
+          height: subjH,
+          display: "flex",
+          justifyContent: "center",
+          alignItems: "flex-end",
+          zIndex: 6,
+        }}
+      >
+        <Img
+          src={subjectImage}
+          style={{
+            height: "100%",
+            width: "auto",
+            maxWidth: "none",
+            display: "block",
+            filter: "contrast(1.08) saturate(1.06) drop-shadow(0 18px 38px rgba(0,0,0,0.76))",
+          }}
+        />
+      </div>
+
+      {/* Targeted Bottom-Left & Bottom Grounding Scrim (keeps sky bright while making bottom-left title razor-sharp!) */}
+      <AbsoluteFill
+        data-layout-ignore="true"
+        style={{
+          zIndex: 7,
+          pointerEvents: "none",
+          background:
+            "radial-gradient(ellipse 56% 42% at 24% 86%, rgba(6,8,12,0.88) 0%, rgba(6,8,12,0.45) 56%, transparent 100%), linear-gradient(to top, rgba(6,8,12,0.82) 0%, rgba(6,8,12,0.22) 22%, transparent 40%)",
+        }}
+      />
+
+      {/* Signature Bottom-Left Vertical Amber Accent Bar + Bold 2-Line Documentary Title */}
+      <div
+        style={{
+          position: "absolute",
+          left: 52,
+          bottom: 44,
+          display: "flex",
+          flexDirection: "row",
+          alignItems: "stretch",
+          gap: 24,
+          zIndex: 10,
+        }}
+      >
+        {/* Crisp Vertical Accent Bar matching exact 2-line height */}
+        <div
+          style={{
+            width: 24,
+            background: accentColor,
+            borderRadius: 2,
+            boxShadow: "0 8px 26px rgba(0,0,0,0.82)",
+            flexShrink: 0,
+          }}
+        />
+
+        <div
+          style={{
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "flex-start",
+            justifyContent: "center",
+          }}
+        >
+          <span
+            style={{
+              fontFamily,
+              fontSize: titleSize,
+              fontWeight: 900,
+              color: "#ffffff",
+              textTransform: "uppercase",
+              letterSpacing: "-0.02em",
+              lineHeight: 0.94,
+              whiteSpace: "nowrap",
+              textShadow: "0 8px 26px rgba(0,0,0,0.95), 0 2px 6px rgba(0,0,0,0.95)",
+            }}
+          >
+            {topLine}
+          </span>
+          {bottomLine && (
+            <span
+              style={{
+                fontFamily,
+                fontSize: titleSize,
+                fontWeight: 900,
+                color: "#ffffff",
+                textTransform: "uppercase",
+                letterSpacing: "-0.02em",
+                lineHeight: 0.96,
+                marginTop: 2,
+                whiteSpace: "nowrap",
+                textShadow: "0 8px 26px rgba(0,0,0,0.95), 0 2px 6px rgba(0,0,0,0.95)",
+              }}
+            >
+              {bottomLine}
+            </span>
+          )}
+        </div>
+      </div>
+
+      <FilmGrainOverlay opacity={0.045} />
+    </AbsoluteFill>
+  );
+};

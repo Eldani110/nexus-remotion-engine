@@ -45,7 +45,8 @@ export type DesignTemplateId =
   | "debate_hero_column"
   | "podcast_stacked_bars"
   | "narrator_bio_sepia"
-  | "founder_tragedy_stone";
+  | "founder_tragedy_stone"
+  | "documentary_epic_center";
 
 export interface DesignAssetInput {
   url?: string;
@@ -293,6 +294,13 @@ export const DESIGN_TEMPLATES_CATALOG = [
     bestFor: "Historias dramáticas de fundadores traicionados, arruinados u olvidados: muro de concreto/piedra oscura texturizado + titular gancho blanco de ancho completo arriba + retrato histórico B/N con contraluz dorada a la izquierda + logo oficial gigante a la derecha + nombre de marca espaciado luminoso debajo",
     requiredFields: ["headline", "subject", "logo"],
     optionalFields: ["brandName", "background", "accentColor", "subjectScale"],
+  },
+  {
+    id: "documentary_epic_center",
+    label: "Documental Épico Centrado + Barra Vertical (Estilo '| DOCUMENTAL COMPLETO' — Elon Musk)",
+    bestFor: "Mega-documentales de biografías, multimillonarios, imperios tech o hazañas: protagonista imponente centrado de piso a techo + montaje escénico luminoso de fondo (con props opcionales izquierda/derecha) + barra vertical naranja/ámbar y 2 líneas blancas abajo a la izquierda",
+    requiredFields: ["headline", "subject", "background"],
+    optionalFields: ["topLine", "mainStat", "productImage", "archivePhoto", "accentColor", "subjectScale"],
   },
 ] as const;
 
@@ -985,6 +993,39 @@ function buildArchetypeJsx(params: {
     };
   }
 
+  if (template === "documentary_epic_center") {
+    let tLine = (recipe.topLine || "").trim();
+    let bLine = (recipe.mainStat || recipe.highlightPill || "").trim();
+    if (!tLine || !bLine) {
+      const raw = (recipe.headline || "DOCUMENTAL\nCOMPLETO").trim();
+      if (raw.includes("\n")) {
+        const parts = raw.split(/\n+/).map((p) => p.trim()).filter(Boolean);
+        tLine = tLine || parts[0] || "DOCUMENTAL";
+        bLine = bLine || parts.slice(1).join(" ") || "COMPLETO";
+      } else {
+        const words = raw.split(/\s+/).filter(Boolean);
+        const mid = Math.max(1, Math.ceil(words.length / 2));
+        tLine = tLine || words.slice(0, mid).join(" ") || "DOCUMENTAL";
+        bLine = bLine || words.slice(mid).join(" ") || "COMPLETO";
+      }
+    }
+    const rightProp = resolvedProduct || resolvedProp || "";
+    const leftProp = resolvedArchivePhoto || resolvedRightBg || "";
+    return {
+      imports: ["DocumentaryEpicCenter"],
+      jsx: `<DocumentaryEpicCenter
+        topLine=${escapeJsStr(tLine)}
+        bottomLine=${escapeJsStr(bLine)}
+        subjectImage=${escapeJsStr(resolvedSubject || resolvedLeft || "")}
+        backgroundImage=${escapeJsStr(resolvedBg || "")}
+        ${rightProp ? `rightPropImage=${escapeJsStr(rightProp)}` : ""}
+        ${leftProp ? `leftPropImage=${escapeJsStr(leftProp)}` : ""}
+        accentColor=${escapeJsStr(recipe.accentColor && recipe.accentColor !== "auto" ? effectiveAccent : "#f59e0b")}
+        subjectScale={${singleSubjectScale}}${fontProp}
+      />`,
+    };
+  }
+
   if (template === "podcast_hero_quote") {
     const tint =
       recipe.tintColor !== undefined
@@ -1202,6 +1243,7 @@ export async function composeDesign(params: {
     podcast_stacked_bars: "podcast_studio",
     narrator_bio_sepia: "history_vintage",
     founder_tragedy_stone: "dark_drama",
+    documentary_epic_center: "wealth_luxury",
   };
 
   const buildingObj = normalizeAssetObj(recipe.buildingImage);
@@ -1540,6 +1582,7 @@ export default ${id};
     "podcast_stacked_bars",
     "narrator_bio_sepia",
     "founder_tragedy_stone",
+    "documentary_epic_center",
     "concept_diagram_behind",
     "curve_story_grid",
     "brand_history",

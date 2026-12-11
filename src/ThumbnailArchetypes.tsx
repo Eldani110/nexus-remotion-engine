@@ -2393,6 +2393,7 @@ export {
   PodcastStackedBars,
   NarratorBioSepia,
   FounderTragedyStone,
+  DocumentaryEpicCenter,
   type WhiteboardCluster,
 } from "./ViralThumbnailTemplates";
 
