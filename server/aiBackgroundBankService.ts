@@ -8,6 +8,7 @@ export type AiBackgroundCategory =
   | "rivalry_vs"
   | "wealth_luxury"
   | "tech_cyber"
+  | "editorial_office"
   | "finance_market"
   | "history_vintage"
   | "dark_drama"
@@ -21,6 +22,7 @@ export interface AiBackgroundCategorySpec {
   id: AiBackgroundCategory;
   label: string;
   idealFor: string;
+  editorialQueries: string[];
   pixabayQueries: string[];
   wallhavenQuery: string;
   defaultTint: string;
@@ -29,120 +31,164 @@ export interface AiBackgroundCategorySpec {
 export const AI_BACKGROUND_CATEGORIES: AiBackgroundCategorySpec[] = [
   {
     id: "podcast_studio",
-    label: "Estudio Podcast / Neón Azul-Cyan",
+    label: "Estudio Podcast / Bokeh Neón Azul",
     idealFor: "Miniaturas estilo Dinstinto, entrevistas, podcasts de negocios y tecnología",
+    editorialQueries: [
+      "dark blue studio bokeh lights background",
+      "modern podcast studio dark moody lighting",
+    ],
     pixabayQueries: [
       "ai generated neon studio lights dark blue background",
-      "ai generated abstract blue sound waves dark background",
       "ai generated modern city night bokeh neon lights",
     ],
-    wallhavenQuery: "neon blue dark studio abstract",
+    wallhavenQuery: "neon blue dark studio bokeh",
     defaultTint: "#1ec8ff",
   },
   {
-    id: "rivalry_vs",
-    label: "Arena VS / Duelo Fuego vs Hielo",
-    idealFor: "Duelos de fundadores, comparativas dramáticas, rivalidades de marcas",
-    pixabayQueries: [
-      "ai generated smoke colorful fire blue energy background",
-      "ai generated glowing abstract energy waves contrast",
-      "ai generated dramatic lightning storm clouds dark",
+    id: "editorial_office",
+    label: "Silicon Valley / Oficinas y Startups Reales",
+    idealFor: "Historias de marcas tech (WhatsApp, Uber, Meta, Airbnb, Stripe), documentales de negocios modernos",
+    editorialQueries: [
+      "modern tech office glass architecture night dark",
+      "corporate headquarters skyscraper night bokeh",
+      "minimalist modern office interior moody lighting",
     ],
-    wallhavenQuery: "fire ice energy abstract background",
+    pixabayQueries: [
+      "ai generated modern glass skyscraper office night dark",
+      "ai generated minimalist startup office moody studio",
+    ],
+    wallhavenQuery: "modern glass architecture night dark",
+    defaultTint: "#22c55e",
+  },
+  {
+    id: "rivalry_vs",
+    label: "Duelo / Rivalidad de Marcas y Fundadores",
+    idealFor: "Duelos de fundadores, rivalidades empresariales, comparativas dramáticas",
+    editorialQueries: [
+      "modern city skyline dusk dramatic sky architecture",
+      "dark studio spotlight dramatic atmosphere empty",
+    ],
+    pixabayQueries: [
+      "ai generated dramatic studio spotlight contrast dark background",
+      "ai generated modern corporate skyline dramatic clouds",
+    ],
+    wallhavenQuery: "dramatic dark studio contrast atmosphere",
     defaultTint: "#facc15",
   },
   {
     id: "wealth_luxury",
-    label: "Lujo, Riqueza y Bóvedas Doradas",
+    label: "Lujo, Riqueza y Arquitectura Corporativa",
     idealFor: "Historias de millonarios, imperios empresariales, éxito financiero",
-    pixabayQueries: [
-      "ai generated gold bars bank vault luxury dark",
-      "ai generated luxury gold marble texture dark background",
-      "ai generated modern skyscraper luxury office night",
+    editorialQueries: [
+      "luxury skyscraper skyline night golden lights",
+      "dark gold marble architectural texture luxury",
     ],
-    wallhavenQuery: "gold black luxury abstract",
+    pixabayQueries: [
+      "ai generated modern skyscraper luxury office night",
+      "ai generated luxury gold marble texture dark background",
+    ],
+    wallhavenQuery: "gold black luxury architecture dark",
     defaultTint: "#f59e0b",
   },
   {
     id: "tech_cyber",
-    label: "Tech / Silicon Valley / IA Futurista",
-    idealFor: "Startups, IA, software, apps virales (Snapchat, Meta, OpenAI, Apple)",
-    pixabayQueries: [
-      "ai generated cyberpunk futuristic city neon night",
-      "ai generated futuristic technology circuit glowing dark",
-      "ai generated sci-fi digital grid neon blue",
+    label: "Tecnología Moderna / Innovación y Software",
+    idealFor: "IA, software, apps virales, lanzamientos tecnológicos con estética limpia de estudio (sin clichés cyberpunk recargados)",
+    editorialQueries: [
+      "modern dark technology server glass bokeh lights",
+      "minimalist silicon valley architecture dusk",
     ],
-    wallhavenQuery: "cyberpunk city neon futuristic",
+    pixabayQueries: [
+      "ai generated clean dark tech bokeh abstract lights",
+      "ai generated sleek dark digital studio atmosphere",
+    ],
+    wallhavenQuery: "minimal dark technology bokeh studio",
     defaultTint: "#38bdf8",
   },
   {
     id: "finance_market",
-    label: "Bolsa, Gráficas y Economía",
-    idealFor: "Videos de inversión, caídas bursátiles, valoraciones millonarias ($3B)",
+    label: "Bolsa, Wall Street y Economía",
+    idealFor: "Videos de inversión, caídas bursátiles, valoraciones millonarias ($19B)",
+    editorialQueries: [
+      "wall street financial district night dark moody",
+      "stock market dark screen blurred bokeh",
+    ],
     pixabayQueries: [
       "ai generated stock market chart finance dark",
-      "ai generated currency graph trading neon dark",
-      "ai generated money growth financial trading",
+      "ai generated financial district night lights",
     ],
-    wallhavenQuery: "finance abstract digital blue",
+    wallhavenQuery: "finance city night dark architecture",
     defaultTint: "#22c55e",
   },
   {
     id: "history_vintage",
     label: "Historia, Imperios y Arquitectura Épica",
     idealFor: "Documentales 'LA HISTORIA DE...', fundadores clásicos, arquitectura icónica",
+    editorialQueries: [
+      "historic architecture golden hour dramatic sky",
+      "vintage industrial factory building moody atmosphere",
+    ],
     pixabayQueries: [
       "ai generated historic city golden sunset architecture",
       "ai generated vintage buildings golden hour dramatic sky",
-      "ai generated classic cathedral architecture warm light",
     ],
-    wallhavenQuery: "golden hour city architecture dramatic",
+    wallhavenQuery: "golden hour historic architecture dramatic",
     defaultTint: "#d97706",
   },
   {
     id: "dark_drama",
-    label: "Drama Cinematográfico / Escenario Oscuro",
-    idealFor: "Estilo Netflix / MagnatesMedia, escándalos, caídas de empresas",
-    pixabayQueries: [
-      "ai generated podium stage dark spotlight ceremony",
-      "ai generated dramatic dark smoke spotlight background",
-      "ai generated dark moody corridor cinematic light",
+    label: "Drama Cinematográfico / Textura Grunge y Escenario",
+    idealFor: "Estilo Netflix / MagnatesMedia, escándalos, caídas de empresas, paredes texturizadas",
+    editorialQueries: [
+      "dark grunge textured concrete wall moody lighting",
+      "dramatic empty dark office corridor shadow",
     ],
-    wallhavenQuery: "dark spotlight stage smoke minimal",
+    pixabayQueries: [
+      "ai generated dark grunge texture wall dramatic light",
+      "ai generated dramatic dark smoke spotlight background",
+    ],
+    wallhavenQuery: "dark grunge texture wall dramatic",
     defaultTint: "#ef4444",
   },
   {
     id: "studio_spotlight",
-    label: "Ciclorama 3D / Foco de Estudio Limpio",
+    label: "Ciclorama / Foco de Estudio Limpio",
     idealFor: "Reviews de productos, lanzamientos tech, creadores de YouTube",
+    editorialQueries: [
+      "dark studio spotlight backdrop gradient shadow",
+      "minimal dark concrete studio background lighting",
+    ],
     pixabayQueries: [
-      "ai generated 3d podium studio spotlight minimal",
       "ai generated clean studio backdrop glowing light",
       "ai generated smooth dark gradient spotlight texture",
     ],
-    wallhavenQuery: "minimal 3d dark studio gradient",
+    wallhavenQuery: "minimal dark studio spotlight backdrop",
     defaultTint: "#60a5fa",
   },
   {
     id: "abstract_energy",
     label: "Energía Abstracta, Humo y Partículas",
     idealFor: "Miniaturas de alto impacto visual con fondo vibrante sin distracciones",
+    editorialQueries: [
+      "dark abstract smoke bokeh light rays background",
+    ],
     pixabayQueries: [
       "ai generated smoke colorful glowing abstract background",
-      "ai generated neon light trails particles dark",
       "ai generated fluid waves glowing abstract 3d",
     ],
-    wallhavenQuery: "abstract glowing waves particles",
+    wallhavenQuery: "abstract glowing waves dark",
     defaultTint: "#a855f7",
   },
   {
     id: "space_epic",
     label: "Espacio, Nebulosas y Ciencia Épica",
     idealFor: "Ciencia, futuro, astronomía, innovaciones disruptivas",
+    editorialQueries: [
+      "deep space night sky stars galaxy dark",
+    ],
     pixabayQueries: [
       "ai generated cosmos nebulae stars epic space",
       "ai generated planet horizon glowing galaxy",
-      "ai generated deep space futuristic light",
     ],
     wallhavenQuery: "space nebula stars epic",
     defaultTint: "#818cf8",
@@ -151,9 +197,12 @@ export const AI_BACKGROUND_CATEGORIES: AiBackgroundCategorySpec[] = [
     id: "mystery_crime",
     label: "Misterio, Thriller e Investigación",
     idealFor: "Secretos ocultos, estafas, casos reales, crímenes corporativos",
+    editorialQueries: [
+      "foggy dark city street night noir moody",
+      "rainy night window bokeh dark noir",
+    ],
     pixabayQueries: [
       "ai generated foggy dark street night mystery light",
-      "ai generated eerie dark mist alley cinematic",
       "ai generated noir shadows dramatic rain night",
     ],
     wallhavenQuery: "dark fog night noir street",
@@ -163,9 +212,12 @@ export const AI_BACKGROUND_CATEGORIES: AiBackgroundCategorySpec[] = [
     id: "minimal_clean",
     label: "Textura Premium Limpia / Editorial",
     idealFor: "Infografías, carruseles, portadas limpias tipo Apple / Vox",
+    editorialQueries: [
+      "dark slate stone texture minimal background",
+      "minimalist paper plaster texture subtle lighting",
+    ],
     pixabayQueries: [
       "ai generated marble stone dark texture background",
-      "ai generated watercolor abstract minimal texture",
       "ai generated geometric soft gradient 3d background",
     ],
     wallhavenQuery: "minimal abstract dark texture",
@@ -175,7 +227,7 @@ export const AI_BACKGROUND_CATEGORIES: AiBackgroundCategorySpec[] = [
 
 export interface AiBackgroundCandidate {
   id: string;
-  source: "local_vault" | "pixabay_ai" | "wallhaven_ai";
+  source: "local_vault" | "editorial_photo" | "pixabay_ai" | "wallhaven_ai";
   category: AiBackgroundCategory;
   title: string;
   tags: string;
@@ -186,6 +238,7 @@ export interface AiBackgroundCandidate {
   localFileName?: string;
   isAiGenerated: boolean;
   colors?: string[];
+  relevanceScore?: number;
 }
 
 interface LocalCatalogEntry {
@@ -193,16 +246,16 @@ interface LocalCatalogEntry {
   category: AiBackgroundCategory;
   title: string;
   tags: string;
-  source: "local_vault" | "pixabay_ai" | "wallhaven_ai";
+  source: "local_vault" | "editorial_photo" | "pixabay_ai" | "wallhaven_ai";
   width: number;
   height: number;
   sourceUrl?: string;
   addedAt: string;
 }
 
-// Strict filter so AI backgrounds NEVER contain random AI people/animals/cartoons photobombing behind subjects!
+// Strict filter so backgrounds NEVER contain random people/animals/cartoons/text photobombing behind subjects!
 const NON_BACKGROUND_SUBJECT_RX =
-  /\b(woman|man|girl|boy|person|people|portrait|face|model|lady|female|male|human|child|couple|animal|dog|cat|bird|turtle|raccoon|horse|lion|wolf|anime|cartoon|skull|skeleton|monster|robot\s+face|sexy|bikini|lingerie|nude|bride|wedding|baby)\b/i;
+  /\b(woman|man|girl|boy|person|people|portrait|face|model|lady|female|male|human|child|couple|animal|dog|cat|bird|turtle|raccoon|horse|lion|wolf|anime|cartoon|skull|skeleton|monster|robot\s+face|sexy|bikini|lingerie|nude|bride|wedding|baby|crowd|selfie|hands|holding|sign|poster|text|typography|word|quote)\b/i;
 
 export function getAiBackgroundsDir(mediaDir: string): string {
   const dir = path.join(mediaDir, "ai-backgrounds");
@@ -244,19 +297,20 @@ export function normalizeAiCategory(raw?: string): AiBackgroundCategory {
   const clean = String(raw || "").trim().toLowerCase().replace(/[\s-]+/g, "_");
   const exact = AI_BACKGROUND_CATEGORIES.find((c) => c.id === clean);
   if (exact) return exact.id;
+  if (/office|oficina|startup|corporate|hq|sede|silicon_valley|empresa|negocio|whatsapp|meta|uber|airbnb/.test(clean)) return "editorial_office";
   if (/podcast|entrevista|dinstinto|studio_blue|neon_blue/.test(clean)) return "podcast_studio";
   if (/rival|vs|duel|versus|fuego|fire/.test(clean)) return "rivalry_vs";
   if (/wealth|lux|oro|gold|dinero|millon|rich/.test(clean)) return "wealth_luxury";
-  if (/tech|cyber|silicon|ai|ia|futur|app|startup|snapchat|meta/.test(clean)) return "tech_cyber";
+  if (/tech|cyber|silicon|ai|ia|futur|app|snapchat/.test(clean)) return "tech_cyber";
   if (/financ|bolsa|stock|market|chart|cripto|econ/.test(clean)) return "finance_market";
   if (/hist|vintag|antigu|clasic|imperio|edificio|city|ciudad/.test(clean)) return "history_vintage";
-  if (/drama|netflix|escenario|stage|oscuro|dark/.test(clean)) return "dark_drama";
+  if (/drama|netflix|escenario|stage|oscuro|dark|grunge|pared|wall/.test(clean)) return "dark_drama";
   if (/spot|ciclorama|product|review|3d/.test(clean)) return "studio_spotlight";
   if (/energ|humo|smoke|partic|abstract|vibr/.test(clean)) return "abstract_energy";
   if (/espacio|space|nebul|galax|cienc/.test(clean)) return "space_epic";
   if (/mister|crime|thriller|secret|estafa|noir/.test(clean)) return "mystery_crime";
   if (/minimal|clean|limpio|editorial|marmol/.test(clean)) return "minimal_clean";
-  return "podcast_studio";
+  return "editorial_office";
 }
 
 /**
@@ -322,6 +376,171 @@ export async function listLocalAiBackgrounds(params: {
 
   await scanDir(aiBgDir, "");
   return results;
+}
+
+async function searchEditorialPhotoBackgrounds(params: {
+  category: AiBackgroundCategory;
+  query?: string;
+  limit: number;
+}): Promise<AiBackgroundCandidate[]> {
+  const catSpec = AI_BACKGROUND_CATEGORIES.find((c) => c.id === params.category) || AI_BACKGROUND_CATEGORIES[0];
+  const queries = params.query?.trim()
+    ? [
+        `${params.query.trim()} background`,
+        `${params.query.trim()} architecture interior dark`,
+        ...catSpec.editorialQueries.slice(0, 1),
+      ]
+    : catSpec.editorialQueries;
+
+  const pexelsKey = process.env.PEXELS_API_KEY?.trim();
+  const pixabayKey = process.env.PIXABAY_API_KEY?.trim();
+  const seen = new Set<string>();
+  const out: AiBackgroundCandidate[] = [];
+
+  // 1) Pexels real editorial photography (16:9 landscape, crisp photography!)
+  if (pexelsKey) {
+    for (const q of queries) {
+      if (out.length >= params.limit) break;
+      try {
+        const url = `https://api.pexels.com/v1/search?query=${encodeURIComponent(q)}&orientation=landscape&size=large&per_page=18`;
+        const resp = await fetch(url, {
+          headers: { Authorization: pexelsKey, "User-Agent": "NexusAgents-Studio/1.0" },
+          signal: AbortSignal.timeout(7000),
+        });
+        if (!resp.ok) continue;
+        const json = (await resp.json()) as { photos?: Array<Record<string, any>> };
+        for (const p of json.photos || []) {
+          const alt = String(p.alt || "");
+          if (NON_BACKGROUND_SUBJECT_RX.test(alt)) continue;
+          const w = Number(p.width || 0);
+          const hh = Number(p.height || 0);
+          if (w < 1200 || hh < 650 || w / Math.max(1, hh) < 1.25) continue;
+          const dlUrl = String(p.src?.large2x || p.src?.large || p.src?.original || "").trim();
+          const prevUrl = String(p.src?.medium || p.src?.large || dlUrl).trim();
+          if (!dlUrl || seen.has(`px_${p.id}`)) continue;
+          seen.add(`px_${p.id}`);
+          out.push({
+            id: `editorial_pexels_${p.id}`,
+            source: "editorial_photo",
+            category: params.category,
+            title: alt.slice(0, 56) || `Editorial Photo · ${q}`,
+            tags: `${params.category}, editorial photo, ${q}, ${alt}`,
+            width: w,
+            height: hh,
+            previewUrl: prevUrl,
+            downloadUrl: dlUrl,
+            isAiGenerated: false,
+            colors: p.avg_color ? [String(p.avg_color)] : undefined,
+          });
+          if (out.length >= params.limit) break;
+        }
+      } catch {}
+    }
+  }
+
+  // 2) Pixabay real editorial photography (non-AI photos for authentic documentary backdrops)
+  if (pixabayKey && out.length < params.limit) {
+    for (const q of queries) {
+      if (out.length >= params.limit) break;
+      try {
+        const url = `https://pixabay.com/api/?key=${encodeURIComponent(pixabayKey)}&q=${encodeURIComponent(q)}&image_type=photo&orientation=horizontal&safesearch=true&per_page=25&min_width=1280`;
+        const resp = await fetch(url, { signal: AbortSignal.timeout(7000) });
+        if (!resp.ok) continue;
+        const json = (await resp.json()) as { hits?: Array<Record<string, any>> };
+        for (const h of json.hits || []) {
+          if (h.isAiGenerated === true) continue;
+          const tags = String(h.tags || "");
+          if (NON_BACKGROUND_SUBJECT_RX.test(tags)) continue;
+          const w = Number(h.imageWidth || 0);
+          const hh = Number(h.imageHeight || 0);
+          if (w < 1200 || hh < 650 || w / Math.max(1, hh) < 1.25) continue;
+          const dlUrl = String(h.largeImageURL || h.webformatURL || "").trim();
+          if (!dlUrl || seen.has(`pbp_${h.id}`)) continue;
+          seen.add(`pbp_${h.id}`);
+          out.push({
+            id: `editorial_pixabay_${h.id}`,
+            source: "editorial_photo",
+            category: params.category,
+            title: tags.split(",").slice(0, 4).join(", ").trim() || `Editorial Photo · ${q}`,
+            tags: `${params.category}, editorial photo, ${tags}`,
+            width: w,
+            height: hh,
+            previewUrl: String(h.webformatURL || dlUrl),
+            downloadUrl: dlUrl,
+            isAiGenerated: false,
+          });
+          if (out.length >= params.limit) break;
+        }
+      } catch {}
+    }
+  }
+
+  return out;
+}
+
+function extractQueryTokens(raw?: string): string[] {
+  const stop = new Set(["the", "and", "for", "with", "from", "background", "fondo", "para", "con", "del", "una", "los", "las", "generated", "ai"]);
+  return String(raw || "")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .split(/[^a-z0-9]+/)
+    .filter((t) => t.length >= 3 && !stop.has(t));
+}
+
+function scoreBackgroundCandidate(c: AiBackgroundCandidate, queryTokens: string[], requestedCategory: AiBackgroundCategory): number {
+  const hay = `${c.title} ${c.tags} ${c.localFileName || ""}`.toLowerCase();
+  let score = 0;
+
+  // 1) Thematic token match (most important!)
+  if (queryTokens.length > 0) {
+    let hits = 0;
+    for (const tok of queryTokens) {
+      if (hay.includes(tok)) hits++;
+    }
+    score += hits * 28;
+    // Penalize generic cyberpunk clichés unless user explicitly asked for cyberpunk/neon/sci-fi
+    const wantsCyber = queryTokens.some((t) => /cyber|neon|scifi|futur/.test(t));
+    if (!wantsCyber && /\b(cyberpunk|sci-?fi|synthwave|vaporwave)\b/.test(hay)) {
+      score -= 32;
+    }
+  } else {
+    // Even without explicit query, discourage repetitive generic cyberpunk over clean editorial/studio looks
+    if (requestedCategory !== "abstract_energy" && /\b(cyberpunk|synthwave)\b/.test(hay)) {
+      score -= 18;
+    }
+  }
+
+  // 2) Authentic editorial photo bonus for documentary/brand/office categories
+  const editorialPreferred = new Set<AiBackgroundCategory>([
+    "editorial_office",
+    "history_vintage",
+    "wealth_luxury",
+    "finance_market",
+    "dark_drama",
+    "rivalry_vs",
+    "tech_cyber",
+    "minimal_clean",
+  ]);
+  if (c.source === "editorial_photo" && editorialPreferred.has(requestedCategory)) {
+    score += 18;
+  } else if (c.source === "pixabay_ai") {
+    score += 10;
+  } else if (c.source === "wallhaven_ai") {
+    score += 8;
+  }
+
+  // 3) 16:9 aspect ratio & resolution quality
+  const ratio = c.width / Math.max(1, c.height);
+  if (ratio >= 1.55 && ratio <= 1.9) score += 10;
+  if (c.width >= 1600) score += 6;
+
+  // 4) Local vault files only earn a bonus when they genuinely match query tokens (prevents stale recycling!)
+  if (c.source === "local_vault") {
+    score -= queryTokens.length > 0 ? 12 : 16;
+  }
+
+  return score;
 }
 
 async function searchPixabayAiBackgrounds(params: {
@@ -476,7 +695,14 @@ async function buildAiBackgroundContactSheet(params: {
     composites.push({ input: buf, left: x, top: y });
 
     const num = `#${String(i + 1).padStart(2, "0")}`;
-    const srcTag = c.source === "local_vault" ? "BÓVEDA" : c.source === "pixabay_ai" ? "PIXABAY AI" : "WALLHAVEN AI";
+    const srcTag =
+      c.source === "editorial_photo"
+        ? "EDITORIAL HD"
+        : c.source === "local_vault"
+          ? "BÓVEDA"
+          : c.source === "pixabay_ai"
+            ? "PIXABAY AI"
+            : "WALLHAVEN";
     const safeTitle = `${c.title}`.slice(0, 42).replace(/[<>&]/g, "");
     labelSvgs.push(`
       <rect x="${x + 8}" y="${y + 8}" width="142" height="24" rx="5" fill="rgba(9,13,22,0.88)"/>
@@ -519,7 +745,7 @@ async function buildAiBackgroundContactSheet(params: {
 export async function searchAiBackgroundBank(params: {
   category?: string;
   query?: string;
-  source?: "all" | "local_vault" | "pixabay_ai" | "wallhaven_ai";
+  source?: "all" | "editorial_photo" | "local_vault" | "pixabay_ai" | "wallhaven_ai";
   limit?: number;
   mediaDir: string;
   baseUrl: string;
@@ -529,10 +755,11 @@ export async function searchAiBackgroundBank(params: {
   const source = params.source || "all";
   const limit = Math.max(3, Math.min(18, params.limit || 9));
   const aiBgDir = getAiBackgroundsDir(params.mediaDir);
+  const queryTokens = extractQueryTokens(params.query);
 
-  const [localList, pixList, whList] = await Promise.all([
-    source === "all" || source === "local_vault"
-      ? listLocalAiBackgrounds({ mediaDir: params.mediaDir, baseUrl: params.baseUrl, category: params.category })
+  const [editorialList, pixList, whList, rawLocalList] = await Promise.all([
+    source === "all" || source === "editorial_photo"
+      ? searchEditorialPhotoBackgrounds({ category, query: params.query, limit: Math.max(5, Math.ceil(limit * 0.65)) })
       : Promise.resolve([]),
     source === "all" || source === "pixabay_ai"
       ? searchPixabayAiBackgrounds({ category, query: params.query, limit })
@@ -540,24 +767,62 @@ export async function searchAiBackgroundBank(params: {
     source === "all" || source === "wallhaven_ai"
       ? searchWallhavenAiBackgrounds({ category, query: params.query, limit: Math.ceil(limit / 2) })
       : Promise.resolve([]),
+    source === "all" || source === "local_vault"
+      ? listLocalAiBackgrounds({ mediaDir: params.mediaDir, baseUrl: params.baseUrl, category: params.category })
+      : Promise.resolve([]),
   ]);
 
-  // Interleave local vault first, then Pixabay AI + Wallhaven AI so the user gets variety!
+  // CRITICAL FIX: Never let stale/unrelated cached vault files hijack #01-#03 when the user asks for a specific theme!
+  const filteredLocalList =
+    source === "local_vault"
+      ? rawLocalList
+      : queryTokens.length > 0
+        ? rawLocalList.filter((item) => {
+            const hay = `${item.title} ${item.tags} ${item.localFileName || ""}`.toLowerCase();
+            return queryTokens.some((tok) => hay.includes(tok));
+          })
+        : rawLocalList.filter((item) => !/\bcyberpunk\b/i.test(`${item.title} ${item.tags} ${item.localFileName || ""}`)).slice(0, 1);
+
+  // Score every candidate by thematic relevance + editorial authenticity + 16:9 quality
+  const scoredPool = [...editorialList, ...pixList, ...whList, ...filteredLocalList].map((item) => ({
+    ...item,
+    relevanceScore: scoreBackgroundCandidate(item, queryTokens, category),
+  }));
+
+  // Group by source, sort each group by relevanceScore desc, then interleave (Editorial -> Pixabay AI -> Wallhaven -> Vault)
+  const bySource = {
+    editorial_photo: scoredPool.filter((c) => c.source === "editorial_photo").sort((a, b) => (b.relevanceScore || 0) - (a.relevanceScore || 0)),
+    pixabay_ai: scoredPool.filter((c) => c.source === "pixabay_ai").sort((a, b) => (b.relevanceScore || 0) - (a.relevanceScore || 0)),
+    wallhaven_ai: scoredPool.filter((c) => c.source === "wallhaven_ai").sort((a, b) => (b.relevanceScore || 0) - (a.relevanceScore || 0)),
+    local_vault: scoredPool.filter((c) => c.source === "local_vault").sort((a, b) => (b.relevanceScore || 0) - (a.relevanceScore || 0)),
+  };
+
   const combined: AiBackgroundCandidate[] = [];
   const seen = new Set<string>();
-  const pushUnique = (item: AiBackgroundCandidate) => {
-    if (seen.has(item.downloadUrl) || combined.length >= limit) return;
+  const pushUnique = (item?: AiBackgroundCandidate) => {
+    if (!item || seen.has(item.downloadUrl) || combined.length >= limit) return;
     seen.add(item.downloadUrl);
     combined.push(item);
   };
 
-  for (const item of localList.slice(0, 3)) pushUnique(item);
-  const maxOnline = Math.max(pixList.length, whList.length);
-  for (let i = 0; i < maxOnline && combined.length < limit; i++) {
-    if (pixList[i]) pushUnique(pixList[i]);
-    if (whList[i]) pushUnique(whList[i]);
+  // Prioritize fresh thematic Editorial + Studio AI candidates FIRST so #01-#09 are genuinely diverse & relevant!
+  const maxLen = Math.max(
+    bySource.editorial_photo.length,
+    bySource.pixabay_ai.length,
+    bySource.wallhaven_ai.length,
+    bySource.local_vault.length,
+  );
+  for (let i = 0; i < maxLen && combined.length < limit; i++) {
+    pushUnique(bySource.editorial_photo[i]);
+    if (i < 2) pushUnique(bySource.editorial_photo[i + maxLen]); // noop guard
+    pushUnique(bySource.pixabay_ai[i]);
+    pushUnique(bySource.wallhaven_ai[i]);
+    if (i === 0) pushUnique(bySource.local_vault[0]);
   }
-  for (const item of localList.slice(3)) pushUnique(item);
+  // Fill any remaining slots with best scored leftovers
+  for (const item of scoredPool.sort((a, b) => (b.relevanceScore || 0) - (a.relevanceScore || 0))) {
+    pushUnique(item);
+  }
 
   const stills: Array<Record<string, unknown>> = [];
   let contactSheetUrl: string | undefined;
@@ -566,14 +831,14 @@ export async function searchAiBackgroundBank(params: {
     const sheetPath = path.join(aiBgDir, sheetName);
     const sheet = await buildAiBackgroundContactSheet({
       candidates: combined,
-      title: `BANCO DE FONDOS HECHOS CON IA — CATEGORÍA: ${category.toUpperCase()} (${combined.length} resultados · CERO GENERACIÓN)`,
+      title: `FONDOS TEMÁTICOS (EDITORIAL + ESTUDIO) — ${category.toUpperCase()}${params.query ? ` · "${params.query.slice(0, 36)}"` : ""} (${combined.length} opciones)`,
       outPath: sheetPath,
       mediaDir: params.mediaDir,
     });
     if (sheet) {
       contactSheetUrl = `${params.baseUrl}/media/ai-backgrounds/${encodeURIComponent(sheetName)}`;
       stills.push({
-        label: `Banco de Fondos IA — Hoja Visual (${category}, ${combined.length} fondos pre-hechos)`,
+        label: `Hoja Visual de Fondos (${category}, ${combined.length} opciones — INSPECCIONA Y ELIGE POR ESTÉTICA Y TEMA)`,
         width: sheet.width,
         height: sheet.height,
         imageFormat: "jpeg",
@@ -590,6 +855,8 @@ export async function searchAiBackgroundBank(params: {
     query: params.query || "",
     count: combined.length,
     contactSheetUrl,
+    selectionRule:
+      "INSPECCIONA la hoja visual adjunta (#01..#09) y elige el fondo que mejor encaje en atmósfera, paleta de color y narrativa del video (prioriza EDITORIAL HD para historias reales/marcas). Luego llama a select_ai_background pasando su 'url' exacta. NO elijas #01 a ciegas ni uses ciudades cyberpunk genéricas para historias de empresas reales.",
     results: combined.map((c, idx) => ({
       index: idx + 1,
       ...c,
@@ -599,14 +866,14 @@ export async function searchAiBackgroundBank(params: {
 }
 
 /**
- * Selects & caches a pre-made AI background locally in media/ai-backgrounds/ (standardized to crisp 1920x1080 JPG)
+ * Selects & caches a pre-made AI / Editorial background locally in media/ai-backgrounds/ (standardized to crisp 1920x1080 JPG)
  * ready for instant use in `compose_design`, `refine_design`, or `<PhotoBackdrop />`.
  */
 export async function selectAiBackground(params: {
   category?: string;
   query?: string;
   url?: string;
-  source?: "all" | "local_vault" | "pixabay_ai" | "wallhaven_ai";
+  source?: "all" | "editorial_photo" | "local_vault" | "pixabay_ai" | "wallhaven_ai";
   pickIndex?: number;
   mediaDir: string;
   baseUrl: string;
@@ -616,9 +883,9 @@ export async function selectAiBackground(params: {
   const category = normalizeAiCategory(params.category || params.query);
 
   let chosenUrl = params.url?.trim() || "";
-  let chosenSource: "local_vault" | "pixabay_ai" | "wallhaven_ai" = "pixabay_ai";
-  let chosenTitle = params.query?.trim() || `AI Background ${category}`;
-  let chosenTags = `${category}, ai background`;
+  let chosenSource: "local_vault" | "editorial_photo" | "pixabay_ai" | "wallhaven_ai" = "editorial_photo";
+  let chosenTitle = params.query?.trim() || `Background ${category}`;
+  let chosenTags = `${category}, background`;
 
   // If already pointing to local /media/ai-backgrounds/, return immediately!
   if (chosenUrl && chosenUrl.includes("/media/ai-backgrounds/")) {

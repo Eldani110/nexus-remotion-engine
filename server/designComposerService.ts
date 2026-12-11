@@ -148,9 +148,9 @@ export const DESIGN_TEMPLATES_CATALOG = [
   {
     id: "rivalry_dual",
     label: "Duelo de Fundadores / Historia de Marca con 2 Rivales (Estilo LA HISTORIA DE SNAPCHAT)",
-    bestFor: "Banner grunge superior + 2 personas cara a cara alineadas 1:1 + logo oficial real al centro + fondo dividido + hook inferior",
+    bestFor: "Banner grunge superior + 2 personas cara a cara alineadas 1:1 a sangre limpia (SIN barra inferior) + logo oficial real al centro + fondo fotográfico editorial",
     requiredFields: ["brandName", "background", "leftSubject", "rightSubject"],
-    optionalFields: ["prefixText", "rightBackground", "logo", "centerBadgeText", "bottomHook", "highlightColor"],
+    optionalFields: ["prefixText", "rightBackground", "logo", "centerBadgeText", "highlightColor"],
   },
   {
     id: "brand_history",
@@ -858,7 +858,6 @@ function buildArchetypeJsx(params: {
         ${resolvedRightBg ? `rightBackgroundImage=${escapeJsStr(resolvedRightBg)}` : ""}
         ${resolvedLogo ? `logoImage=${escapeJsStr(resolvedLogo)}` : ""}
         ${!resolvedLogo && recipe.centerBadgeText ? `centerBadgeText=${escapeJsStr(recipe.centerBadgeText)}` : ""}
-        ${recipe.bottomHook && variantOverride !== 1 ? `bottomHook=${escapeJsStr(recipe.bottomHook)}` : ""}
         backgroundBrightness={${bgBrightNum}}
         ${bgBlurNum !== undefined ? `backgroundBlur={${bgBlurNum}}` : ""}
         leftScale={${leftScale}}

@@ -825,25 +825,8 @@ export async function renderGraphicDesign(params: {
     });
   }
 
-  let legibilityCheckUrl: string | undefined;
-  if (isThumb) {
-    const checkName = `${stem}_240px_check_${Date.now()}.jpg`;
-    const checkPath = path.join(designsDir, checkName);
-    const checkB64 = await buildThumbnailLegibilityCheck(outputPath, checkPath);
-    legibilityCheckUrl = `${baseUrl}/media/designs/${encodeURIComponent(checkName)}`;
-    if (returnBase64) {
-      stills.push({
-        label: `Diseño gráfico — Test de legibilidad móvil 240px ("${compositionId}")`,
-        compositionId,
-        frame: clampedFrame,
-        width: 360,
-        height: 220,
-        imageFormat: "jpeg",
-        downloadUrl: legibilityCheckUrl,
-        base64: checkB64,
-      });
-    }
-  }
+  // Mobile 240px preview check intentionally disabled per studio preference (clean full-res + X-Ray only)
+  const legibilityCheckUrl: string | undefined = undefined;
 
   const designAudit = await auditDesignImage({
     imagePath: outputPath,
@@ -2338,15 +2321,15 @@ export async function enhanceSubjectPhoto(params: {
         ? `⚠️ Primer plano cerrado (cabeza ${finalMetrics.headHeightPct}%, hombros ${finalMetrics.shouldersHeightPct}%). Asegúrate de que los hombros sigan completamente visibles en el encuadre final (en miniatura dual usa scale=${recommendedScaleForDualPortrait}).`
         : undefined;
 
-  // Gentle Camera Raw / Clarity enhancement (preserves alpha cleanly & avoids halftone moire artifacts!)
+  // Studio Camera Raw / Clarity enhancement with Highlight Roll-Off (preserves skin detail & prevents blown-out foreheads!)
   const cFactor = Math.max(0, Math.min(1.2, clarity));
   let enhancePipe = sharp(workingPng)
     .ensureAlpha()
     .modulate({
-      saturation: tone === "noir" ? 0.08 : tone === "warm_sepia" ? 0.45 : 1 + 0.12 * cFactor,
-      brightness: 1 + 0.03 * cFactor,
+      saturation: tone === "noir" ? 0.06 : tone === "warm_sepia" ? 0.45 : 1 + 0.1 * cFactor,
+      brightness: 1.0,
     })
-    .linear(1 + 0.1 * cFactor, -8 * cFactor);
+    .linear(1 + 0.055 * cFactor, -3.5 * cFactor);
 
   if (tone === "warm_sepia") {
     enhancePipe = enhancePipe.tint({ r: 226, g: 192, b: 144 });
@@ -2355,7 +2338,7 @@ export async function enhanceSubjectPhoto(params: {
   }
 
   if (cFactor > 0.15) {
-    enhancePipe = enhancePipe.sharpen({ sigma: 0.9, m1: 0.7, m2: 1.1 * cFactor });
+    enhancePipe = enhancePipe.sharpen({ sigma: 0.85, m1: 0.65, m2: 0.95 * cFactor });
   }
 
   let enhancedBuf: Buffer = await enhancePipe.png().toBuffer();
@@ -2369,6 +2352,55 @@ export async function enhanceSubjectPhoto(params: {
   const w = alphaOut.info.width;
   const h = alphaOut.info.height;
   const alphaRaw = alphaOut.data;
+
+  // Filmic Highlight Roll-Off + Automatic Overexposure Balancing (prevents flash-clipped white foreheads & matches dual portraits!)
+  if (w > 8 && h > 8) {
+    try {
+      const { data: rgbaRaw } = await sharp(enhancedBuf).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+      const outRgba = Buffer.from(rgbaRaw);
+      // Sample opaque luminance distribution (stride 4 for speed) to detect overexposed flash photos
+      const lums: number[] = [];
+      for (let i = 0; i < w * h; i += 4) {
+        const p = i * 4;
+        if (outRgba[p + 3] < 40) continue;
+        lums.push(0.299 * outRgba[p] + 0.587 * outRgba[p + 1] + 0.114 * outRgba[p + 2]);
+      }
+      let overexposureGain = 1.0;
+      if (lums.length > 64) {
+        lums.sort((a, b) => a - b);
+        const p90 = lums[Math.floor(lums.length * 0.9)];
+        if (p90 > 218) {
+          // Gently pull down hot flash portraits so skin highlights keep rich photographic tone
+          overexposureGain = Math.max(0.84, 214 / p90);
+        }
+      }
+      // Build 256-entry filmic highlight shoulder LUT (linear below 194, smooth shoulder above 194 capping cleanly ~238)
+      const lut = new Uint8Array(256);
+      const knee = 194;
+      const ceiling = 240;
+      const span = 255 - knee;
+      const outSpan = ceiling - knee;
+      for (let v = 0; v < 256; v++) {
+        const scaled = v * overexposureGain;
+        if (scaled <= knee) {
+          lut[v] = Math.max(0, Math.min(255, Math.round(scaled)));
+        } else {
+          const t = Math.min(1, (scaled - knee) / span);
+          // Smooth quadratic shoulder roll-off
+          const eased = t * (2 - t);
+          lut[v] = Math.max(0, Math.min(ceiling, Math.round(knee + eased * outSpan)));
+        }
+      }
+      for (let i = 0; i < w * h; i++) {
+        const p = i * 4;
+        if (outRgba[p + 3] < 10) continue;
+        outRgba[p] = lut[outRgba[p]];
+        outRgba[p + 1] = lut[outRgba[p + 1]];
+        outRgba[p + 2] = lut[outRgba[p + 2]];
+      }
+      enhancedBuf = await sharp(outRgba, { raw: { width: w, height: h, channels: 4 } }).png().toBuffer();
+    } catch {}
+  }
 
   // Subtle Photoshop Ambient Color Harmonization (blends 8-14% of background ambient light into cutout shadows/midtones)
   if (matchedAmbientHex && ambientStrength > 0.01 && w > 8 && h > 8) {

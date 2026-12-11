@@ -151,7 +151,7 @@ export const EmpireOriginDocumentary: React.FC<{
         </span>
       </div>
 
-      {/* Center Tilted Vintage B&W Archival Photo */}
+      {/* Center Tilted Vintage B&W Archival Photo (mounted documentary print frame) */}
       <div
         data-layout-ignore="true"
         style={{
@@ -162,7 +162,7 @@ export const EmpireOriginDocumentary: React.FC<{
           height: 390,
           background: "#f1efe9",
           border: "8px solid #0e0e0e",
-          boxShadow: "0 24px 54px rgba(0,0,0,0.85)",
+          boxShadow: "0 28px 60px rgba(0,0,0,0.88), inset 0 0 0 2px rgba(255,255,255,0.22)",
           transform: "rotate(1.6deg)",
           overflow: "hidden",
           zIndex: 4,
@@ -174,7 +174,15 @@ export const EmpireOriginDocumentary: React.FC<{
             width: "100%",
             height: "100%",
             objectFit: "cover",
-            filter: "grayscale(1) contrast(1.16) brightness(1.04)",
+            filter: "grayscale(1) contrast(1.12) brightness(1.0)",
+          }}
+        />
+        <div
+          style={{
+            position: "absolute",
+            inset: 0,
+            boxShadow: "inset 0 0 36px rgba(0,0,0,0.42)",
+            pointerEvents: "none",
           }}
         />
       </div>
@@ -942,37 +950,62 @@ export const MonochromeBrandDrama: React.FC<{
     <AbsoluteFill
       style={{
         backgroundColor: accentColor,
-        backgroundImage: `radial-gradient(ellipse 85% 80% at 62% 52%, transparent 0%, rgba(0,0,0,0.52) 66%, rgba(0,0,0,0.88) 100%)`,
+        backgroundImage: `radial-gradient(ellipse 72% 68% at 62% 52%, rgba(255,255,255,0.12) 0%, transparent 45%, rgba(0,0,0,0.62) 78%, rgba(0,0,0,0.92) 100%)`,
         overflow: "hidden",
         fontFamily,
       }}
     >
+      {/* Procedural Organic Studio Grunge / Painted Plaster Texture (authentic Nike-reference drama even without a photo!) */}
+      <svg
+        data-layout-ignore="true"
+        width="1280"
+        height="720"
+        viewBox="0 0 1280 720"
+        style={{ position: "absolute", inset: 0, zIndex: 1, opacity: 0.54, mixBlendMode: "multiply", pointerEvents: "none" }}
+      >
+        <defs>
+          <filter id="monochromeGrungeTex" x="0%" y="0%" width="100%" height="100%">
+            <feTurbulence type="fractalNoise" baseFrequency="0.012 0.018" numOctaves="5" seed="17" result="clouds" />
+            <feColorMatrix
+              in="clouds"
+              type="matrix"
+              values="1.6 0 0 0 -0.28  0 1.6 0 0 -0.28  0 0 1.6 0 -0.28  0 0 0 1 0"
+              result="contrastClouds"
+            />
+            <feTurbulence type="turbulence" baseFrequency="0.065" numOctaves="3" seed="41" result="grit" />
+            <feBlend in="contrastClouds" in2="grit" mode="multiply" />
+          </filter>
+        </defs>
+        <rect width="1280" height="720" filter="url(#monochromeGrungeTex)" />
+      </svg>
+
       {/* Optional real textured backdrop blended cleanly with brand color */}
       {backgroundImage && (
-        <AbsoluteFill data-layout-role="background" style={{ zIndex: 1 }}>
+        <AbsoluteFill data-layout-role="background" style={{ zIndex: 2 }}>
           <Img
             src={backgroundImage}
             style={{
               width: "100%",
               height: "100%",
               objectFit: "cover",
-              opacity: 0.42,
+              opacity: 0.44,
               mixBlendMode: "multiply",
-              filter: "grayscale(1) contrast(1.45)",
+              filter: "grayscale(1) contrast(1.42)",
             }}
           />
         </AbsoluteFill>
       )}
+      {/* Deep dramatic studio lighting vignette + diagonal shadow slash */}
       <AbsoluteFill
         data-layout-ignore="true"
         style={{
-          zIndex: 2,
+          zIndex: 3,
           background:
-            "radial-gradient(ellipse at 50% 45%, transparent 32%, rgba(0,0,0,0.68) 100%)",
+            "linear-gradient(128deg, rgba(0,0,0,0.44) 0%, transparent 42%, rgba(0,0,0,0.52) 100%), radial-gradient(ellipse at 56% 48%, transparent 28%, rgba(0,0,0,0.74) 100%)",
         }}
       />
 
-      {/* Top Crisp White Tracked Title */}
+      {/* Top Crisp White Editorial Tracked Title */}
       <div
         style={{
           position: "absolute",
@@ -991,17 +1024,17 @@ export const MonochromeBrandDrama: React.FC<{
             fontWeight: 900,
             color: "#ffffff",
             textTransform: "uppercase",
-            letterSpacing: "0.02em",
+            letterSpacing: "0.06em",
             lineHeight: 1.0,
             whiteSpace: "nowrap",
-            textShadow: "0 8px 26px rgba(0,0,0,0.92)",
+            textShadow: "0 8px 28px rgba(0,0,0,0.94), 0 2px 6px rgba(0,0,0,0.95)",
           }}
         >
           {headline}
         </span>
       </div>
 
-      {/* Left Dramatic High-Contrast B&W Founder Cutout */}
+      {/* Left Dramatic Leica-Grade B&W Founder Cutout (balanced contrast so highlights never blow out!) */}
       <div
         style={{
           position: "absolute",
@@ -1020,7 +1053,7 @@ export const MonochromeBrandDrama: React.FC<{
             width: "auto",
             maxWidth: "none",
             display: "block",
-            filter: "grayscale(1) contrast(1.24) brightness(1.02) drop-shadow(18px 0 36px rgba(0,0,0,0.95))",
+            filter: "grayscale(1) contrast(1.10) brightness(0.94) drop-shadow(0 0 26px rgba(0,0,0,0.95)) drop-shadow(18px 0 36px rgba(0,0,0,0.95))",
           }}
         />
       </div>
@@ -1037,7 +1070,7 @@ export const MonochromeBrandDrama: React.FC<{
           alignItems: "center",
           justifyContent: "center",
           zIndex: 7,
-          filter: "drop-shadow(0 18px 34px rgba(0,0,0,0.86))",
+          filter: "drop-shadow(0 22px 38px rgba(0,0,0,0.9))",
         }}
       >
         <Img
@@ -1051,7 +1084,17 @@ export const MonochromeBrandDrama: React.FC<{
         />
       </div>
 
-      <FilmGrainOverlay opacity={0.11} />
+      {/* Bottom grounding shadow */}
+      <AbsoluteFill
+        data-layout-ignore="true"
+        style={{
+          zIndex: 8,
+          pointerEvents: "none",
+          background: "linear-gradient(to top, rgba(0,0,0,0.68) 0%, transparent 20%)",
+        }}
+      />
+
+      <FilmGrainOverlay opacity={0.12} />
     </AbsoluteFill>
   );
 };
@@ -1111,7 +1154,7 @@ export const DownfallArrowLogo: React.FC<{
         />
       </AbsoluteFill>
 
-      {/* Left Large Founder Portrait */}
+      {/* Left Large Founder Portrait (balanced B&W contrast — zero blown highlights) */}
       <div
         style={{
           position: "absolute",
@@ -1130,10 +1173,20 @@ export const DownfallArrowLogo: React.FC<{
             width: "auto",
             maxWidth: "none",
             display: "block",
-            filter: `${monochromeSubject ? "grayscale(1) contrast(1.18) " : ""}drop-shadow(18px 10px 30px rgba(0,0,0,0.88))`,
+            filter: `${monochromeSubject ? "grayscale(1) contrast(1.10) brightness(0.95) " : ""}drop-shadow(18px 10px 30px rgba(0,0,0,0.88))`,
           }}
         />
       </div>
+
+      {/* Subtle directional glow behind the brand logo */}
+      <AbsoluteFill
+        data-layout-ignore="true"
+        style={{
+          zIndex: 4,
+          pointerEvents: "none",
+          background: `radial-gradient(circle at 76% 38%, ${accentColor}30 0%, transparent 34%)`,
+        }}
+      />
 
       {/* Curved Red Studio Arrow Arching from Founder -> Logo */}
       <StudioCurvedArrow
@@ -1414,6 +1467,16 @@ export const PodcastFaceoffBold: React.FC<{
         </div>
       </div>
 
+      {/* Grounding vignette for crisp studio floor anchoring */}
+      <AbsoluteFill
+        data-layout-ignore="true"
+        style={{
+          zIndex: 8,
+          pointerEvents: "none",
+          background: "linear-gradient(to top, rgba(3,8,18,0.82) 0%, rgba(3,8,18,0.22) 14%, transparent 28%)",
+        }}
+      />
+
       <FilmGrainOverlay opacity={0.05} />
     </AbsoluteFill>
   );
@@ -1453,8 +1516,25 @@ export const OriginProductVintage: React.FC<{
         fontFamily,
       }}
     >
+      {/* Procedural Organic Vintage Kraft/Parchment Wall Texture */}
+      <svg
+        data-layout-ignore="true"
+        width="1280"
+        height="720"
+        viewBox="0 0 1280 720"
+        style={{ position: "absolute", inset: 0, zIndex: 1, opacity: 0.42, mixBlendMode: "multiply", pointerEvents: "none" }}
+      >
+        <defs>
+          <filter id="kraftVintageTex" x="0%" y="0%" width="100%" height="100%">
+            <feTurbulence type="fractalNoise" baseFrequency="0.022" numOctaves="5" seed="29" result="paper" />
+            <feColorMatrix in="paper" type="matrix" values="1.4 0 0 0 -0.2  0 1.4 0 0 -0.2  0 0 1.4 0 -0.2  0 0 0 1 0" />
+          </filter>
+        </defs>
+        <rect width="1280" height="720" filter="url(#kraftVintageTex)" />
+      </svg>
+
       {backgroundImage && (
-        <AbsoluteFill data-layout-role="background" style={{ zIndex: 1 }}>
+        <AbsoluteFill data-layout-role="background" style={{ zIndex: 2 }}>
           <Img
             src={backgroundImage}
             style={{
@@ -1463,7 +1543,7 @@ export const OriginProductVintage: React.FC<{
               objectFit: "cover",
               opacity: 0.45,
               mixBlendMode: "multiply",
-              filter: "sepia(0.5) contrast(1.25)",
+              filter: "sepia(0.5) contrast(1.22)",
             }}
           />
         </AbsoluteFill>
@@ -1471,12 +1551,12 @@ export const OriginProductVintage: React.FC<{
       <AbsoluteFill
         data-layout-ignore="true"
         style={{
-          zIndex: 2,
-          background: "linear-gradient(180deg, rgba(16,9,4,0.52) 0%, rgba(16,9,4,0.06) 24%, rgba(16,9,4,0.34) 100%)",
+          zIndex: 3,
+          background: "linear-gradient(180deg, rgba(16,9,4,0.52) 0%, rgba(16,9,4,0.06) 24%, rgba(16,9,4,0.42) 100%)",
         }}
       />
 
-      {/* Left Authentic Vintage B&W Cutout */}
+      {/* Left Authentic Vintage B&W Cutout (balanced contrast so highlights never blow out) */}
       <div
         style={{
           position: "absolute",
@@ -1495,7 +1575,7 @@ export const OriginProductVintage: React.FC<{
             width: "auto",
             maxWidth: "none",
             display: "block",
-            filter: "grayscale(1) contrast(1.22) drop-shadow(18px 12px 26px rgba(0,0,0,0.78))",
+            filter: "grayscale(1) contrast(1.10) brightness(0.95) drop-shadow(18px 12px 26px rgba(0,0,0,0.78))",
           }}
         />
       </div>
@@ -1711,6 +1791,14 @@ export const DarkStudioPodcast: React.FC<{
         </div>
       </div>
 
+      <AbsoluteFill
+        data-layout-ignore="true"
+        style={{
+          zIndex: 8,
+          pointerEvents: "none",
+          background: "linear-gradient(to top, rgba(3,4,8,0.84) 0%, rgba(3,4,8,0.22) 14%, transparent 28%)",
+        }}
+      />
       <LightLeakOverlay color={`${rimColor}22`} position="top-right" opacity={0.5} />
       <FilmGrainOverlay opacity={0.05} />
     </AbsoluteFill>

@@ -742,8 +742,8 @@ function buildCapabilitiesPayload() {
         mixAudio: "POST /audio/mix (mezcla estudio FFmpeg con sidechain ducking real: voz a -14 LUFS + música a -20 LUFS que baja automáticamente al hablar + fade-in/out)",
         editAudio: "POST /audio/edit (edita y limpia pistas de audio MP3/WAV con Smart-Snap PCM 20ms: comprime silencios largos 'removeLongSilences: true', elimina tomas duplicadas/errores 'removeRanges' o ensambla 'segments' en un solo MP3 CBR 48kHz -14 LUFS sin usar <Audio startFrom> en TSX)",
         normalizeAudio: "POST /audio/normalize (normaliza LUFS y extrae speechSegments de un audio existente)",
-        listAiBackgrounds: "GET /ai-backgrounds (lista los fondos pre-hechos con IA en la bóveda local media/ai-backgrounds/ y las 12 categorías disponibles)",
-        searchAiBackgrounds: "GET /ai-backgrounds/search?category=podcast_studio|rivalry_vs|wealth_luxury|tech_cyber|finance_market|history_vintage|dark_drama|studio_spotlight|abstract_energy|space_epic|mystery_crime|minimal_clean&q=... (busca fondos PRE-HECHOS con IA —CERO generación— en Bóveda Local + Pixabay AI + Wallhaven 16:9 SFW con Hoja Visual #01..#N)",
+        listAiBackgrounds: "GET /ai-backgrounds (lista los fondos pre-hechos en la bóveda local media/ai-backgrounds/ y las 13 categorías temáticas disponibles, incluida editorial_office)",
+        searchAiBackgrounds: "GET /ai-backgrounds/search?category=editorial_office|podcast_studio|rivalry_vs|wealth_luxury|tech_cyber|finance_market|history_vintage|dark_drama|studio_spotlight|abstract_energy|space_epic|mystery_crime|minimal_clean&q=... (busca fondos TEMÁTICOS de alta calidad en Fotografía Editorial HD + Pixabay AI + Wallhaven 16:9 + Bóveda filtrada por tema, con Hoja Visual #01..#09 para inspección)",
         selectAiBackground: "POST /ai-backgrounds/select (descarga/cachea localmente en 16:9 HD un fondo del Banco de Fondos IA listo para compose_design o PhotoBackdrop)",
         importAiBackground: "POST /ai-backgrounds/import (guarda tus propios fondos hechos con Midjourney/Flux/Leonardo desde el chat attachmentIndex, URL o localPath en la bóveda permanente)",
         composeDesign: "POST /design/compose (MOTOR ESTUDIO DE 20 PLANTILLAS VIRALES CALIBRADAS — elige la plantilla exacta según el tipo de video: empire_origin, concept_diagram_behind, vintage_quote_split, curve_story_grid, whiteboard_mindmap, monochrome_brand_drama, downfall_arrow_logo, podcast_faceoff_bold, origin_product_vintage, dark_studio_podcast, before_after_clean + 9 arquetipos clásicos; genera TSX 100% editable en src/custom/ que puedes pulir con refine_design o patch_composition + render_design)",
@@ -2513,8 +2513,10 @@ apiRouter.get("/ai-backgrounds/search", async (req, res) => {
     const category = typeof req.query.category === "string" ? req.query.category : undefined;
     const query = typeof req.query.q === "string" ? req.query.q : typeof req.query.query === "string" ? req.query.query : undefined;
     const sourceRaw = String(req.query.source || "all").toLowerCase();
-    const source: "all" | "local_vault" | "pixabay_ai" | "wallhaven_ai" =
-      sourceRaw === "local_vault" || sourceRaw === "pixabay_ai" || sourceRaw === "wallhaven_ai" ? sourceRaw : "all";
+    const source: "all" | "editorial_photo" | "local_vault" | "pixabay_ai" | "wallhaven_ai" =
+      sourceRaw === "editorial_photo" || sourceRaw === "local_vault" || sourceRaw === "pixabay_ai" || sourceRaw === "wallhaven_ai"
+        ? sourceRaw
+        : "all";
     const limit = req.query.limit !== undefined ? Number(req.query.limit) : 9;
     const result = await searchAiBackgroundBank({
       category,
@@ -2535,8 +2537,10 @@ apiRouter.post("/ai-backgrounds/select", async (req, res) => {
   try {
     const body = req.body || {};
     const sourceRaw = String(body.source || "all").toLowerCase();
-    const source: "all" | "local_vault" | "pixabay_ai" | "wallhaven_ai" =
-      sourceRaw === "local_vault" || sourceRaw === "pixabay_ai" || sourceRaw === "wallhaven_ai" ? sourceRaw : "all";
+    const source: "all" | "editorial_photo" | "local_vault" | "pixabay_ai" | "wallhaven_ai" =
+      sourceRaw === "editorial_photo" || sourceRaw === "local_vault" || sourceRaw === "pixabay_ai" || sourceRaw === "wallhaven_ai"
+        ? sourceRaw
+        : "all";
     const result = await selectAiBackground({
       category: typeof body.category === "string" ? body.category : undefined,
       query: typeof body.query === "string" ? body.query : typeof body.q === "string" ? body.q : undefined,

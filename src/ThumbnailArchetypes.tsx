@@ -1305,9 +1305,9 @@ export const RivalryDualPortrait: React.FC<{
   rightBackgroundImage?: string; // Optional 2nd real photograph for dramatic split backdrop!
   logoImage?: string; // REAL official brand logo PNG (NEVER a lucide-react icon!)
   centerBadgeText?: string; // Optional short badge if no logo (e.g. "VS" or "$3B")
-  leftTintColor?: string; // e.g. "rgba(255, 224, 0, 0.34)"
-  rightTintColor?: string; // e.g. "rgba(59, 130, 246, 0.42)"
-  bottomHook?: string; // Optional short high-contrast hook at bottom (e.g. "RECHAZÓ $3,000M")
+  leftTintColor?: string; // Optional explicit left atmospheric wash (defaults harmonically to brand highlightColor)
+  rightTintColor?: string; // Optional explicit right atmospheric wash (defaults to deep studio slate/navy)
+  bottomHook?: string; // Deprecated in original studio layout — intentionally omitted so portraits bleed full-height!
   leftScale?: number;
   rightScale?: number;
   leftOffsetX?: number;
@@ -1327,9 +1327,8 @@ export const RivalryDualPortrait: React.FC<{
   rightBackgroundImage,
   logoImage,
   centerBadgeText,
-  leftTintColor = "rgba(234, 179, 8, 0.32)",
-  rightTintColor = "rgba(59, 130, 246, 0.40)",
-  bottomHook,
+  leftTintColor,
+  rightTintColor,
   leftScale = 1,
   rightScale = 1,
   leftOffsetX = 0,
@@ -1337,72 +1336,76 @@ export const RivalryDualPortrait: React.FC<{
   leftOffsetY = 0,
   rightOffsetY = 0,
   backgroundBrightness = 1,
-  backgroundBlur = 2.2,
+  backgroundBlur = 2.0,
   font = "ArchivoBlack",
 }) => {
   const safeLeftScale = Math.max(0.65, Math.min(1.85, leftScale));
   const safeRightScale = Math.max(0.65, Math.min(1.85, rightScale));
-  const baseBandH = bottomHook ? 498 : 576;
-  const leftImgH = Math.min(bottomHook ? 536 : 620, Math.round(baseBandH * safeLeftScale));
-  const rightImgH = Math.min(bottomHook ? 536 : 620, Math.round(baseBandH * safeRightScale));
-  // Ground both busts flush behind the bottom gold bar (height 82px, zIndex 9) or bottom edge — ZERO floating bodies!
-  const floorBottom = bottomHook ? 76 : -8;
+  // Original studio design has NO bottom subtitle bar — both founders bleed full-height for maximum facial impact!
+  const baseBandH = 598;
+  const leftImgH = Math.min(645, Math.round(baseBandH * safeLeftScale));
+  const rightImgH = Math.min(645, Math.round(baseBandH * safeRightScale));
+  const floorBottom = -10;
   const leftBottom = floorBottom - leftOffsetY;
   const rightBottom = floorBottom - rightOffsetY;
 
+  // Harmonious brand-matched atmospheric washes (never force yellow Snapchat tint onto green/red/blue brands!)
+  const resolvedLeftTint = leftTintColor || `${highlightColor}2e`;
+  const resolvedRightTint = rightTintColor || "rgba(15, 23, 42, 0.44)";
+
   return (
-  <AbsoluteFill style={{ background: "#090d16", overflow: "hidden" }}>
+  <AbsoluteFill style={{ background: "#070b12", overflow: "hidden" }}>
     {/* Real Photographic Backdrop (single full-bleed OR cinematic split with 2 real photos) */}
     {rightBackgroundImage ? (
       <>
         <AbsoluteFill style={{ clipPath: "polygon(0 0, 53% 0, 47% 100%, 0 100%)", zIndex: 1 }}>
           <Img
             src={backgroundImage}
-            style={{ width: "100%", height: "100%", objectFit: "cover", filter: `${backgroundBlur > 0 ? `blur(${backgroundBlur}px) ` : ""}contrast(1.14) brightness(${(0.86 * backgroundBrightness).toFixed(2)})`, transform: "scale(1.06)" }}
+            style={{ width: "100%", height: "100%", objectFit: "cover", filter: `${backgroundBlur > 0 ? `blur(${backgroundBlur}px) ` : ""}contrast(1.12) brightness(${(0.84 * backgroundBrightness).toFixed(2)})`, transform: "scale(1.06)" }}
           />
-          <AbsoluteFill style={{ background: leftTintColor, mixBlendMode: "color" }} />
-          <AbsoluteFill style={{ background: `linear-gradient(135deg, ${leftTintColor} 0%, rgba(6,9,18,0.45) 100%)` }} />
+          <AbsoluteFill style={{ background: resolvedLeftTint, mixBlendMode: "color" }} />
+          <AbsoluteFill style={{ background: `linear-gradient(135deg, ${resolvedLeftTint} 0%, rgba(6,9,18,0.45) 100%)` }} />
         </AbsoluteFill>
         <AbsoluteFill style={{ clipPath: "polygon(53% 0, 100% 0, 100% 100%, 47% 100%)", zIndex: 1 }}>
           <Img
             src={rightBackgroundImage}
-            style={{ width: "100%", height: "100%", objectFit: "cover", filter: `${backgroundBlur > 0 ? `blur(${backgroundBlur}px) ` : ""}contrast(1.14) brightness(${(0.84 * backgroundBrightness).toFixed(2)})`, transform: "scale(1.06)" }}
+            style={{ width: "100%", height: "100%", objectFit: "cover", filter: `${backgroundBlur > 0 ? `blur(${backgroundBlur}px) ` : ""}contrast(1.12) brightness(${(0.82 * backgroundBrightness).toFixed(2)})`, transform: "scale(1.06)" }}
           />
-          <AbsoluteFill style={{ background: rightTintColor, mixBlendMode: "color" }} />
-          <AbsoluteFill style={{ background: `linear-gradient(225deg, ${rightTintColor} 0%, rgba(6,9,18,0.48) 100%)` }} />
+          <AbsoluteFill style={{ background: resolvedRightTint, mixBlendMode: "color" }} />
+          <AbsoluteFill style={{ background: `linear-gradient(225deg, ${resolvedRightTint} 0%, rgba(6,9,18,0.48) 100%)` }} />
         </AbsoluteFill>
       </>
     ) : (
       <AbsoluteFill style={{ zIndex: 1 }}>
         <Img
           src={backgroundImage}
-          style={{ width: "100%", height: "100%", objectFit: "cover", filter: `${backgroundBlur > 0 ? `blur(${backgroundBlur}px) ` : ""}contrast(1.14) saturate(1.12) brightness(${(0.84 * backgroundBrightness).toFixed(2)})`, transform: "scale(1.06)" }}
+          style={{ width: "100%", height: "100%", objectFit: "cover", filter: `${backgroundBlur > 0 ? `blur(${backgroundBlur}px) ` : ""}contrast(1.12) saturate(1.08) brightness(${(0.82 * backgroundBrightness).toFixed(2)})`, transform: "scale(1.06)" }}
         />
         <AbsoluteFill
           style={{
-            background: `linear-gradient(90deg, ${leftTintColor} 0%, rgba(6,10,20,0.34) 50%, ${rightTintColor} 100%)`,
+            background: `linear-gradient(90deg, ${resolvedLeftTint} 0%, rgba(6,10,18,0.36) 50%, ${resolvedRightTint} 100%)`,
           }}
         />
       </AbsoluteFill>
     )}
 
-    {/* Subtle dramatic energy slash down the center behind the logo */}
+    {/* Subtle dramatic studio glow behind the center logo */}
     <AbsoluteFill
       style={{
         zIndex: 2,
-        background: `radial-gradient(circle at 50% 52%, ${highlightColor}55 0%, transparent 34%)`,
+        background: `radial-gradient(circle at 50% 56%, ${highlightColor}52 0%, transparent 36%)`,
         pointerEvents: "none",
       }}
     />
 
-    {/* HUGE Left Protagonist Cutout — bottom-grounded to gold bar / floor WITHOUT horizontal guillotine! */}
+    {/* HUGE Left Protagonist Cutout — grounded full-bleed cleanly to bottom edge */}
     <div
       style={{
         position: "absolute",
-        left: -48 - Math.round(Math.max(0, safeLeftScale - 1) * 60) + leftOffsetX,
+        left: -46 - Math.round(Math.max(0, safeLeftScale - 1) * 60) + leftOffsetX,
         bottom: leftBottom,
         height: leftImgH,
-        width: 540,
+        width: 550,
         display: "flex",
         alignItems: "flex-end",
         justifyContent: "center",
@@ -1416,19 +1419,19 @@ export const RivalryDualPortrait: React.FC<{
           width: "auto",
           maxWidth: "none",
           display: "block",
-          filter: `drop-shadow(18px 14px 28px rgba(0,0,0,0.82)) drop-shadow(0 0 26px ${highlightColor}44)`,
+          filter: `drop-shadow(18px 14px 30px rgba(0,0,0,0.86)) drop-shadow(0 0 24px ${highlightColor}33)`,
         }}
       />
     </div>
 
-    {/* HUGE Right Protagonist / Rival Cutout — mirrored bottom-grounded WITHOUT horizontal guillotine! */}
+    {/* HUGE Right Protagonist / Rival Cutout — mirrored full-bleed cleanly to bottom edge */}
     <div
       style={{
         position: "absolute",
-        right: -48 - Math.round(Math.max(0, safeRightScale - 1) * 60) - rightOffsetX,
+        right: -46 - Math.round(Math.max(0, safeRightScale - 1) * 60) - rightOffsetX,
         bottom: rightBottom,
         height: rightImgH,
-        width: 540,
+        width: 550,
         display: "flex",
         alignItems: "flex-end",
         justifyContent: "center",
@@ -1442,7 +1445,7 @@ export const RivalryDualPortrait: React.FC<{
           width: "auto",
           maxWidth: "none",
           display: "block",
-          filter: "drop-shadow(-18px 14px 28px rgba(0,0,0,0.82)) drop-shadow(0 0 26px rgba(59,130,246,0.42))",
+          filter: `drop-shadow(-18px 14px 30px rgba(0,0,0,0.86)) drop-shadow(0 0 24px ${highlightColor}2b)`,
         }}
       />
     </div>
@@ -1452,16 +1455,16 @@ export const RivalryDualPortrait: React.FC<{
       <div
         style={{
           position: "absolute",
-          top: "52%",
+          top: "56%",
           left: "50%",
           transform: "translate(-50%, -50%)",
-          width: 245,
-          height: 245,
+          width: 265,
+          height: 265,
           display: "flex",
           alignItems: "center",
           justifyContent: "center",
           zIndex: 8,
-          filter: `drop-shadow(0 20px 44px rgba(0,0,0,0.85)) drop-shadow(0 0 38px ${highlightColor}66)`,
+          filter: `drop-shadow(0 22px 44px rgba(0,0,0,0.88)) drop-shadow(0 0 42px ${highlightColor}66)`,
         }}
       >
         <Img src={logoImage} style={{ maxWidth: "100%", maxHeight: "100%", objectFit: "contain", borderRadius: 34 }} />
@@ -1470,7 +1473,7 @@ export const RivalryDualPortrait: React.FC<{
       <div
         style={{
           position: "absolute",
-          top: "52%",
+          top: "56%",
           left: "50%",
           transform: "translate(-50%, -50%)",
           padding: "16px 34px",
@@ -1498,49 +1501,23 @@ export const RivalryDualPortrait: React.FC<{
       top={10}
     />
 
-    {/* Optional Sleek Bottom Hook Ribbon (clean studio typography, clear of 14:25 timer on right!) */}
-    {bottomHook && (
-      <div
-        style={{
-          position: "absolute",
-          left: 0,
-          right: 0,
-          bottom: 0,
-          height: 82,
-          background: "linear-gradient(90deg, rgba(6,9,18,0.94) 0%, rgba(6,9,18,0.88) 72%, rgba(6,9,18,0.72) 100%)",
-          borderTop: `4px solid ${highlightColor}`,
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "flex-start",
-          paddingLeft: 48,
-          paddingRight: 240,
-          zIndex: 9,
-        }}
-      >
-        <span
-          style={{
-            fontFamily: loadVideoFont(font),
-            fontSize: fitSingleLineFontSize(bottomHook.toUpperCase(), loadVideoFont(font), 950, 26, 48, 900),
-            fontWeight: 900,
-            color: highlightColor,
-            textTransform: "uppercase",
-            letterSpacing: "0.01em",
-            textShadow: "0 4px 14px rgba(0,0,0,0.9)",
-            whiteSpace: "nowrap",
-          }}
-        >
-          {bottomHook}
-        </span>
-      </div>
-    )}
+    {/* Subtle cinematic bottom grounding shadow (anchors shoulders naturally with ZERO subtitle bar!) */}
+    <AbsoluteFill
+      data-layout-ignore="true"
+      style={{
+        pointerEvents: "none",
+        zIndex: 9,
+        background: "linear-gradient(to top, rgba(4,7,14,0.78) 0%, rgba(4,7,14,0.22) 12%, transparent 26%)",
+      }}
+    />
 
-    <LightLeakOverlay color={`${highlightColor}30`} position="top-left" />
-    <FilmGrainOverlay opacity={0.07} />
+    <LightLeakOverlay color={`${highlightColor}26`} position="top-left" />
+    <FilmGrainOverlay opacity={0.065} />
     <AbsoluteFill
       style={{
         pointerEvents: "none",
         zIndex: 12,
-        background: "radial-gradient(ellipse at 50% 52%, transparent 56%, rgba(0,0,0,0.42) 100%)",
+        background: "radial-gradient(ellipse at 50% 52%, transparent 56%, rgba(0,0,0,0.44) 100%)",
       }}
     />
   </AbsoluteFill>
