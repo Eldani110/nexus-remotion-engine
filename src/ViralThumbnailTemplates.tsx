@@ -2606,3 +2606,181 @@ export const MentorKeynoteWaves: React.FC<{
     </AbsoluteFill>
   );
 };
+
+// ============================================================================
+// 15. GEOPOLITICS NEWS SPLIT — Ref #15 ("POSIBLE GUERRA..." · Giant White/Gold Left Headline + Feathered Evidence Visual + Intense Right Portrait)
+// ============================================================================
+
+export const GeopoliticsNewsSplit: React.FC<{
+  topLine: string; // e.g. "POSIBLE" (giant bold white uppercase top-left)
+  mainLine: string; // e.g. "GUERRA..." (giant bold golden-yellow uppercase right below)
+  backgroundImage: string; // Dramatic bottom-left evidence/context photo (flags, map, crisis, economy, scene) — feathered organically!
+  subjectImage: string; // Intense close-up commentator / host portrait on the right
+  accentColor?: string; // Default vivid gold-yellow "#facc15"
+  subjectScale?: number; // 0.75..1.3 (default 1)
+  subjectOffsetX?: number;
+  font?: VideoFontName; // Default "Montserrat" (exact ultra-bold geometric proportion!)
+}> = ({
+  topLine = "POSIBLE",
+  mainLine = "GUERRA...",
+  backgroundImage,
+  subjectImage,
+  accentColor = "#facc15",
+  subjectScale = 1,
+  subjectOffsetX = 0,
+  font = "Montserrat",
+}) => {
+  const fontFamily = loadVideoFont(font);
+  const topSize = fitSingleLineFontSize(topLine.toUpperCase(), fontFamily, 700, 74, 134, 900);
+  const mainSize = fitSingleLineFontSize(mainLine.toUpperCase(), fontFamily, 730, 74, 134, 900);
+  const sharedSize = Math.min(topSize, mainSize);
+  const safeScale = Math.max(0.75, Math.min(1.3, subjectScale));
+  const subjH = Math.round(694 * safeScale);
+  const isDefaultGold = accentColor.toLowerCase() === "#facc15" || accentColor.toLowerCase() === "#fdee00";
+
+  return (
+    <AbsoluteFill style={{ background: "#0b0907", overflow: "hidden", fontFamily }}>
+      {/* Warm Moody Studio Room Base Behind Portrait */}
+      <AbsoluteFill
+        data-layout-ignore="true"
+        style={{
+          zIndex: 1,
+          background:
+            "radial-gradient(ellipse 60% 72% at 78% 46%, #241b13 0%, #120d09 55%, #070504 100%)",
+        }}
+      />
+
+      {/* Bottom-Left Feathered Dramatic Visual Evidence (flags, maps, crisis, scene — zero hard rectangle edges!) */}
+      <div
+        data-layout-role="background"
+        style={{
+          position: "absolute",
+          left: 0,
+          bottom: 0,
+          width: "70%",
+          height: "74%",
+          zIndex: 2,
+          overflow: "hidden",
+          WebkitMaskImage:
+            "linear-gradient(to right, rgba(0,0,0,1) 0%, rgba(0,0,0,0.96) 58%, rgba(0,0,0,0.35) 82%, transparent 100%)",
+          maskImage:
+            "linear-gradient(to right, rgba(0,0,0,1) 0%, rgba(0,0,0,0.96) 58%, rgba(0,0,0,0.35) 82%, transparent 100%)",
+        }}
+      >
+        <Img
+          src={backgroundImage}
+          style={{
+            width: "100%",
+            height: "100%",
+            objectFit: "cover",
+            objectPosition: "center center",
+            filter: "contrast(1.14) saturate(1.18) brightness(0.92)",
+          }}
+        />
+        {/* Smooth top fade so the top-left giant headline melts cleanly over the evidence visual */}
+        <div
+          data-layout-ignore="true"
+          style={{
+            position: "absolute",
+            inset: 0,
+            background:
+              "linear-gradient(180deg, rgba(11,9,7,0.98) 0%, rgba(11,9,7,0.72) 24%, rgba(11,9,7,0.12) 52%, transparent 72%)",
+          }}
+        />
+      </div>
+
+      {/* Subtle Dark Top-Left Scrim Guaranteeing Razor-Sharp Headline Readability */}
+      <AbsoluteFill
+        data-layout-ignore="true"
+        style={{
+          zIndex: 3,
+          pointerEvents: "none",
+          background:
+            "radial-gradient(ellipse 62% 46% at 28% 18%, rgba(8,6,4,0.88) 0%, rgba(8,6,4,0.45) 58%, transparent 100%)",
+        }}
+      />
+
+      {/* Right Intense Close-Up Commentator / Analyst Portrait (ZERO sticker outline, ZERO neon halo!) */}
+      <div
+        style={{
+          position: "absolute",
+          right: Math.round(-36 + subjectOffsetX),
+          bottom: -16,
+          height: subjH,
+          display: "flex",
+          alignItems: "flex-end",
+          zIndex: 6,
+        }}
+      >
+        <Img
+          src={subjectImage}
+          style={{
+            height: "100%",
+            width: "auto",
+            maxWidth: "none",
+            display: "block",
+            filter: "contrast(1.08) saturate(1.06) drop-shadow(-26px 10px 38px rgba(0,0,0,0.92))",
+          }}
+        />
+      </div>
+
+      {/* Top-Left Giant Two-Line Editorial Headline (White Top + Warm Sunlit Gold Bottom) */}
+      <div
+        style={{
+          position: "absolute",
+          left: 36,
+          top: 24,
+          maxWidth: 760,
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "flex-start",
+          zIndex: 10,
+        }}
+      >
+        <span
+          style={{
+            fontFamily,
+            fontSize: sharedSize,
+            fontWeight: 900,
+            color: "#ffffff",
+            textTransform: "uppercase",
+            letterSpacing: "-0.035em",
+            lineHeight: 0.92,
+            whiteSpace: "nowrap",
+            textShadow: "0 10px 28px rgba(0,0,0,0.94), 0 3px 8px rgba(0,0,0,0.96)",
+          }}
+        >
+          {topLine}
+        </span>
+
+        <span
+          style={{
+            fontFamily,
+            fontSize: sharedSize,
+            fontWeight: 900,
+            textTransform: "uppercase",
+            letterSpacing: "-0.035em",
+            lineHeight: 0.94,
+            marginTop: 2,
+            whiteSpace: "nowrap",
+            ...(isDefaultGold
+              ? {
+                  backgroundImage: "linear-gradient(180deg, #fef08a 0%, #facc15 48%, #eab308 100%)",
+                  WebkitBackgroundClip: "text",
+                  WebkitTextFillColor: "transparent",
+                  filter: "drop-shadow(0 10px 24px rgba(0,0,0,0.95)) drop-shadow(0 3px 6px rgba(0,0,0,0.95))",
+                }
+              : {
+                  color: accentColor,
+                  textShadow: "0 10px 28px rgba(0,0,0,0.94), 0 3px 8px rgba(0,0,0,0.96)",
+                }),
+          }}
+        >
+          {mainLine}
+        </span>
+      </div>
+
+      <FilmGrainOverlay opacity={0.055} />
+    </AbsoluteFill>
+  );
+};

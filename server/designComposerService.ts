@@ -46,7 +46,8 @@ export type DesignTemplateId =
   | "before_after_clean"
   | "intimate_glow_portrait"
   | "editorial_bw_highlight"
-  | "mentor_keynote_waves";
+  | "mentor_keynote_waves"
+  | "geopolitics_news_split";
 
 export interface DesignAssetInput {
   url?: string;
@@ -301,6 +302,13 @@ export const DESIGN_TEMPLATES_CATALOG = [
     bestFor: "Charlas de desarrollo personal, ventas, liderazgo, oratoria, filosofía o resúmenes de mentores/autores: fondo oscuro minimalista con finas ondas topográficas/acústicas + ponente con autoridad a la izquierda + titular condensado gigante en 2 líneas (blanco arriba + color vibrante gigante abajo) + firma discreta del autor debajo",
     requiredFields: ["topLine", "mainStat", "subject"],
     optionalFields: ["subtitle", "accentColor", "subjectScale"],
+  },
+  {
+    id: "geopolitics_news_split",
+    label: "Geopolítica / Noticias / Análisis Profundo (Estilo 'POSIBLE GUERRA...')",
+    bestFor: "Videos de noticias, geopolítica, economía, controversias o análisis de actualidad: titular masivo en 2 líneas arriba izquierda (blanco + amarillo dorado) + imagen dramática de contexto/evidencia fundida suavemente abajo a la izquierda (banderas, crisis, mapas, mercados) + retrato en primer plano intenso del analista/creador a la derecha",
+    requiredFields: ["topLine", "mainStat", "background", "subject"],
+    optionalFields: ["accentColor", "subjectScale"],
   },
 ] as const;
 
@@ -915,6 +923,36 @@ function buildArchetypeJsx(params: {
     };
   }
 
+  if (template === "geopolitics_news_split") {
+    let tLine = (recipe.topLine || "").trim();
+    let mLine = (recipe.mainStat || recipe.highlightPill || "").trim();
+    if (!tLine || !mLine) {
+      const raw = (recipe.headline || "POSIBLE\nGUERRA...").trim();
+      if (raw.includes("\n")) {
+        const parts = raw.split(/\n+/).map((p) => p.trim()).filter(Boolean);
+        tLine = tLine || parts[0] || "POSIBLE";
+        mLine = mLine || parts.slice(1).join(" ") || "GUERRA...";
+      } else {
+        const words = raw.split(/\s+/).filter(Boolean);
+        const mid = Math.max(1, Math.floor(words.length / 2));
+        tLine = tLine || words.slice(0, mid).join(" ") || "POSIBLE";
+        mLine = mLine || words.slice(mid).join(" ") || "GUERRA...";
+      }
+    }
+    return {
+      imports: ["GeopoliticsNewsSplit"],
+      jsx: `<GeopoliticsNewsSplit
+        topLine=${escapeJsStr(tLine)}
+        mainLine=${escapeJsStr(mLine)}
+        backgroundImage=${escapeJsStr(resolvedBg || "")}
+        subjectImage=${escapeJsStr(resolvedSubject || resolvedRight || "")}
+        accentColor=${escapeJsStr(recipe.accentColor && recipe.accentColor !== "auto" ? effectiveAccent : "#facc15")}
+        subjectScale={${subjScale}}
+        ${recipe.subjectOffsetX ? `subjectOffsetX={${recipe.subjectOffsetX}}` : ""}${fontProp}
+      />`,
+    };
+  }
+
   if (template === "podcast_hero_quote") {
     const tint =
       recipe.tintColor !== undefined
@@ -1205,6 +1243,7 @@ export async function composeDesign(params: {
     intimate_glow_portrait: "editorial_office",
     editorial_bw_highlight: "minimal_clean",
     mentor_keynote_waves: "dark_drama",
+    geopolitics_news_split: "dark_drama",
   };
 
   const buildingObj = normalizeAssetObj(recipe.buildingImage);
@@ -1538,6 +1577,7 @@ export default ${id};
     "dark_studio_podcast",
     "editorial_bw_highlight",
     "mentor_keynote_waves",
+    "geopolitics_news_split",
     "concept_diagram_behind",
     "curve_story_grid",
     "whiteboard_mindmap",

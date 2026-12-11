@@ -2388,6 +2388,7 @@ export {
   IntimateGlowPortrait,
   EditorialBwHighlight,
   MentorKeynoteWaves,
+  GeopoliticsNewsSplit,
   type WhiteboardCluster,
 } from "./ViralThumbnailTemplates";
 
