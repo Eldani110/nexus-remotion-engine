@@ -348,39 +348,38 @@ export const ConceptDiagramBehind: React.FC<{
         style={{ position: "absolute", inset: 0, zIndex: 3, pointerEvents: "none" }}
       >
         {/* Baseline */}
-        <line x1="66" y1="494" x2="1248" y2="494" stroke="#111827" strokeWidth="3.5" />
-        {/* Act 1 & Act 2 vertical dividers */}
-        <line x1="368" y1="306" x2="368" y2="578" stroke="#111827" strokeWidth="3.5" />
-        <line x1="946" y1="244" x2="946" y2="578" stroke="#111827" strokeWidth="3.5" />
+        <line x1="54" y1="494" x2="1248" y2="494" stroke="#111827" strokeWidth="3.5" />
+        {/* Act 1 & Act 2 vertical dividers — positioned cleanly outside centered subject shoulders */}
+        <line x1="332" y1="306" x2="332" y2="584" stroke="#111827" strokeWidth="3.5" />
+        <line x1="964" y1="244" x2="964" y2="584" stroke="#111827" strokeWidth="3.5" />
         {/* Rising Tension & Falling Resolution Bold Line */}
         <polyline
-          points="66,482 368,424 946,306 1230,492"
+          points="54,482 332,424 964,306 1230,492"
           fill="none"
           stroke={accentColor}
-          strokeWidth="16"
+          strokeWidth="15"
           strokeLinejoin="round"
           strokeLinecap="round"
         />
-        {/* Milestone ticks */}
-        <line x1="66" y1="444" x2="66" y2="494" stroke="#111827" strokeWidth="3" />
+        {/* Milestone ticks (all placed in unobstructed left/right flanks) */}
+        <line x1="54" y1="444" x2="54" y2="494" stroke="#111827" strokeWidth="3" />
         <line x1="184" y1="422" x2="184" y2="458" stroke="#111827" strokeWidth="3" />
-        <line x1="464" y1="366" x2="464" y2="404" stroke="#111827" strokeWidth="3" />
-        <line x1="838" y1="286" x2="838" y2="326" stroke="#111827" strokeWidth="3" />
+        <line x1="852" y1="286" x2="852" y2="328" stroke="#111827" strokeWidth="3" />
         {/* Climax starburst nodes */}
-        <circle cx="368" cy="424" r="12" fill="#ffffff" stroke="#111827" strokeWidth="5" />
-        <circle cx="946" cy="306" r="14" fill="#ffffff" stroke="#111827" strokeWidth="5" />
-        {/* Clean editorial diagram labels */}
-        <text x="66" y="432" textAnchor="middle" fill="#111827" fontFamily="DejaVu Sans, Arial, sans-serif" fontSize="20" fontWeight="600">{l0}</text>
-        <text x="184" y="408" textAnchor="middle" fill="#111827" fontFamily="DejaVu Sans, Arial, sans-serif" fontSize="20" fontWeight="600">{l1}</text>
-        <text x="368" y="286" textAnchor="middle" fill="#090b10" fontFamily="DejaVu Sans, Arial, sans-serif" fontSize="21" fontWeight="800">{l2}</text>
-        <text x="464" y="352" textAnchor="middle" fill="#111827" fontFamily="DejaVu Sans, Arial, sans-serif" fontSize="20" fontWeight="600">{l3}</text>
-        <text x="946" y="226" textAnchor="middle" fill="#090b10" fontFamily="DejaVu Sans, Arial, sans-serif" fontSize="22" fontWeight="800">{l4}</text>
-        <text x="1186" y="424" textAnchor="middle" fill="#111827" fontFamily="DejaVu Sans, Arial, sans-serif" fontSize="20" fontWeight="600">{l5}</text>
-        {/* Bottom Act captions */}
-        <text x="218" y="544" textAnchor="middle" fill="#0f172a" fontFamily="DejaVu Sans, Arial, sans-serif" fontSize="34" fontWeight="700">{actLeftTitle}</text>
-        <text x="218" y="582" textAnchor="middle" fill="#334155" fontFamily="DejaVu Sans, Arial, sans-serif" fontSize="26" fontWeight="500">{actLeftSub}</text>
-        <text x="1098" y="544" textAnchor="middle" fill="#0f172a" fontFamily="DejaVu Sans, Arial, sans-serif" fontSize="34" fontWeight="700">{actRightTitle}</text>
-        <text x="1098" y="582" textAnchor="middle" fill="#334155" fontFamily="DejaVu Sans, Arial, sans-serif" fontSize="26" fontWeight="500">{actRightSub}</text>
+        <circle cx="332" cy="424" r="12" fill="#ffffff" stroke="#111827" strokeWidth="5" />
+        <circle cx="964" cy="306" r="14" fill="#ffffff" stroke="#111827" strokeWidth="5" />
+        {/* Clean editorial diagram labels — ZERO overlap with subject head/shoulders */}
+        <text x="68" y="432" textAnchor="middle" fill="#111827" fontFamily="DejaVu Sans, Arial, sans-serif" fontSize="20" fontWeight="700">{l0}</text>
+        <text x="184" y="408" textAnchor="middle" fill="#111827" fontFamily="DejaVu Sans, Arial, sans-serif" fontSize="20" fontWeight="700">{l1}</text>
+        <text x="332" y="286" textAnchor="middle" fill="#090b10" fontFamily="DejaVu Sans, Arial, sans-serif" fontSize="21" fontWeight="800">{l2}</text>
+        <text x="852" y="270" textAnchor="middle" fill="#111827" fontFamily="DejaVu Sans, Arial, sans-serif" fontSize="20" fontWeight="700">{l3}</text>
+        <text x="964" y="226" textAnchor="middle" fill="#090b10" fontFamily="DejaVu Sans, Arial, sans-serif" fontSize="22" fontWeight="800">{l4}</text>
+        <text x="1186" y="424" textAnchor="middle" fill="#111827" fontFamily="DejaVu Sans, Arial, sans-serif" fontSize="20" fontWeight="700">{l5}</text>
+        {/* Bottom Act captions safely tucked inside outer flanks */}
+        <text x="188" y="544" textAnchor="middle" fill="#0f172a" fontFamily="DejaVu Sans, Arial, sans-serif" fontSize="32" fontWeight="800">{actLeftTitle}</text>
+        <text x="188" y="580" textAnchor="middle" fill="#334155" fontFamily="DejaVu Sans, Arial, sans-serif" fontSize="24" fontWeight="600">{actLeftSub}</text>
+        <text x="1110" y="544" textAnchor="middle" fill="#0f172a" fontFamily="DejaVu Sans, Arial, sans-serif" fontSize="32" fontWeight="800">{actRightTitle}</text>
+        <text x="1110" y="580" textAnchor="middle" fill="#334155" fontFamily="DejaVu Sans, Arial, sans-serif" fontSize="24" fontWeight="600">{actRightSub}</text>
       </svg>
 
       {/* Centered Crisp Subject Cutout in Foreground */}
@@ -441,22 +440,22 @@ export const VintageQuoteSplit: React.FC<{
   accentLine = "MIRA ESTO",
   accentColor = "#ef3b2d",
   tone = "warm_sepia",
-  backgroundPosition = "22% 30%",
+  backgroundPosition = "50% 24%",
   font = "Anton",
 }) => {
   const fontFamily = loadVideoFont(font);
   const longest = [topLine, mainLine, accentLine].reduce((a, b) => (b.length > a.length ? b : a), "");
-  const fontSize = fitSingleLineFontSize(longest.toUpperCase(), fontFamily, 620, 74, 146, 900);
+  const fontSize = fitSingleLineFontSize(longest.toUpperCase(), fontFamily, 580, 74, 142, 900);
   const imgFilter =
     tone === "warm_sepia"
-      ? "sepia(0.38) grayscale(0.45) contrast(1.08) brightness(0.92)"
+      ? "sepia(0.38) grayscale(0.45) contrast(1.10) brightness(0.94)"
       : tone === "noir"
-        ? "grayscale(1) contrast(1.18) brightness(0.88)"
-        : "contrast(1.1) brightness(0.92)";
+        ? "grayscale(1) contrast(1.18) brightness(0.90)"
+        : "contrast(1.1) brightness(0.94)";
 
   return (
-    <AbsoluteFill style={{ background: "#1b1c19", overflow: "hidden", fontFamily }}>
-      {/* Left Vintage/Editorial Photo smoothly dissolving into dark matte right panel */}
+    <AbsoluteFill style={{ background: "#161715", overflow: "hidden", fontFamily }}>
+      {/* Left Vintage/Editorial Photo framed in left 58% so speaker's face is NEVER half-eaten */}
       <div
         data-layout-role="background"
         style={{
@@ -464,7 +463,7 @@ export const VintageQuoteSplit: React.FC<{
           left: 0,
           top: 0,
           bottom: 0,
-          width: "66%",
+          width: "58%",
           zIndex: 1,
         }}
       >
@@ -480,13 +479,13 @@ export const VintageQuoteSplit: React.FC<{
         />
       </div>
 
-      {/* Smooth seamless matte fade from photo into solid right panel */}
+      {/* Smooth seamless matte fade from photo edge into solid dark right panel */}
       <AbsoluteFill
         data-layout-ignore="true"
         style={{
           zIndex: 2,
           background:
-            "linear-gradient(90deg, rgba(27,28,25,0.06) 0%, rgba(27,28,25,0.22) 38%, rgba(27,28,25,0.92) 58%, #1b1c19 67%, #1b1c19 100%)",
+            "linear-gradient(90deg, rgba(22,23,21,0.04) 0%, rgba(22,23,21,0.08) 40%, rgba(22,23,21,0.86) 54%, #161715 61%, #161715 100%)",
         }}
       />
 
@@ -494,10 +493,10 @@ export const VintageQuoteSplit: React.FC<{
       <div
         style={{
           position: "absolute",
-          right: 48,
+          right: 42,
           top: 0,
           bottom: 0,
-          width: 660,
+          width: 600,
           display: "flex",
           flexDirection: "column",
           justifyContent: "center",
@@ -616,11 +615,11 @@ export const CurveStoryGrid: React.FC<{
         <polyline points="274,332 296,330 292,306" fill="none" stroke={accentColor} strokeWidth="10" strokeLinecap="round" strokeLinejoin="round" />
         <path d="M 1110 132 L 1168 262" fill="none" stroke={accentColor} strokeWidth="10" strokeLinecap="round" />
         <polyline points="1146,254 1170,266 1178,240" fill="none" stroke={accentColor} strokeWidth="10" strokeLinecap="round" strokeLinejoin="round" />
-        {/* Editorial italic curve annotations */}
-        <text x="115" y="485" fill="#1e293b" fontFamily="Georgia, serif" fontStyle="italic" fontSize="30" fontWeight="600">{curveLabels[0] || "el gancho"}</text>
-        <text x="64" y="346" fill="#1e293b" fontFamily="Georgia, serif" fontStyle="italic" fontSize="30" fontWeight="600" transform="rotate(-32 64 346)">{curveLabels[1] || "el ritmo"}</text>
-        <text x="862" y="218" fill="#1e293b" fontFamily="Georgia, serif" fontStyle="italic" fontSize="30" fontWeight="600" transform="rotate(-48 862 218)">{curveLabels[2] || "tensión"}</text>
-        <text x="1055" y="212" fill="#1e293b" fontFamily="Georgia, serif" fontStyle="italic" fontSize="30" fontWeight="600" transform="rotate(68 1055 212)">{curveLabels[3] || "clímax"}</text>
+        {/* Editorial italic curve annotations — cleanly offset AWAY from the black curve */}
+        <text x="110" y="492" fill="#1e293b" fontFamily="Georgia, serif" fontStyle="italic" fontSize="30" fontWeight="700">{curveLabels[0] || "el gancho"}</text>
+        <text x="58" y="328" fill="#1e293b" fontFamily="Georgia, serif" fontStyle="italic" fontSize="30" fontWeight="700" transform="rotate(-30 58 328)">{curveLabels[1] || "el ritmo"}</text>
+        <text x="822" y="168" fill="#1e293b" fontFamily="Georgia, serif" fontStyle="italic" fontSize="30" fontWeight="700" transform="rotate(-38 822 168)">{curveLabels[2] || "tensión"}</text>
+        <text x="1044" y="232" fill="#1e293b" fontFamily="Georgia, serif" fontStyle="italic" fontSize="30" fontWeight="700" transform="rotate(68 1044 232)">{curveLabels[3] || "clímax"}</text>
       </svg>
 
       {/* Centered Speaker Portrait */}
@@ -747,8 +746,8 @@ export const WhiteboardMindmap: React.FC<{
   font = "Montserrat",
 }) => {
   const fontFamily = loadVideoFont(font);
-  const safeScale = Math.max(0.75, Math.min(1.25, subjectScale));
-  const subjH = Math.round(706 * safeScale);
+  const safeScale = Math.max(0.75, Math.min(1.18, subjectScale));
+  const subjH = Math.round(625 * safeScale);
   const c0 = clusters[0] || { title: "CLAVE 1", bullets: ["Paso A", "Paso B"] };
   const c1 = clusters[1] || { title: "CLAVE 2", bullets: ["Paso A", "Paso B"] };
   const c2 = clusters[2] || { title: "CLAVE 3", bullets: ["Paso A", "Paso B"] };
@@ -756,11 +755,11 @@ export const WhiteboardMindmap: React.FC<{
   const c4 = clusters[4] || { title: "CLAVE 5", bullets: ["Paso A", "Paso B"] };
 
   const renderNode = (c: WhiteboardCluster, pos: React.CSSProperties) => (
-    <div style={{ position: "absolute", width: 230, ...pos }}>
+    <div style={{ position: "absolute", width: 224, ...pos }}>
       <div
         style={{
           fontFamily,
-          fontSize: 22,
+          fontSize: 21,
           fontWeight: 900,
           color: "#0f172a",
           textTransform: "uppercase",
@@ -779,10 +778,10 @@ export const WhiteboardMindmap: React.FC<{
             key={i}
             style={{
               fontFamily,
-              fontSize: 17,
+              fontSize: 16.5,
               fontWeight: 700,
               color: "#1e293b",
-              lineHeight: 1.25,
+              lineHeight: 1.24,
             }}
           >
             – {b}
@@ -800,14 +799,14 @@ export const WhiteboardMindmap: React.FC<{
         fontFamily,
       }}
     >
-      {/* Framed Studio Aluminum Whiteboard on the Right */}
+      {/* Framed Studio Aluminum Whiteboard on the Right — cleanly clear of the host portrait! */}
       <div
         style={{
           position: "absolute",
-          left: 390,
+          left: 446,
           top: 22,
           right: -12,
-          bottom: 36,
+          bottom: 34,
           background: "linear-gradient(160deg, #ffffff 0%, #f1f5f9 100%)",
           border: "12px solid #94a3b8",
           borderRadius: 12,
@@ -816,26 +815,36 @@ export const WhiteboardMindmap: React.FC<{
           overflow: "hidden",
         }}
       >
-        {/* Radial Mind-Map Connector Arrows (pointing cleanly to each cluster without touching text) */}
+        {/* Radial Mind-Map Connector Arrows with crisp arrowheads */}
         <svg
           data-layout-ignore="true"
-          width={900}
+          width={840}
           height={660}
-          viewBox="0 0 900 660"
+          viewBox="0 0 840 660"
           style={{ position: "absolute", inset: 0, pointerEvents: "none" }}
         >
-          <line x1="350" y1="242" x2="255" y2="196" stroke="#0f172a" strokeWidth="4" strokeLinecap="round" />
-          <line x1="468" y1="226" x2="468" y2="174" stroke="#0f172a" strokeWidth="4" strokeLinecap="round" />
-          <line x1="600" y1="242" x2="674" y2="194" stroke="#0f172a" strokeWidth="4" strokeLinecap="round" />
-          <line x1="372" y1="406" x2="322" y2="444" stroke="#0f172a" strokeWidth="4" strokeLinecap="round" />
-          <line x1="572" y1="406" x2="634" y2="444" stroke="#0f172a" strokeWidth="4" strokeLinecap="round" />
+          {/* Top-left arrow */}
+          <path d="M 278 242 L 196 196" stroke="#0f172a" strokeWidth="4" strokeLinecap="round" />
+          <polyline points="200,210 192,194 210,194" fill="none" stroke="#0f172a" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" />
+          {/* Top-center arrow */}
+          <path d="M 412 224 L 412 170" stroke="#0f172a" strokeWidth="4" strokeLinecap="round" />
+          <polyline points="402,182 412,166 422,182" fill="none" stroke="#0f172a" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" />
+          {/* Top-right arrow */}
+          <path d="M 552 242 L 626 196" stroke="#0f172a" strokeWidth="4" strokeLinecap="round" />
+          <polyline points="612,194 630,194 622,210" fill="none" stroke="#0f172a" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" />
+          {/* Bottom-left arrow */}
+          <path d="M 358 412 L 326 452" stroke="#0f172a" strokeWidth="4" strokeLinecap="round" />
+          <polyline points="342,450 322,456 326,438" fill="none" stroke="#0f172a" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" />
+          {/* Bottom-right arrow */}
+          <path d="M 526 412 L 588 452" stroke="#0f172a" strokeWidth="4" strokeLinecap="round" />
+          <polyline points="582,438 592,454 572,454" fill="none" stroke="#0f172a" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
 
         {/* Central Highlighted Whiteboard Title */}
         <div
           style={{
             position: "absolute",
-            left: 274,
+            left: 214,
             top: 238,
             width: 396,
             display: "flex",
@@ -857,7 +866,7 @@ export const WhiteboardMindmap: React.FC<{
             <span
               style={{
                 fontFamily,
-                fontSize: fitSingleLineFontSize(headlineTop, fontFamily, 356, 36, 56, 900),
+                fontSize: fitSingleLineFontSize(headlineTop, fontFamily, 356, 36, 54, 900),
                 fontWeight: 900,
                 color: "#090b10",
                 lineHeight: 1.02,
@@ -871,7 +880,7 @@ export const WhiteboardMindmap: React.FC<{
             style={{
               marginTop: 4,
               fontFamily,
-              fontSize: fitSingleLineFontSize(headlineBottom, fontFamily, 356, 40, 62, 900),
+              fontSize: fitSingleLineFontSize(headlineBottom, fontFamily, 356, 40, 60, 900),
               fontWeight: 900,
               color: "#090b10",
               lineHeight: 1.02,
@@ -882,20 +891,20 @@ export const WhiteboardMindmap: React.FC<{
           </div>
         </div>
 
-        {/* 5 Radial Mind-Map Clusters — positioned cleanly clear of left host portrait */}
-        {renderNode(c0, { left: 106, top: 28 })}
-        {renderNode(c1, { left: 374, top: 24 })}
-        {renderNode(c2, { left: 644, top: 28 })}
-        {renderNode(c3, { left: 226, top: 454 })}
-        {renderNode(c4, { left: 604, top: 454 })}
+        {/* 5 Radial Mind-Map Clusters — 100% unobstructed inside the whiteboard! */}
+        {renderNode(c0, { left: 42, top: 26 })}
+        {renderNode(c1, { left: 306, top: 22 })}
+        {renderNode(c2, { left: 572, top: 26 })}
+        {renderNode(c3, { left: 264, top: 458 })}
+        {renderNode(c4, { left: 556, top: 458 })}
       </div>
 
-      {/* Host Portrait in Left Foreground Overlapping Whiteboard Edge */}
+      {/* Host Portrait cleanly framed on the left (NEVER covers whiteboard clusters!) */}
       <div
         data-layout-ignore="true"
         style={{
           position: "absolute",
-          left: -46,
+          left: -26,
           bottom: -10,
           height: subjH,
           display: "flex",
@@ -1079,7 +1088,8 @@ export const MonochromeBrandDrama: React.FC<{
             maxWidth: "100%",
             maxHeight: "100%",
             objectFit: "contain",
-            filter: invertLogoToWhite ? "brightness(0) invert(1)" : undefined,
+            // Safe monochrome polish: NEVER turn a 2-color icon into a solid white blob with brightness(0) invert(1)!
+            filter: invertLogoToWhite ? "grayscale(1) contrast(1.85) brightness(1.35)" : undefined,
           }}
         />
       </div>
@@ -1129,8 +1139,8 @@ export const DownfallArrowLogo: React.FC<{
   const fontFamily = loadVideoFont(font);
   const fullText = `${headlineLeft} ${headlineAccent}`.trim().toUpperCase();
   const titleSize = fitSingleLineFontSize(fullText, fontFamily, 1180, 66, 134, 900);
-  const safeScale = Math.max(0.75, Math.min(1.25, subjectScale));
-  const subjH = Math.round(690 * safeScale);
+  const safeScale = Math.max(0.75, Math.min(1.22, subjectScale));
+  const subjH = Math.round(645 * safeScale);
 
   return (
     <AbsoluteFill style={{ background: "#090a0d", overflow: "hidden", fontFamily }}>
@@ -1149,16 +1159,16 @@ export const DownfallArrowLogo: React.FC<{
         <AbsoluteFill
           data-layout-ignore="true"
           style={{
-            background: "linear-gradient(180deg, rgba(0,0,0,0.34) 0%, rgba(0,0,0,0.22) 55%, rgba(0,0,0,0.92) 100%)",
+            background: "linear-gradient(180deg, rgba(0,0,0,0.34) 0%, rgba(0,0,0,0.22) 52%, rgba(0,0,0,0.95) 100%)",
           }}
         />
       </AbsoluteFill>
 
-      {/* Left Large Founder Portrait (balanced B&W contrast — zero blown highlights) */}
+      {/* Left Large Founder Portrait (shifted cleanly left so arrow NEVER touches eye/face!) */}
       <div
         style={{
           position: "absolute",
-          left: -14,
+          left: -38,
           bottom: -10,
           height: subjH,
           display: "flex",
@@ -1184,22 +1194,22 @@ export const DownfallArrowLogo: React.FC<{
         style={{
           zIndex: 4,
           pointerEvents: "none",
-          background: `radial-gradient(circle at 76% 38%, ${accentColor}30 0%, transparent 34%)`,
+          background: `radial-gradient(circle at 78% 38%, ${accentColor}30 0%, transparent 34%)`,
         }}
       />
 
-      {/* Curved Red Studio Arrow Arching from Founder -> Logo */}
+      {/* Curved Red Studio Arrow Arching cleanly in the open gap from Founder -> Logo */}
       <StudioCurvedArrow
         direction="left-to-right"
         color={arrowColor}
         outlineColor="#ffffff"
-        width={255}
-        height={145}
+        width={225}
+        height={132}
         rotateDeg={-6}
         style={{
           position: "absolute",
-          left: 486,
-          top: 170,
+          left: 534,
+          top: 178,
           zIndex: 8,
         }}
       />
@@ -1208,10 +1218,10 @@ export const DownfallArrowLogo: React.FC<{
       <div
         style={{
           position: "absolute",
-          right: 76,
+          right: 52,
           top: 66,
-          width: 440,
-          height: 410,
+          width: 420,
+          height: 390,
           display: "flex",
           alignItems: "center",
           justifyContent: "center",
@@ -1312,10 +1322,10 @@ export const PodcastFaceoffBold: React.FC<{
   font = "Anton",
 }) => {
   const fontFamily = loadVideoFont(font);
-  const topSize = fitSingleLineFontSize(topLine.toUpperCase(), fontFamily, 420, 74, 152, 900);
-  const pillSize = fitSingleLineFontSize(highlightPill.toUpperCase(), fontFamily, 440, 62, 126, 900);
-  const safeL = Math.max(0.75, Math.min(1.28, leftScale));
-  const safeR = Math.max(0.75, Math.min(1.28, rightScale));
+  const topSize = fitSingleLineFontSize(topLine.toUpperCase(), fontFamily, 360, 68, 144, 900);
+  const pillSize = fitSingleLineFontSize(highlightPill.toUpperCase(), fontFamily, 380, 56, 114, 900);
+  const safeL = Math.max(0.75, Math.min(1.22, leftScale));
+  const safeR = Math.max(0.75, Math.min(1.22, rightScale));
 
   return (
     <AbsoluteFill style={{ background: "#030b1a", overflow: "hidden", fontFamily }}>
@@ -1334,7 +1344,7 @@ export const PodcastFaceoffBold: React.FC<{
         <AbsoluteFill
           data-layout-ignore="true"
           style={{
-            background: "radial-gradient(ellipse at 50% 44%, rgba(3,11,26,0.18) 0%, rgba(3,11,26,0.72) 100%)",
+            background: "radial-gradient(ellipse at 50% 44%, rgba(3,11,26,0.34) 0%, rgba(3,11,26,0.78) 100%)",
           }}
         />
       </AbsoluteFill>
@@ -1343,9 +1353,9 @@ export const PodcastFaceoffBold: React.FC<{
       <div
         style={{
           position: "absolute",
-          left: -42,
+          left: -64,
           bottom: -12,
-          height: Math.round(670 * safeL),
+          height: Math.round(645 * safeL),
           display: "flex",
           alignItems: "flex-end",
           zIndex: 5,
@@ -1367,9 +1377,9 @@ export const PodcastFaceoffBold: React.FC<{
       <div
         style={{
           position: "absolute",
-          right: -42,
+          right: -64,
           bottom: -12,
-          height: Math.round(670 * safeR),
+          height: Math.round(645 * safeR),
           display: "flex",
           alignItems: "flex-end",
           zIndex: 5,
@@ -1505,8 +1515,8 @@ export const OriginProductVintage: React.FC<{
 }) => {
   const fontFamily = loadVideoFont(font);
   const titleSize = fitSingleLineFontSize(headline.toUpperCase(), fontFamily, 1180, 48, 86, 900);
-  const safeScale = Math.max(0.75, Math.min(1.25, subjectScale));
-  const subjH = Math.round(690 * safeScale);
+  const safeScale = Math.max(0.75, Math.min(1.2, subjectScale));
+  const subjH = Math.round(625 * safeScale);
 
   return (
     <AbsoluteFill
@@ -1556,11 +1566,11 @@ export const OriginProductVintage: React.FC<{
         }}
       />
 
-      {/* Left Authentic Vintage B&W Cutout (balanced contrast so highlights never blow out) */}
+      {/* Left Authentic Vintage B&W Cutout (cleanly left so product card NEVER touches face!) */}
       <div
         style={{
           position: "absolute",
-          left: -18,
+          left: -38,
           bottom: -10,
           height: subjH,
           display: "flex",
@@ -1580,28 +1590,33 @@ export const OriginProductVintage: React.FC<{
         />
       </div>
 
-      {/* Right Iconic Tilted Product Photo */}
+      {/* Right Iconic Vintage Framed Product Photo (cream editorial mat + deep shadow, zero face overlap) */}
       <div
         style={{
           position: "absolute",
-          right: 34,
+          right: 44,
           top: 158,
-          width: 690,
-          height: 520,
+          width: 585,
+          height: 486,
+          padding: 14,
+          background: "#f3ead8",
+          borderRadius: 6,
           display: "flex",
           alignItems: "center",
           justifyContent: "center",
-          transform: "rotate(-4deg)",
+          transform: "rotate(-2.5deg)",
           zIndex: 6,
-          filter: "drop-shadow(0 26px 40px rgba(0,0,0,0.78))",
+          boxShadow: "0 28px 54px rgba(0,0,0,0.82), 0 4px 12px rgba(0,0,0,0.45)",
         }}
       >
         <Img
           src={productImage}
           style={{
-            maxWidth: "100%",
-            maxHeight: "100%",
-            objectFit: "contain",
+            width: "100%",
+            height: "100%",
+            objectFit: "cover",
+            display: "block",
+            filter: "contrast(1.08) saturate(1.06)",
           }}
         />
       </div>
@@ -1671,10 +1686,10 @@ export const DarkStudioPodcast: React.FC<{
   const middleLines = mainStat.split(/\n+/).filter(Boolean);
   const allWhite = [topLine, ...middleLines].filter(Boolean);
   const longest = allWhite.reduce((a, b) => (b.length > a.length ? b : a), "");
-  const whiteSize = fitSingleLineFontSize(longest, fontFamily, 390, 44, 68, 900);
-  const pillSize = fitSingleLineFontSize(highlightPill, fontFamily, 320, 48, 72, 900);
-  const safeL = Math.max(0.75, Math.min(1.25, leftScale));
-  const safeR = Math.max(0.75, Math.min(1.25, rightScale));
+  const whiteSize = fitSingleLineFontSize(longest, fontFamily, 290, 36, 58, 900);
+  const pillSize = fitSingleLineFontSize(highlightPill, fontFamily, 270, 44, 66, 900);
+  const safeL = Math.max(0.75, Math.min(1.2, leftScale));
+  const safeR = Math.max(0.75, Math.min(1.2, rightScale));
 
   return (
     <AbsoluteFill style={{ background: "#030408", overflow: "hidden", fontFamily }}>
@@ -1691,9 +1706,9 @@ export const DarkStudioPodcast: React.FC<{
       <div
         style={{
           position: "absolute",
-          left: -46,
+          left: -68,
           bottom: -10,
-          height: Math.round(690 * safeL),
+          height: Math.round(640 * safeL),
           display: "flex",
           alignItems: "flex-end",
           zIndex: 5,
@@ -1715,9 +1730,9 @@ export const DarkStudioPodcast: React.FC<{
       <div
         style={{
           position: "absolute",
-          right: -46,
+          right: -68,
           bottom: -10,
-          height: Math.round(675 * safeR),
+          height: Math.round(630 * safeR),
           display: "flex",
           alignItems: "flex-end",
           zIndex: 5,

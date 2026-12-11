@@ -250,7 +250,7 @@ export const DocumentaryPoster: React.FC<{
   headlineMain,
   accentColor = "#facc15",
   headlineColor = "#ffffff",
-  textBehindSubject = true,
+  textBehindSubject = false,
   subjectSide = "right",
   subjectScale = 1,
   backgroundBrightness = 1,
@@ -260,11 +260,26 @@ export const DocumentaryPoster: React.FC<{
 }) => {
   const isLeftText = subjectSide !== "left";
   const textAlign = subjectSide === "center" ? "center" : isLeftText ? "left" : "right";
-  const safeScale = Math.max(0.65, Math.min(1.85, subjectScale));
+  const safeScale = Math.max(0.7, Math.min(1.65, subjectScale));
+  const displayFont = loadVideoFont(font);
+  const cleanFont = loadVideoFont("Montserrat");
+  const pillTextColor = creatorContrastTextForBg(accentColor);
+
+  const cleanMain = (headlineMain || "").trim();
+  const mainFontSize =
+    subjectSide === "center"
+      ? cleanMain.length <= 12
+        ? 162
+        : 128
+      : cleanMain.length <= 10
+        ? 142
+        : cleanMain.length <= 18
+          ? 114
+          : 92;
 
   return (
-    <AbsoluteFill style={{ background: "#06080f", overflow: "hidden" }}>
-      {/* Background real photo */}
+    <AbsoluteFill style={{ background: "#05070e", overflow: "hidden" }}>
+      {/* 1. Background real photo with rich editorial depth */}
       <AbsoluteFill>
         <Img
           src={backgroundImage}
@@ -272,153 +287,206 @@ export const DocumentaryPoster: React.FC<{
             width: "100%",
             height: "100%",
             objectFit: "cover",
-            filter: `${backgroundBlur > 0 ? `blur(${backgroundBlur}px) ` : ""}contrast(1.14) saturate(1.08) brightness(${backgroundBrightness})`,
+            filter: `${backgroundBlur > 0 ? `blur(${backgroundBlur}px) ` : "blur(1.5px) "}contrast(1.16) saturate(1.06) brightness(${(0.72 * backgroundBrightness).toFixed(2)})`,
+            transform: "scale(1.04)",
           }}
         />
+        {/* Asymmetric cinematic scrim: crisp contrast on text half, atmospheric open depth on subject half */}
         <AbsoluteFill
+          data-layout-ignore="true"
           style={{
             background:
               subjectSide === "center"
-                ? "linear-gradient(180deg, rgba(4,7,15,0.72) 0%, rgba(4,7,15,0.32) 48%, rgba(4,7,15,0.86) 100%)"
+                ? "linear-gradient(180deg, rgba(4,7,14,0.82) 0%, rgba(4,7,14,0.28) 46%, rgba(4,7,14,0.92) 100%)"
                 : isLeftText
-                  ? "linear-gradient(90deg, rgba(4,7,15,0.92) 0%, rgba(4,7,15,0.68) 46%, rgba(4,7,15,0.18) 100%)"
-                  : "linear-gradient(270deg, rgba(4,7,15,0.92) 0%, rgba(4,7,15,0.68) 46%, rgba(4,7,15,0.18) 100%)",
+                  ? "linear-gradient(96deg, rgba(4,7,14,0.95) 0%, rgba(4,7,14,0.82) 40%, rgba(4,7,14,0.26) 68%, rgba(4,7,14,0.52) 100%)"
+                  : "linear-gradient(264deg, rgba(4,7,14,0.95) 0%, rgba(4,7,14,0.82) 40%, rgba(4,7,14,0.26) 68%, rgba(4,7,14,0.52) 100%)",
           }}
         />
       </AbsoluteFill>
 
-      {/* Atmospheric spotlight behind subject */}
+      {/* 2. Atmospheric studio rim-light behind subject */}
       <AbsoluteFill
+        data-layout-ignore="true"
         style={{
-          background: `radial-gradient(circle at ${subjectSide === "center" ? "50% 58%" : subjectSide === "left" ? "26% 54%" : "74% 54%"}, ${accentColor}48 0%, transparent 52%)`,
+          background: `radial-gradient(ellipse 40% 60% at ${subjectSide === "center" ? "50% 56%" : subjectSide === "left" ? "26% 50%" : "74% 50%"}, ${accentColor}48 0%, ${accentColor}12 44%, transparent 72%)`,
           pointerEvents: "none",
         }}
       />
 
-      {/* Depth Layer A: Huge headline BEHIND subject when textBehindSubject=true */}
-      {textBehindSubject && (
-        <AbsoluteFill
-          style={{
-            padding: "56px 64px",
-            display: "flex",
-            flexDirection: "column",
-            justifyContent: subjectSide === "center" ? "flex-start" : "center",
-            alignItems: subjectSide === "center" ? "center" : isLeftText ? "flex-start" : "flex-end",
-            zIndex: 2,
-          }}
-        >
-          {headlineTop && (
-            <ImpactText
-              font={font}
-              size={70}
-              color={accentColor}
-              strokeWidth={7}
-              align={textAlign}
-              style={{ marginBottom: 6 }}
-            >
-              {headlineTop}
-            </ImpactText>
-          )}
-          <ImpactText
-            font={font}
-            size={subjectSide === "center" ? 164 : subjectImage ? 122 : 138}
-            color={headlineColor}
-            strokeWidth={11}
-            align={textAlign}
-            lineHeight={0.9}
-            style={{ maxWidth: subjectSide === "center" ? "96%" : subjectImage ? "50%" : "64%" }}
-          >
-            {headlineMain}
-          </ImpactText>
-        </AbsoluteFill>
-      )}
-
-      {/* Subject Cutout in Foreground (real scale support!) */}
+      {/* 3. Subject Cutout in Foreground — photographic studio integration (no harsh sticker halo) */}
       {subjectImage && (
         <div
           style={{
             position: "absolute",
-            bottom: -12,
-            left: subjectSide === "left" ? 16 : subjectSide === "center" ? "50%" : undefined,
+            bottom: -6,
+            left: subjectSide === "left" ? 12 : subjectSide === "center" ? "50%" : undefined,
             right: subjectSide === "right" ? 12 : undefined,
             transform: `${subjectSide === "center" ? "translateX(-50%) " : ""}scale(${safeScale})`,
             transformOrigin: "bottom center",
-            height: subjectSide === "center" ? "84%" : "94%",
-            width: subjectSide === "center" ? "64%" : "54%",
+            height: subjectSide === "center" ? "86%" : "96%",
+            width: subjectSide === "center" ? "64%" : "55%",
             display: "flex",
             alignItems: "flex-end",
             justifyContent: "center",
             zIndex: 4,
+            pointerEvents: "none",
           }}
         >
-          <CutoutSubject
+          <Img
             src={subjectImage}
-            outlineColor="transparent"
-            outlineSize={0}
-            rimGlowColor={`${accentColor}99`}
-            rimGlowBlur={36}
-            style={{ maxHeight: "100%", maxWidth: "100%" }}
+            style={{
+              maxHeight: "100%",
+              maxWidth: "100%",
+              objectFit: "contain",
+              objectPosition: "center bottom",
+              display: "block",
+              filter: `contrast(1.08) saturate(1.02) brightness(0.95) drop-shadow(${isLeftText ? "-16px" : "16px"} 22px 36px rgba(0,0,0,0.85)) drop-shadow(0 0 24px ${accentColor}3a)`,
+            }}
           />
         </div>
       )}
 
-      {/* Foreground Text if NOT behind subject */}
-      {!textBehindSubject && (
-        <AbsoluteFill
-          style={{
-            padding: "54px 64px",
-            display: "flex",
-            flexDirection: "column",
-            justifyContent: "center",
-            alignItems: isLeftText ? "flex-start" : "flex-end",
-            gap: 14,
-            zIndex: 6,
-          }}
-        >
-          {tagText && <AccentBadge text={tagText} bg={accentColor} color="#090d16" fontSize={26} tiltDeg={-1.5} />}
-          {headlineTop && (
-            <ImpactText font={font} size={66} color={accentColor} strokeWidth={7} align={textAlign}>
-              {headlineTop}
-            </ImpactText>
-          )}
-          <ImpactText
-            font={font}
-            size={128}
-            color={headlineColor}
-            strokeWidth={10}
-            align={textAlign}
-            lineHeight={0.92}
-            style={{ maxWidth: "60%" }}
-          >
-            {headlineMain}
-          </ImpactText>
-        </AbsoluteFill>
-      )}
+      {/* 4. Bottom cinematic floor vignette so torso grounds naturally */}
+      <AbsoluteFill
+        data-layout-ignore="true"
+        style={{
+          background:
+            "linear-gradient(180deg, rgba(4,7,14,0.42) 0%, transparent 24%, transparent 70%, rgba(4,7,14,0.88) 100%)",
+          zIndex: 5,
+          pointerEvents: "none",
+        }}
+      />
 
-      {/* Optional Brand Logo (top corner, never bottom-right!) */}
-      {logoImage && (
+      {/* 5. Sculptural Documentary Typography Block (Netflix / MagnatesMedia / Dieck Docs grade) */}
+      <div
+        style={{
+          position: "absolute",
+          top: 0,
+          bottom: 0,
+          left: subjectSide === "center" ? 0 : isLeftText ? 0 : undefined,
+          right: subjectSide === "center" ? 0 : !isLeftText ? 0 : undefined,
+          width: subjectSide === "center" ? "100%" : "56%",
+          padding: "56px 60px",
+          display: "flex",
+          flexDirection: "column",
+          justifyContent: subjectSide === "center" ? "flex-start" : "center",
+          alignItems: subjectSide === "center" ? "center" : isLeftText ? "flex-start" : "flex-end",
+          gap: 14,
+          zIndex: textBehindSubject && subjectSide === "center" ? 2 : 7,
+        }}
+      >
+        {logoImage && (
+          <div
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              justifyContent: "center",
+              padding: "10px 16px",
+              borderRadius: 16,
+              background: "rgba(10,16,28,0.72)",
+              border: `1.5px solid rgba(255,255,255,0.18)`,
+              boxShadow: `0 12px 28px rgba(0,0,0,0.55), 0 0 22px ${accentColor}28`,
+              marginBottom: 4,
+            }}
+          >
+            <Img src={logoImage} style={{ height: 52, maxWidth: 180, objectFit: "contain", display: "block" }} />
+          </div>
+        )}
+
+        {headlineTop && (
+          <div
+            style={{
+              fontFamily: cleanFont,
+              fontSize: 34,
+              fontWeight: 900,
+              letterSpacing: "0.18em",
+              textTransform: "uppercase",
+              color: accentColor,
+              textAlign,
+              textShadow: "0 4px 16px rgba(0,0,0,0.9)",
+              lineHeight: 1.05,
+            }}
+          >
+            {headlineTop}
+          </div>
+        )}
+
         <div
           style={{
-            position: "absolute",
-            top: 34,
-            left: isLeftText ? 54 : undefined,
-            right: !isLeftText ? 54 : undefined,
-            zIndex: 8,
-            filter: "drop-shadow(0 8px 20px rgba(0,0,0,0.75))",
+            filter: "drop-shadow(0 6px 0 rgba(0,0,0,0.82)) drop-shadow(0 18px 36px rgba(0,0,0,0.88))",
+            maxWidth: "100%",
           }}
         >
-          <Img src={logoImage} style={{ height: 74, maxWidth: 260, objectFit: "contain" }} />
+          <div
+            style={{
+              fontFamily: displayFont,
+              fontSize: mainFontSize,
+              fontWeight: 900,
+              lineHeight: 0.89,
+              letterSpacing: "-0.015em",
+              textTransform: "uppercase",
+              textAlign,
+              background:
+                headlineColor === "#ffffff"
+                  ? "linear-gradient(180deg, #ffffff 0%, #ffffff 58%, #d6e1ef 100%)"
+                  : undefined,
+              color: headlineColor === "#ffffff" ? undefined : headlineColor,
+              WebkitBackgroundClip: headlineColor === "#ffffff" ? "text" : undefined,
+              WebkitTextFillColor: headlineColor === "#ffffff" ? "transparent" : undefined,
+              wordBreak: "break-word",
+            }}
+          >
+            {cleanMain}
+          </div>
         </div>
-      )}
 
-      {textBehindSubject && tagText && (
-        <div style={{ position: "absolute", bottom: 44, left: 56, zIndex: 8 }}>
-          <AccentBadge text={tagText} bg={accentColor} color="#090d16" fontSize={28} tiltDeg={-2} />
+        {/* Sleek accent divider + integrated documentary tag pill */}
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 14,
+            marginTop: 6,
+            flexDirection: isLeftText || subjectSide === "center" ? "row" : "row-reverse",
+          }}
+        >
+          {tagText ? (
+            <div
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 10,
+                padding: "10px 24px",
+                borderRadius: 10,
+                background: accentColor,
+                color: pillTextColor,
+                fontFamily: cleanFont,
+                fontSize: 28,
+                fontWeight: 900,
+                letterSpacing: "0.06em",
+                textTransform: "uppercase",
+                boxShadow: `0 14px 32px rgba(0,0,0,0.68), 0 0 26px ${accentColor}44`,
+              }}
+            >
+              {tagText}
+            </div>
+          ) : (
+            <div
+              style={{
+                width: 148,
+                height: 8,
+                borderRadius: 999,
+                background: accentColor,
+                boxShadow: `0 0 22px ${accentColor}88`,
+              }}
+            />
+          )}
         </div>
-      )}
+      </div>
 
-      <LightLeakOverlay color={`${accentColor}38`} position={isLeftText ? "top-right" : "top-left"} />
-      <FilmGrainOverlay opacity={0.09} />
+      <LightLeakOverlay color={`${accentColor}38`} position={isLeftText ? "top-right" : "top-left"} opacity={0.72} />
+      <FilmGrainOverlay opacity={0.075} />
     </AbsoluteFill>
   );
 };
@@ -865,52 +933,88 @@ export const EditorialCollage: React.FC<{
   font = "Anton",
 }) => {
   const isLight = paperVariant === "kraft" || paperVariant === "vintage_paper";
+  const displayFont = loadVideoFont(font);
+  const pillText = creatorContrastTextForBg(accentColor);
   return (
     <AbsoluteFill style={{ overflow: "hidden" }}>
       <PaperTextureOverlay variant={paperVariant} />
 
-      {/* Dashed investigative connector string */}
-      <svg
-        width="1280"
-        height="720"
-        viewBox="0 0 1280 720"
-        style={{ position: "absolute", inset: 0, pointerEvents: "none", zIndex: 2 }}
-      >
-        <path
-          d="M 380 260 Q 640 120 920 310"
-          fill="none"
-          stroke={accentColor}
-          strokeWidth="6"
-          strokeDasharray="16 14"
-          strokeLinecap="round"
-        />
-      </svg>
+      {/* Warm investigative desk spotlight vignette */}
+      <AbsoluteFill
+        data-layout-ignore="true"
+        style={{
+          background: isLight
+            ? "radial-gradient(ellipse at 50% 45%, transparent 45%, rgba(60,40,15,0.28) 100%)"
+            : "radial-gradient(ellipse at 58% 44%, rgba(255,255,255,0.05) 0%, transparent 52%, rgba(2,4,10,0.72) 100%)",
+          pointerEvents: "none",
+        }}
+      />
 
-      {/* Photo A (primary evidence) */}
-      <div style={{ position: "absolute", top: 56, right: photoB ? 310 : 68, zIndex: 4 }}>
-        <TornPaperPhoto src={photoA} width={photoB ? 360 : 470} height={photoB ? 390 : 460} rotateDeg={-3} caption={captionA} pinColor={accentColor} />
+      {/* Realistic investigative yarn/string connecting pin A -> pin B */}
+      {photoB && (
+        <svg
+          data-layout-ignore="true"
+          width="1280"
+          height="720"
+          viewBox="0 0 1280 720"
+          style={{ position: "absolute", inset: 0, pointerEvents: "none", zIndex: 6 }}
+        >
+          <path
+            d="M 736 44 Q 905 90 1058 370"
+            fill="none"
+            stroke={accentColor}
+            strokeWidth="4.5"
+            strokeDasharray="12 10"
+            strokeLinecap="round"
+            style={{ filter: "drop-shadow(0 4px 8px rgba(0,0,0,0.65))" }}
+          />
+        </svg>
+      )}
+
+      {/* Photo A (primary evidence — cleanly separated so captionA is NEVER clipped by Photo B!) */}
+      <div style={{ position: "absolute", top: 44, left: photoB ? 565 : 680, zIndex: 4 }}>
+        <TornPaperPhoto
+          src={photoA}
+          width={photoB ? 344 : 470}
+          height={photoB ? 356 : 460}
+          rotateDeg={-3}
+          caption={captionA}
+          pinColor={accentColor}
+        />
         {circleOnPhotoA && (
           <AnnotationCircle
             color={accentColor}
-            width={165}
-            height={165}
-            strokeWidth={10}
-            style={{ position: "absolute", top: 68, left: 95, zIndex: 8 }}
+            width={154}
+            height={154}
+            strokeWidth={8}
+            style={{ position: "absolute", top: 64, left: 90, zIndex: 8, filter: "drop-shadow(0 4px 10px rgba(0,0,0,0.65))" }}
           />
         )}
       </div>
 
-      {/* Photo B (secondary evidence) */}
+      {/* Photo B (secondary evidence — positioned bottom-right with zero overlap on captionA) */}
       {photoB && (
-        <div style={{ position: "absolute", bottom: 72, right: 44, zIndex: 5 }}>
-          <TornPaperPhoto src={photoB} width={320} height={330} rotateDeg={4.5} caption={captionB} pinColor="#facc15" />
+        <div style={{ position: "absolute", bottom: 32, right: 36, zIndex: 5 }}>
+          <TornPaperPhoto
+            src={photoB}
+            width={326}
+            height={316}
+            rotateDeg={3.5}
+            caption={captionB}
+            pinColor="#facc15"
+          />
         </div>
       )}
 
-      {/* Editorial Headline on Left */}
-      <AbsoluteFill
+      {/* Editorial Headline on Left (clean studio typography — zero thick Paint stroke) */}
+      <div
         style={{
-          padding: "64px 58px",
+          position: "absolute",
+          top: 0,
+          bottom: 0,
+          left: 0,
+          width: "44%",
+          padding: "56px 40px 56px 56px",
           display: "flex",
           flexDirection: "column",
           justifyContent: "center",
@@ -919,29 +1023,44 @@ export const EditorialCollage: React.FC<{
           zIndex: 7,
         }}
       >
-        <ImpactText
-          font={font}
-          size={112}
-          color={isLight ? "#0f172a" : "#ffffff"}
-          strokeColor={isLight ? "#f8fafc" : "#05070e"}
-          strokeWidth={isLight ? 4 : 10}
-          lineHeight={0.94}
-          style={{ maxWidth: "52%" }}
+        <div
+          style={{
+            fontFamily: displayFont,
+            fontSize: headline.length <= 16 ? 114 : 96,
+            fontWeight: 900,
+            lineHeight: 0.91,
+            letterSpacing: "-0.015em",
+            textTransform: "uppercase",
+            color: isLight ? "#0f172a" : "#ffffff",
+            textShadow: isLight
+              ? "0 3px 0 rgba(255,255,255,0.6)"
+              : "0 6px 0 rgba(0,0,0,0.78), 0 16px 32px rgba(0,0,0,0.82)",
+            maxWidth: "100%",
+          }}
         >
           {headline}
-        </ImpactText>
+        </div>
         {highlightWord && (
-          <HighlighterText
-            highlightColor={accentColor}
-            textColor="#ffffff"
-            font={font}
-            size={84}
-            tiltDeg={-2}
+          <div
+            style={{
+              display: "inline-block",
+              padding: "8px 24px 10px 24px",
+              background: accentColor,
+              color: pillText,
+              fontFamily: displayFont,
+              fontSize: 82,
+              fontWeight: 900,
+              lineHeight: 1,
+              textTransform: "uppercase",
+              transform: "rotate(-1.8deg)",
+              borderRadius: 8,
+              boxShadow: `0 14px 30px rgba(0,0,0,0.58), 0 0 24px ${accentColor}38`,
+            }}
           >
             {highlightWord}
-          </HighlighterText>
+          </div>
         )}
-      </AbsoluteFill>
+      </div>
     </AbsoluteFill>
   );
 };
@@ -970,92 +1089,136 @@ export const SplitCompare: React.FC<{
   rightColor = "#22c55e",
   diagonal = true,
   font = "Anton",
-}) => (
-  <AbsoluteFill style={{ background: "#05070d", overflow: "hidden" }}>
-    {/* Left side (desaturated / cold drama) */}
-    <AbsoluteFill
-      style={{
-        clipPath: diagonal ? "polygon(0 0, 55% 0, 45% 100%, 0 100%)" : "polygon(0 0, 50% 0, 50% 100%, 0 100%)",
-      }}
-    >
-      <Img
-        src={leftImage}
-        style={{ width: "100%", height: "100%", objectFit: "cover", filter: "saturate(0.35) contrast(1.18) brightness(0.76)" }}
-      />
-      <AbsoluteFill style={{ background: `linear-gradient(180deg, rgba(0,0,0,0.2) 0%, ${leftColor}45 100%)` }} />
-    </AbsoluteFill>
+}) => {
+  const displayFont = loadVideoFont(font);
+  const leftTextColor = creatorContrastTextForBg(leftColor);
+  const rightTextColor = creatorContrastTextForBg(rightColor);
+  return (
+    <AbsoluteFill style={{ background: "#05070d", overflow: "hidden" }}>
+      {/* Left side (desaturated / cold drama) */}
+      <AbsoluteFill
+        style={{
+          clipPath: diagonal ? "polygon(0 0, 55% 0, 45% 100%, 0 100%)" : "polygon(0 0, 50% 0, 50% 100%, 0 100%)",
+        }}
+      >
+        <Img
+          src={leftImage}
+          style={{ width: "100%", height: "100%", objectFit: "cover", filter: "saturate(0.32) contrast(1.16) brightness(0.74)" }}
+        />
+        <AbsoluteFill style={{ background: `linear-gradient(180deg, rgba(0,0,0,0.42) 0%, transparent 32%, ${leftColor}48 100%)` }} />
+      </AbsoluteFill>
 
-    {/* Right side (vibrant / crisp) */}
-    <AbsoluteFill
-      style={{
-        clipPath: diagonal ? "polygon(55% 0, 100% 0, 100% 100%, 45% 100%)" : "polygon(50% 0, 100% 0, 100% 100%, 50% 100%)",
-      }}
-    >
-      <Img
-        src={rightImage}
-        style={{ width: "100%", height: "100%", objectFit: "cover", filter: "saturate(1.22) contrast(1.14) brightness(0.96)" }}
-      />
-      <AbsoluteFill style={{ background: `linear-gradient(180deg, rgba(0,0,0,0.12) 0%, ${rightColor}38 100%)` }} />
-    </AbsoluteFill>
+      {/* Right side (vibrant / crisp) */}
+      <AbsoluteFill
+        style={{
+          clipPath: diagonal ? "polygon(55% 0, 100% 0, 100% 100%, 45% 100%)" : "polygon(50% 0, 100% 0, 100% 100%, 50% 100%)",
+        }}
+      >
+        <Img
+          src={rightImage}
+          style={{ width: "100%", height: "100%", objectFit: "cover", filter: "saturate(1.2) contrast(1.14) brightness(0.95)" }}
+        />
+        <AbsoluteFill style={{ background: `linear-gradient(180deg, rgba(0,0,0,0.34) 0%, transparent 32%, ${rightColor}38 100%)` }} />
+      </AbsoluteFill>
 
-    {/* Crisp bright divider line */}
-    <svg width="1280" height="720" viewBox="0 0 1280 720" style={{ position: "absolute", inset: 0, zIndex: 4 }}>
-      <line
-        x1={diagonal ? 704 : 640}
-        y1={0}
-        x2={diagonal ? 576 : 640}
-        y2={720}
-        stroke="#ffffff"
-        strokeWidth="12"
-        style={{ filter: "drop-shadow(0 0 18px rgba(0,0,0,0.9))" }}
-      />
-    </svg>
+      {/* Crisp bright divider line with dramatic glow */}
+      <svg data-layout-ignore="true" width="1280" height="720" viewBox="0 0 1280 720" style={{ position: "absolute", inset: 0, zIndex: 4 }}>
+        <line
+          x1={diagonal ? 704 : 640}
+          y1={0}
+          x2={diagonal ? 576 : 640}
+          y2={720}
+          stroke="#ffffff"
+          strokeWidth="10"
+          style={{ filter: "drop-shadow(0 0 18px rgba(0,0,0,0.95))" }}
+        />
+      </svg>
 
-    {/* Center VS / Arrow Pill */}
-    {centerBadge && (
+      {/* Center VS Medallion */}
+      {centerBadge && (
+        <div
+          style={{
+            position: "absolute",
+            top: "50%",
+            left: "50%",
+            transform: "translate(-50%, -50%)",
+            width: 118,
+            height: 118,
+            borderRadius: 999,
+            background: "radial-gradient(circle at 35% 30%, #1e293b 0%, #060913 100%)",
+            border: "6px solid #ffffff",
+            color: "#facc15",
+            fontFamily: displayFont,
+            fontSize: 54,
+            fontWeight: 900,
+            letterSpacing: "0.02em",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            boxShadow: "0 20px 44px rgba(0,0,0,0.9), 0 0 28px rgba(250,204,21,0.35)",
+            zIndex: 6,
+          }}
+        >
+          {centerBadge}
+        </div>
+      )}
+
+      {/* Left Label (sleek crisp pill) */}
       <div
         style={{
           position: "absolute",
-          top: "50%",
-          left: "50%",
-          transform: "translate(-50%, -50%)",
-          width: 112,
-          height: 112,
-          borderRadius: 999,
-          background: "#090d16",
-          border: "7px solid #ffffff",
-          color: "#facc15",
-          fontFamily: loadVideoFont(font),
-          fontSize: 52,
+          top: 38,
+          left: 42,
+          zIndex: 7,
+          padding: "10px 26px",
+          borderRadius: 12,
+          background: leftColor,
+          border: "2.5px solid rgba(255,255,255,0.82)",
+          color: leftTextColor,
+          fontFamily: displayFont,
+          fontSize: 42,
           fontWeight: 900,
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          boxShadow: "0 18px 40px rgba(0,0,0,0.85)",
-          zIndex: 6,
+          letterSpacing: "0.03em",
+          textTransform: "uppercase",
+          lineHeight: 1,
+          boxShadow: "0 14px 32px rgba(0,0,0,0.65)",
         }}
       >
-        {centerBadge}
+        {leftLabel}
       </div>
-    )}
 
-    {/* Left Label (top-left to avoid bottom-right YouTube timer) */}
-    <div style={{ position: "absolute", top: 44, left: 44, zIndex: 7 }}>
-      <AccentBadge text={leftLabel} bg={leftColor} color="#ffffff" fontSize={36} tiltDeg={-2} />
-    </div>
+      {/* Right Label (sleek crisp pill) */}
+      <div
+        style={{
+          position: "absolute",
+          top: 38,
+          right: 42,
+          zIndex: 7,
+          padding: "10px 26px",
+          borderRadius: 12,
+          background: rightColor,
+          border: "2.5px solid rgba(255,255,255,0.82)",
+          color: rightTextColor,
+          fontFamily: displayFont,
+          fontSize: 42,
+          fontWeight: 900,
+          letterSpacing: "0.03em",
+          textTransform: "uppercase",
+          lineHeight: 1,
+          boxShadow: "0 14px 32px rgba(0,0,0,0.65)",
+        }}
+      >
+        {rightLabel}
+      </div>
 
-    {/* Right Label (top-right) */}
-    <div style={{ position: "absolute", top: 44, right: 44, zIndex: 7 }}>
-      <AccentBadge text={rightLabel} bg={rightColor} color="#052e16" fontSize={36} tiltDeg={2} />
-    </div>
-
-    <FilmGrainOverlay opacity={0.07} />
-  </AbsoluteFill>
-);
+      <FilmGrainOverlay opacity={0.06} />
+    </AbsoluteFill>
+  );
+};
 
 /**
- * ARQUETIPO 5: BrutalStat (Cifra Gigante / Finanzas / Negocios / Shock)
- * Foto oscura real de fondo + número protagonista masivo + curva dramática SVG de subida o caída.
+ * ARQUETIPO 5: BrutalStat (Cifra Gigante / Finanzas / Negocios / Shock — estilo Dineronauta / MagnatesMedia)
+ * Foto oscura real + scrim editorial + número escultórico masivo + curva suave de área financiera con punto luminoso + protagonista integrado sin halo neón.
  */
 export const BrutalStat: React.FC<{
   backgroundImage?: string;
@@ -1077,117 +1240,239 @@ export const BrutalStat: React.FC<{
   subjectScale = 1,
   backgroundBrightness = 1,
   font = "Anton",
-}) => (
-  <AbsoluteFill style={{ background: "#060913", overflow: "hidden" }}>
-    {backgroundImage && (
-      <AbsoluteFill>
-        <Img
-          src={backgroundImage}
-          style={{ width: "100%", height: "100%", objectFit: "cover", filter: `blur(4px) brightness(${(0.45 * backgroundBrightness).toFixed(2)}) contrast(1.2)`, transform: "scale(1.06)" }}
-        />
-      </AbsoluteFill>
-    )}
+}) => {
+  const displayFont = loadVideoFont(font);
+  const cleanFont = loadVideoFont("Montserrat");
+  const pillText = creatorContrastTextForBg(accentColor);
+  const statLen = (statText || "").trim().length;
+  const statSize = subjectImage
+    ? statLen <= 4
+      ? 210
+      : statLen <= 7
+        ? 166
+        : 132
+    : statLen <= 5
+      ? 248
+      : 184;
 
-    {/* Dramatic glowing SVG trend curve behind the big number */}
-    <svg width="1280" height="720" viewBox="0 0 1280 720" style={{ position: "absolute", inset: 0, zIndex: 2 }}>
-      <defs>
-        <linearGradient id="statCurveFill" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor={accentColor} stopOpacity="0.38" />
-          <stop offset="100%" stopColor={accentColor} stopOpacity="0" />
-        </linearGradient>
-      </defs>
-      {trend === "up" ? (
-        <>
-          <path d="M 0 620 L 280 540 L 520 480 L 760 280 L 1040 140 L 1280 60 L 1280 720 L 0 720 Z" fill="url(#statCurveFill)" />
-          <path
-            d="M 0 620 L 280 540 L 520 480 L 760 280 L 1040 140 L 1280 60"
-            fill="none"
-            stroke={accentColor}
-            strokeWidth="14"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            style={{ filter: `drop-shadow(0 0 22px ${accentColor})` }}
+  return (
+    <AbsoluteFill style={{ background: "#050811", overflow: "hidden" }}>
+      {backgroundImage && (
+        <AbsoluteFill>
+          <Img
+            src={backgroundImage}
+            style={{
+              width: "100%",
+              height: "100%",
+              objectFit: "cover",
+              filter: `blur(3px) saturate(0.65) brightness(${(0.40 * backgroundBrightness).toFixed(2)}) contrast(1.22)`,
+              transform: "scale(1.06)",
+            }}
           />
-        </>
-      ) : (
-        <>
-          <path d="M 0 120 L 320 180 L 560 240 L 820 480 L 1060 590 L 1280 660 L 1280 720 L 0 720 Z" fill="url(#statCurveFill)" />
-          <path
-            d="M 0 120 L 320 180 L 560 240 L 820 480 L 1060 590 L 1280 660"
-            fill="none"
-            stroke={accentColor}
-            strokeWidth="14"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            style={{ filter: `drop-shadow(0 0 22px ${accentColor})` }}
-          />
-        </>
+        </AbsoluteFill>
       )}
-    </svg>
 
-    {/* Huge Stat + Short Headline */}
-    <AbsoluteFill
-      style={{
-        padding: "56px 68px",
-        display: "flex",
-        flexDirection: "column",
-        justifyContent: "center",
-        alignItems: subjectImage ? "flex-start" : "center",
-        gap: 10,
-        zIndex: 5,
-      }}
-    >
-      <ImpactText
-        font={font}
-        size={subjectImage ? 210 : 250}
-        color={accentColor}
-        strokeColor="#04060c"
-        strokeWidth={14}
-        lineHeight={0.86}
-        align={subjectImage ? "left" : "center"}
-      >
-        {statText}
-      </ImpactText>
-      <ImpactText
-        font={font}
-        size={subjectImage ? 92 : 108}
-        color="#ffffff"
-        strokeWidth={10}
-        lineHeight={0.95}
-        align={subjectImage ? "left" : "center"}
-        style={{ maxWidth: subjectImage ? "58%" : "88%" }}
-      >
-        {headline}
-      </ImpactText>
-    </AbsoluteFill>
+      {/* Editorial dark scrim so big stat & headline pop effortlessly */}
+      <AbsoluteFill
+        data-layout-ignore="true"
+        style={{
+          background: subjectImage
+            ? "linear-gradient(96deg, rgba(4,7,14,0.95) 0%, rgba(4,7,14,0.82) 44%, rgba(4,7,14,0.34) 72%, rgba(4,7,14,0.58) 100%)"
+            : "radial-gradient(circle at 50% 45%, rgba(4,7,14,0.38) 0%, rgba(4,7,14,0.88) 100%)",
+          pointerEvents: "none",
+        }}
+      />
 
-    {subjectImage && (
+      {/* Subtle financial grid lines */}
+      <AbsoluteFill
+        data-layout-ignore="true"
+        style={{
+          backgroundImage:
+            "linear-gradient(rgba(255,255,255,0.045) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.045) 1px, transparent 1px)",
+          backgroundSize: "64px 64px",
+          pointerEvents: "none",
+        }}
+      />
+
+      {/* Smooth modern financial area curve in background (never cutting across text!) */}
+      <svg data-layout-ignore="true" width="1280" height="720" viewBox="0 0 1280 720" style={{ position: "absolute", inset: 0, zIndex: 2 }}>
+        <defs>
+          <linearGradient id="statCurveFillPro" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={accentColor} stopOpacity="0.34" />
+            <stop offset="100%" stopColor={accentColor} stopOpacity="0" />
+          </linearGradient>
+        </defs>
+        {trend === "up" ? (
+          <>
+            <path d="M 0 650 C 260 630, 440 580, 680 430 C 890 300, 1080 170, 1260 95 L 1280 720 L 0 720 Z" fill="url(#statCurveFillPro)" />
+            <path
+              d="M 0 650 C 260 630, 440 580, 680 430 C 890 300, 1080 170, 1260 95"
+              fill="none"
+              stroke={accentColor}
+              strokeWidth="9"
+              strokeLinecap="round"
+              style={{ filter: `drop-shadow(0 0 16px ${accentColor})` }}
+            />
+            <circle cx="1220" cy="112" r="14" fill="#ffffff" stroke={accentColor} strokeWidth="7" style={{ filter: `drop-shadow(0 0 16px ${accentColor})` }} />
+          </>
+        ) : (
+          <>
+            <path d="M 0 130 C 260 155, 480 230, 720 390 C 920 520, 1080 600, 1260 655 L 1280 720 L 0 720 Z" fill="url(#statCurveFillPro)" />
+            <path
+              d="M 0 130 C 260 155, 480 230, 720 390 C 920 520, 1080 600, 1260 655"
+              fill="none"
+              stroke={accentColor}
+              strokeWidth="9"
+              strokeLinecap="round"
+              style={{ filter: `drop-shadow(0 0 16px ${accentColor})` }}
+            />
+            <circle cx="1220" cy="642" r="14" fill="#ffffff" stroke={accentColor} strokeWidth="7" style={{ filter: `drop-shadow(0 0 16px ${accentColor})` }} />
+          </>
+        )}
+      </svg>
+
+      {/* Subtle brand studio backlight behind subject */}
+      {subjectImage && (
+        <AbsoluteFill
+          data-layout-ignore="true"
+          style={{
+            background: `radial-gradient(ellipse 38% 58% at 76% 52%, ${accentColor}3c 0%, transparent 68%)`,
+            zIndex: 3,
+            pointerEvents: "none",
+          }}
+        />
+      )}
+
+      {/* Subject Cutout (photographic integration — zero neon green sticker aura!) */}
+      {subjectImage && (
+        <div
+          style={{
+            position: "absolute",
+            bottom: -6,
+            right: 12,
+            height: "95%",
+            width: "50%",
+            transform: `scale(${Math.max(0.7, Math.min(1.65, subjectScale))})`,
+            transformOrigin: "bottom center",
+            display: "flex",
+            alignItems: "flex-end",
+            justifyContent: "center",
+            zIndex: 4,
+            pointerEvents: "none",
+          }}
+        >
+          <Img
+            src={subjectImage}
+            style={{
+              maxHeight: "100%",
+              maxWidth: "100%",
+              objectFit: "contain",
+              objectPosition: "center bottom",
+              display: "block",
+              filter: `contrast(1.07) saturate(1.03) brightness(0.95) drop-shadow(-16px 22px 34px rgba(0,0,0,0.85)) drop-shadow(0 0 22px ${accentColor}34)`,
+            }}
+          />
+        </div>
+      )}
+
+      {/* Bottom floor vignette */}
+      <AbsoluteFill
+        data-layout-ignore="true"
+        style={{
+          background: "linear-gradient(180deg, transparent 68%, rgba(4,7,14,0.85) 100%)",
+          zIndex: 5,
+          pointerEvents: "none",
+        }}
+      />
+
+      {/* Sculptural Giant Stat + Clean High-Contrast Headline */}
       <div
         style={{
           position: "absolute",
-          bottom: -14,
-          right: 14,
-          height: "92%",
-          width: "48%",
-          transform: `scale(${Math.max(0.65, Math.min(1.85, subjectScale))})`,
-          transformOrigin: "bottom center",
+          top: 0,
+          bottom: 0,
+          left: 0,
+          width: subjectImage ? "56%" : "100%",
+          padding: "56px 64px",
           display: "flex",
-          alignItems: "flex-end",
+          flexDirection: "column",
           justifyContent: "center",
-          zIndex: 6,
+          alignItems: subjectImage ? "flex-start" : "center",
+          gap: 16,
+          zIndex: 7,
         }}
       >
-        <CutoutSubject src={subjectImage} outlineColor="transparent" outlineSize={0} rimGlowColor={accentColor} rimGlowBlur={36} style={{ maxHeight: "100%", maxWidth: "100%" }} />
-      </div>
-    )}
+        <div
+          style={{
+            display: "inline-flex",
+            alignItems: "center",
+            gap: 8,
+            padding: "6px 16px",
+            borderRadius: 999,
+            background: `${accentColor}20`,
+            border: `1.5px solid ${accentColor}aa`,
+            fontFamily: cleanFont,
+            fontSize: 20,
+            fontWeight: 800,
+            letterSpacing: "0.14em",
+            textTransform: "uppercase",
+            color: accentColor,
+          }}
+        >
+          <span>{trend === "down" ? "▼ IMPACTO" : "▲ RÉCORD"}</span>
+        </div>
 
-    <FilmGrainOverlay opacity={0.08} />
-  </AbsoluteFill>
-);
+        <div
+          style={{
+            fontFamily: displayFont,
+            fontSize: statSize,
+            fontWeight: 900,
+            lineHeight: 0.85,
+            letterSpacing: "-0.02em",
+            color: accentColor,
+            textAlign: subjectImage ? "left" : "center",
+            textShadow: `0 8px 0 rgba(0,0,0,0.82), 0 22px 44px rgba(0,0,0,0.88), 0 0 36px ${accentColor}40`,
+          }}
+        >
+          {statText}
+        </div>
+
+        <div
+          style={{
+            display: "inline-block",
+            padding: "10px 24px",
+            borderRadius: 10,
+            background: "rgba(10,16,28,0.88)",
+            borderLeft: `6px solid ${accentColor}`,
+            boxShadow: "0 16px 34px rgba(0,0,0,0.72)",
+            maxWidth: "100%",
+          }}
+        >
+          <div
+            style={{
+              fontFamily: displayFont,
+              fontSize: subjectImage ? 68 : 82,
+              fontWeight: 900,
+              lineHeight: 0.96,
+              letterSpacing: "0.01em",
+              textTransform: "uppercase",
+              color: "#ffffff",
+              textAlign: subjectImage ? "left" : "center",
+            }}
+          >
+            {headline}
+          </div>
+        </div>
+      </div>
+
+      <FilmGrainOverlay opacity={0.06} />
+    </AbsoluteFill>
+  );
+};
 
 /**
- * ARQUETIPO 6: ProductShowcase3D (Tech / Software / Review / Producto físico)
- * Producto o captura montada en perspectiva 3D con halo de color y titular de alto impacto.
+ * ARQUETIPO 6: ProductShowcase3D (Tech / Software / Review / Producto físico — estilo MKBHD / Mrwhosetheboss)
+ * Escenario de estudio limpio + tarjeta/dispositivo 3D con bisel de cristal y reflejo + titular tipográfico editorial.
  */
 export const ProductShowcase3D: React.FC<{
   productImage: string;
@@ -1207,77 +1492,199 @@ export const ProductShowcase3D: React.FC<{
   subjectScale = 1,
   backgroundBrightness = 1,
   font = "Montserrat",
-}) => (
-  <AbsoluteFill
-    style={{
-      background: "radial-gradient(circle at 72% 52%, #0f294a 0%, #070d1b 58%, #03050a 100%)",
-      overflow: "hidden",
-    }}
-  >
-    {backgroundImage && (
-      <AbsoluteFill>
-        <Img src={backgroundImage} style={{ width: "100%", height: "100%", objectFit: "cover", filter: `blur(8px) brightness(${(0.42 * backgroundBrightness).toFixed(2)})`, transform: "scale(1.08)" }} />
-      </AbsoluteFill>
-    )}
+}) => {
+  const displayFont = loadVideoFont(font);
+  const cleanFont = loadVideoFont("Montserrat");
+  const pillText = creatorContrastTextForBg(accentColor);
+  const cleanHeadline = (headline || "").trim();
+  const headSize = cleanHeadline.length <= 14 ? 98 : cleanHeadline.length <= 24 ? 82 : 68;
 
-    {/* Studio floor halo */}
+  return (
     <AbsoluteFill
       style={{
-        background: `radial-gradient(ellipse at 72% 78%, ${accentColor}52 0%, transparent 48%)`,
-        pointerEvents: "none",
-      }}
-    />
-
-    {/* Left Headline */}
-    <AbsoluteFill
-      style={{
-        padding: "56px 64px",
-        display: "flex",
-        flexDirection: "column",
-        justifyContent: "center",
-        alignItems: "flex-start",
-        gap: 22,
-        zIndex: 6,
+        background: "radial-gradient(circle at 72% 48%, #102036 0%, #070b15 58%, #03050a 100%)",
+        overflow: "hidden",
       }}
     >
-      {subBadge && <AccentBadge text={subBadge} bg={accentColor} color="#06101f" fontSize={26} tiltDeg={0} />}
-      <ImpactText font={font} size={108} color="#ffffff" strokeWidth={8} lineHeight={0.96} style={{ maxWidth: "48%" }}>
-        {headline}
-      </ImpactText>
-    </AbsoluteFill>
+      {backgroundImage && (
+        <AbsoluteFill>
+          <Img
+            src={backgroundImage}
+            style={{
+              width: "100%",
+              height: "100%",
+              objectFit: "cover",
+              filter: `blur(10px) brightness(${(0.36 * backgroundBrightness).toFixed(2)}) contrast(1.15)`,
+              transform: "scale(1.1)",
+            }}
+          />
+        </AbsoluteFill>
+      )}
 
-    {/* Right 3D tilted product / UI showcase */}
-    <div
-      style={{
-        position: "absolute",
-        right: 52,
-        top: "50%",
-        transform: `translateY(-50%) scale(${Math.max(0.65, Math.min(1.6, subjectScale))}) perspective(1200px) rotateY(-14deg) rotateX(4deg)`,
-        width: 580,
-        height: 440,
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        zIndex: 5,
-      }}
-    >
-      <Img
-        src={productImage}
+      {/* Left-to-right clean tech scrim */}
+      <AbsoluteFill
+        data-layout-ignore="true"
         style={{
-          maxWidth: "100%",
-          maxHeight: "100%",
-          objectFit: "contain",
-          borderRadius: 22,
-          border: `3px solid ${accentColor}88`,
-          boxShadow: `0 30px 70px rgba(0,0,0,0.85), 0 0 60px ${accentColor}44`,
+          background:
+            "linear-gradient(96deg, rgba(4,7,14,0.92) 0%, rgba(4,7,14,0.72) 44%, rgba(4,7,14,0.18) 76%, rgba(4,7,14,0.45) 100%)",
+          pointerEvents: "none",
         }}
       />
-    </div>
 
-    <LightLeakOverlay color={`${accentColor}30`} position="top-right" />
-    <FilmGrainOverlay opacity={0.07} />
-  </AbsoluteFill>
-);
+      {/* Studio radial spotlight behind 3D showcase */}
+      <AbsoluteFill
+        data-layout-ignore="true"
+        style={{
+          background: `radial-gradient(ellipse 38% 54% at 72% 52%, ${accentColor}44 0%, ${accentColor}12 45%, transparent 72%)`,
+          pointerEvents: "none",
+        }}
+      />
+
+      {/* Left Editorial Tech Typography */}
+      <div
+        style={{
+          position: "absolute",
+          top: 0,
+          bottom: 0,
+          left: 0,
+          width: "50%",
+          padding: "56px 32px 56px 64px",
+          display: "flex",
+          flexDirection: "column",
+          justifyContent: "center",
+          alignItems: "flex-start",
+          gap: 20,
+          zIndex: 6,
+        }}
+      >
+        {subBadge && (
+          <div
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 10,
+              padding: "9px 20px",
+              borderRadius: 999,
+              background: accentColor,
+              color: pillText,
+              fontFamily: cleanFont,
+              fontSize: 22,
+              fontWeight: 900,
+              letterSpacing: "0.08em",
+              textTransform: "uppercase",
+              boxShadow: `0 12px 28px rgba(0,0,0,0.55), 0 0 24px ${accentColor}44`,
+            }}
+          >
+            {subBadge}
+          </div>
+        )}
+
+        <div
+          style={{
+            filter: "drop-shadow(0 6px 0 rgba(0,0,0,0.72)) drop-shadow(0 18px 34px rgba(0,0,0,0.82))",
+            maxWidth: "100%",
+          }}
+        >
+          <div
+            style={{
+              fontFamily: displayFont,
+              fontSize: headSize,
+              fontWeight: 900,
+              lineHeight: 0.96,
+              letterSpacing: "-0.025em",
+              textTransform: "uppercase",
+              background: "linear-gradient(180deg, #ffffff 0%, #ffffff 60%, #cfdbe9 100%)",
+              WebkitBackgroundClip: "text",
+              WebkitTextFillColor: "transparent",
+            }}
+          >
+            {cleanHeadline}
+          </div>
+        </div>
+
+        <div
+          style={{
+            width: 136,
+            height: 8,
+            borderRadius: 999,
+            background: `linear-gradient(90deg, ${accentColor} 0%, ${accentColor}44 100%)`,
+            boxShadow: `0 0 20px ${accentColor}77`,
+          }}
+        />
+      </div>
+
+      {/* Right 3D Studio Product Showcase Card (fills landscape glass bezel cleanly — zero cramped tall strip!) */}
+      <div
+        style={{
+          position: "absolute",
+          right: 54,
+          top: "50%",
+          transform: `translateY(-50%) scale(${Math.max(0.7, Math.min(1.45, subjectScale))}) perspective(1200px) rotateY(-12deg) rotateX(4deg)`,
+          width: 540,
+          height: 410,
+          borderRadius: 28,
+          background: "linear-gradient(145deg, rgba(255,255,255,0.16) 0%, rgba(15,23,42,0.82) 100%)",
+          padding: 4,
+          boxShadow: `0 36px 80px rgba(0,0,0,0.88), 0 0 56px ${accentColor}40`,
+          zIndex: 5,
+        }}
+      >
+        <div
+          style={{
+            position: "relative",
+            width: "100%",
+            height: "100%",
+            borderRadius: 24,
+            overflow: "hidden",
+            background: "#090f1d",
+          }}
+        >
+          <Img
+            src={productImage}
+            style={{
+              width: "100%",
+              height: "100%",
+              objectFit: "cover",
+              objectPosition: "center center",
+              display: "block",
+              filter: "contrast(1.08) saturate(1.08)",
+            }}
+          />
+          <div
+            data-layout-ignore="true"
+            style={{
+              position: "absolute",
+              inset: 0,
+              background:
+                "linear-gradient(135deg, rgba(255,255,255,0.22) 0%, transparent 36%, rgba(0,0,0,0.22) 100%)",
+              pointerEvents: "none",
+            }}
+          />
+        </div>
+      </div>
+
+      {/* Subtle studio floor reflection oval */}
+      <div
+        data-layout-ignore="true"
+        style={{
+          position: "absolute",
+          right: 92,
+          bottom: 44,
+          width: 460,
+          height: 36,
+          borderRadius: "50%",
+          background: `radial-gradient(ellipse, ${accentColor}44 0%, transparent 72%)`,
+          filter: "blur(10px)",
+          zIndex: 3,
+          pointerEvents: "none",
+        }}
+      />
+
+      <LightLeakOverlay color={`${accentColor}30`} position="top-right" opacity={0.72} />
+      <FilmGrainOverlay opacity={0.055} />
+    </AbsoluteFill>
+  );
+};
 
 /** Exact Canvas 2D text width measurer so headlines NEVER overflow into faces or leave dead margins. */
 export function fitSingleLineFontSize(
