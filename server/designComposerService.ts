@@ -43,7 +43,8 @@ export type DesignTemplateId =
   | "podcast_faceoff_bold"
   | "origin_product_vintage"
   | "dark_studio_podcast"
-  | "before_after_clean";
+  | "before_after_clean"
+  | "intimate_glow_portrait";
 
 export interface DesignAssetInput {
   url?: string;
@@ -277,6 +278,13 @@ export const DESIGN_TEMPLATES_CATALOG = [
     bestFor: "División 50/50 ultra limpia sin adornos artificiales: foto opaca 'ANTES' a la izquierda vs foto luminosa cinematográfica 'DESPUÉS' a la derecha con 2 títulos blancos limpios arriba",
     requiredFields: ["background", "rightBackground"],
     optionalFields: ["leftLabel", "rightLabel"],
+  },
+  {
+    id: "intimate_glow_portrait",
+    label: "Retrato Íntimo Minimalista + Texto Luminoso (Estilo 'ROMPE EL CICLO')",
+    bestFor: "Videos personales, mentalidad, hábitos, productividad o reflexión directa a cámara: fondo de estudio/oficina oscuro con bokeh suave + retrato en primer plano a la derecha + 2-3 palabras en mayúsculas blancas a la izquierda con halo luminoso cinematográfico (cero badges, cero flechas, cero cajas)",
+    requiredFields: ["headline", "background"],
+    optionalFields: ["subject", "accentColor", "subjectScale", "backgroundBrightness", "backgroundBlur"],
   },
 ] as const;
 
@@ -808,6 +816,27 @@ function buildArchetypeJsx(params: {
     };
   }
 
+  if (template === "intimate_glow_portrait") {
+    const rawGlow =
+      recipe.accentColor && recipe.accentColor !== "auto" && recipe.accentColor.toLowerCase() !== "#facc15"
+        ? recipe.accentColor
+        : "#ffffff";
+    return {
+      imports: ["IntimateGlowPortrait"],
+      jsx: `<IntimateGlowPortrait
+        headline=${escapeJsStr(recipe.headline || (recipe.topLine && recipe.mainStat ? `${recipe.topLine}\n${recipe.mainStat}` : "ROMPE\nEL CICLO"))}
+        backgroundImage=${escapeJsStr(resolvedBg || "")}
+        ${resolvedSubject ? `subjectImage=${escapeJsStr(resolvedSubject)}` : ""}
+        glowColor=${escapeJsStr(rawGlow)}
+        subjectScale={${subjScale}}
+        ${recipe.subjectOffsetX ? `subjectOffsetX={${recipe.subjectOffsetX}}` : ""}
+        ${recipe.subjectOffsetY ? `subjectOffsetY={${recipe.subjectOffsetY}}` : ""}
+        backgroundBrightness={${bgBrightNum}}
+        ${bgBlurNum !== undefined ? `backgroundBlur={${bgBlurNum}}` : ""}${fontProp}
+      />`,
+    };
+  }
+
   if (template === "podcast_hero_quote") {
     const tint =
       recipe.tintColor !== undefined
@@ -1095,6 +1124,7 @@ export async function composeDesign(params: {
     origin_product_vintage: "history_vintage",
     dark_studio_podcast: "podcast_studio",
     before_after_clean: "studio_spotlight",
+    intimate_glow_portrait: "editorial_office",
   };
 
   const buildingObj = normalizeAssetObj(recipe.buildingImage);
@@ -1266,7 +1296,9 @@ export async function composeDesign(params: {
                 ? "downfall_arrow_logo"
                 : template === "concept_diagram_behind"
                   ? "curve_story_grid"
-                  : template;
+                  : template === "intimate_glow_portrait"
+                    ? "vintage_quote_split"
+                    : template;
     const builtB = buildArchetypeJsx({
       template: altTemplate,
       recipe,

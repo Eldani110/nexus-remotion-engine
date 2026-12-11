@@ -2034,3 +2034,182 @@ export const BeforeAfterClean: React.FC<{
     </AbsoluteFill>
   );
 };
+
+// ============================================================================
+// 12. INTIMATE GLOW PORTRAIT — Ref #12 ("ROMPE EL CICLO" · Cozy Dark Studio + Soft White Halation Typography + Close-Up Portrait)
+// ============================================================================
+
+export const IntimateGlowPortrait: React.FC<{
+  headline: string; // e.g. "ROMPE\nEL CICLO" or "ROMPE EL CICLO" (auto-splits cleanly into 2 balanced stacked lines!)
+  backgroundImage: string; // Moody home-studio / acoustic-slat / cozy dark office photo OR full-frame camera still
+  subjectImage?: string; // Optional portrait cutout on the right third (omit to use a full-frame camera still as backgroundImage!)
+  glowColor?: string; // Soft cinematic halation color (default pure luminous white "#ffffff")
+  accentLineColor?: string; // Optional tint for the bottom line (default pure white "#ffffff" matching the minimalist reference!)
+  subjectScale?: number; // 0.75..1.35 (default 1.0)
+  subjectOffsetX?: number;
+  subjectOffsetY?: number;
+  backgroundBrightness?: number;
+  backgroundBlur?: number; // Default 6px shallow DSLR depth when subjectImage is provided, 0px when full-frame
+  font?: VideoFontName; // Default "Montserrat" (geometric bold uppercase, exact studio match)
+}> = ({
+  headline = "ROMPE\nEL CICLO",
+  backgroundImage,
+  subjectImage,
+  glowColor = "#ffffff",
+  accentLineColor,
+  subjectScale = 1,
+  subjectOffsetX = 0,
+  subjectOffsetY = 0,
+  backgroundBrightness = 1,
+  backgroundBlur,
+  font = "Montserrat",
+}) => {
+  const fontFamily = loadVideoFont(font);
+  const raw = (headline || "ROMPE\nEL CICLO").trim();
+
+  // Smart balanced 2-line split when caller passes a single line like "ROMPE EL CICLO"
+  let lines: string[];
+  if (raw.includes("\n")) {
+    lines = raw.split(/\n+/).map((l) => l.trim()).filter(Boolean).slice(0, 3);
+  } else {
+    const words = raw.split(/\s+/).filter(Boolean);
+    if (words.length <= 1) {
+      lines = [raw];
+    } else if (words.length === 2) {
+      lines = [words[0], words[1]];
+    } else if (words.length === 3) {
+      // Balance character length so "ROMPE EL CICLO" -> ["ROMPE", "EL CICLO"]
+      const opt1 = Math.max(words[0].length, `${words[1]} ${words[2]}`.length);
+      const opt2 = Math.max(`${words[0]} ${words[1]}`.length, words[2].length);
+      lines = opt1 <= opt2 ? [words[0], `${words[1]} ${words[2]}`] : [`${words[0]} ${words[1]}`, words[2]];
+    } else {
+      const mid = Math.ceil(words.length / 2);
+      lines = [words.slice(0, mid).join(" "), words.slice(mid).join(" ")];
+    }
+  }
+
+  const longest = lines.reduce((a, b) => (b.length > a.length ? b : a), "");
+  const fontSize = fitSingleLineFontSize(longest.toUpperCase(), fontFamily, 530, 64, 122, 700);
+  const safeScale = Math.max(0.75, Math.min(1.35, subjectScale));
+  const subjH = Math.round(690 * safeScale);
+  const effectiveBlur = backgroundBlur !== undefined ? backgroundBlur : subjectImage ? 6 : 0;
+  const effectiveBgBright = subjectImage ? 0.56 * backgroundBrightness : 0.92 * backgroundBrightness;
+
+  return (
+    <AbsoluteFill style={{ background: "#0b0a09", overflow: "hidden", fontFamily }}>
+      {/* Warm Moody Home-Studio Backdrop (or full-frame DSLR still when subjectImage is omitted) */}
+      <AbsoluteFill data-layout-role="background" style={{ zIndex: 1 }}>
+        <Img
+          src={backgroundImage}
+          style={{
+            width: "100%",
+            height: "100%",
+            objectFit: "cover",
+            objectPosition: subjectImage ? "50% 42%" : "62% 35%",
+            transform: effectiveBlur > 0 ? "scale(1.06)" : undefined,
+            filter: `${effectiveBlur > 0 ? `blur(${effectiveBlur}px) ` : ""}brightness(${effectiveBgBright.toFixed(2)}) contrast(1.12) saturate(0.88)`,
+          }}
+        />
+      </AbsoluteFill>
+
+      {/* Directional Left Velvety Dark Scrim — lets glowing white text breathe on the left while keeping the face luminous on the right */}
+      <AbsoluteFill
+        data-layout-ignore="true"
+        style={{
+          zIndex: 2,
+          pointerEvents: "none",
+          background:
+            "linear-gradient(94deg, rgba(7,7,7,0.84) 0%, rgba(9,8,7,0.62) 38%, rgba(9,8,7,0.16) 62%, rgba(6,6,6,0.28) 100%)",
+        }}
+      />
+
+      {/* Intimate Right-Third Portrait Cutout (natural warm cinema grade — ZERO white sticker stroke, ZERO colored halo!) */}
+      {subjectImage && (
+        <div
+          style={{
+            position: "absolute",
+            right: Math.round(-16 + subjectOffsetX),
+            bottom: Math.round(-22 + subjectOffsetY),
+            height: subjH,
+            display: "flex",
+            alignItems: "flex-end",
+            zIndex: 5,
+          }}
+        >
+          <Img
+            src={subjectImage}
+            style={{
+              height: "100%",
+              width: "auto",
+              maxWidth: "none",
+              display: "block",
+              filter: "contrast(1.05) saturate(1.03) brightness(0.96) drop-shadow(-20px 10px 36px rgba(0,0,0,0.78))",
+            }}
+          />
+        </div>
+      )}
+
+      {/* Subtle Soft Atmospheric Halation Mist Behind Left Typography (authentic Pro-Mist lens bloom!) */}
+      <AbsoluteFill
+        data-layout-ignore="true"
+        style={{
+          zIndex: 6,
+          pointerEvents: "none",
+          background: `radial-gradient(ellipse 42% 48% at 25% 51%, ${glowColor}1a 0%, ${glowColor}08 42%, transparent 72%)`,
+        }}
+      />
+
+      {/* Left-Aligned Vertically Centered Luminous Minimalist Headline (ZERO boxes, ZERO arrows, ZERO clutter!) */}
+      <div
+        style={{
+          position: "absolute",
+          left: 62,
+          top: "49%",
+          transform: "translateY(-50%)",
+          maxWidth: 550,
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "flex-start",
+          gap: 8,
+          zIndex: 9,
+        }}
+      >
+        {lines.map((ln, idx) => {
+          const isLast = idx === lines.length - 1;
+          const fill = isLast && accentLineColor ? accentLineColor : "#ffffff";
+          const bloom = isLast && accentLineColor ? accentLineColor : glowColor;
+          return (
+            <span
+              key={idx}
+              style={{
+                fontFamily,
+                fontSize,
+                fontWeight: 700,
+                color: fill,
+                textTransform: "uppercase",
+                letterSpacing: "-0.025em",
+                lineHeight: 0.98,
+                whiteSpace: "nowrap",
+                textShadow: `0 0 14px ${bloom}d8, 0 0 36px ${bloom}82, 0 0 74px ${bloom}3e, 0 6px 22px rgba(0,0,0,0.72)`,
+              }}
+            >
+              {ln}
+            </span>
+          );
+        })}
+      </div>
+
+      {/* Subtle Cinema Corner Vignette + Organic 35mm Film Grain */}
+      <AbsoluteFill
+        data-layout-ignore="true"
+        style={{
+          zIndex: 10,
+          pointerEvents: "none",
+          background:
+            "radial-gradient(ellipse at 60% 46%, transparent 50%, rgba(4,4,4,0.62) 100%), linear-gradient(to top, rgba(4,4,4,0.48) 0%, transparent 18%)",
+        }}
+      />
+      <FilmGrainOverlay opacity={0.055} />
+    </AbsoluteFill>
+  );
+};

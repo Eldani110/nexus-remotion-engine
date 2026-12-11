@@ -2385,6 +2385,7 @@ export {
   OriginProductVintage,
   DarkStudioPodcast,
   BeforeAfterClean,
+  IntimateGlowPortrait,
   type WhiteboardCluster,
 } from "./ViralThumbnailTemplates";
 
