@@ -378,7 +378,9 @@ export async function buildDesignXRaySheet(params: {
   const passColor = audit.pass ? "#22c55e" : "#ef4444";
   const passLabel = audit.pass ? "PASS" : "FAIL — CORREGIR";
   const balText = audit.metrics.portraitBalanceRatio ? `BAL:${audit.metrics.portraitBalanceRatio}x` : "BAL:N/A";
-  const hudText = `X-RAY QA [${template.toUpperCase()}] · ${passLabel} · SCORE ${audit.score}/100 · ${balText} · DARK ${audit.metrics.darkPixelPct}% · CONTRAST ${audit.metrics.contrastSpread} · ISSUES: ${audit.issues.length}`;
+  const missingShoulders = audit.issues.some((i) => i.code === "PORTRAIT_MISSING_SHOULDERS" || i.code === "PORTRAIT_OVERZOOM_CUTS_SHOULDERS");
+  const shoulderTag = missingShoulders ? "⛔ SIN HOMBROS" : "HOMBROS:OK";
+  const hudText = `X-RAY QA [${template.toUpperCase()}] · ${passLabel} · SCORE ${audit.score}/100 · ${shoulderTag} · ${balText} · DARK ${audit.metrics.darkPixelPct}% · ISSUES: ${audit.issues.length}`;
 
   // Template-specific lane annotations
   let laneOverlays = "";
@@ -875,10 +877,12 @@ export async function composeDesign(params: {
     }),
   ]);
 
-  // 5. Apply explicit subjectScale to both sides AND auto-balance dual portrait head scales mathematically!
-  const baseScale = recipe.subjectScale !== undefined ? Number(recipe.subjectScale) : 1;
-  let leftScale = recipe.leftScale !== undefined ? Number(recipe.leftScale) : baseScale;
-  let rightScale = recipe.rightScale !== undefined ? Number(recipe.rightScale) : baseScale;
+  // 5. Apply explicit subjectScale to both sides (capped to prevent over-zooming shoulders out of frame!)
+  //    AND auto-balance dual portrait head scales mathematically!
+  const rawBaseScale = recipe.subjectScale !== undefined ? Number(recipe.subjectScale) : 1;
+  const baseScale = Number(Math.max(0.65, Math.min(1.32, Number.isFinite(rawBaseScale) ? rawBaseScale : 1)).toFixed(2));
+  let leftScale = recipe.leftScale !== undefined ? Number(Math.max(0.65, Math.min(1.32, Number(recipe.leftScale))).toFixed(2)) : baseScale;
+  let rightScale = recipe.rightScale !== undefined ? Number(Math.max(0.65, Math.min(1.32, Number(recipe.rightScale))).toFixed(2)) : baseScale;
   if (
     recipe.leftScale === undefined &&
     recipe.rightScale === undefined &&
@@ -1120,8 +1124,9 @@ export default ${id};
       xRayUrl,
       appliedPalette: { accentColor, highlightColor },
       portraitMetrics: {
-        left: leftRes?.metrics ? { headHeightPct: leftRes.metrics.headHeightPct, eyeLinePct: leftRes.metrics.eyeLinePct, scaleApplied: leftScale } : undefined,
-        right: rightRes?.metrics ? { headHeightPct: rightRes.metrics.headHeightPct, eyeLinePct: rightRes.metrics.eyeLinePct, scaleApplied: rightScale } : undefined,
+        subject: subjRes?.metrics ? { headHeightPct: subjRes.metrics.headHeightPct, shouldersHeightPct: subjRes.metrics.shouldersHeightPct, hasVisibleShoulders: subjRes.metrics.hasVisibleShoulders, eyeLinePct: subjRes.metrics.eyeLinePct, scaleApplied: baseScale } : undefined,
+        left: leftRes?.metrics ? { headHeightPct: leftRes.metrics.headHeightPct, shouldersHeightPct: leftRes.metrics.shouldersHeightPct, hasVisibleShoulders: leftRes.metrics.hasVisibleShoulders, eyeLinePct: leftRes.metrics.eyeLinePct, scaleApplied: leftScale } : undefined,
+        right: rightRes?.metrics ? { headHeightPct: rightRes.metrics.headHeightPct, shouldersHeightPct: rightRes.metrics.shouldersHeightPct, hasVisibleShoulders: rightRes.metrics.hasVisibleShoulders, eyeLinePct: rightRes.metrics.eyeLinePct, scaleApplied: rightScale } : undefined,
       },
       howToRefine: `Para ajustar sin tocar CSS llama 'refine_design' con { "designId": "${id}", ... } (ej. swapSubjects: true, template: "rivalry_dual", backgroundBrightness: "brighter", accentColor: "#FFFC00", headline: "..." ).`,
     };
@@ -1170,8 +1175,9 @@ export default ${id};
     xRayUrl,
     appliedPalette: { accentColor, highlightColor },
     portraitMetrics: {
-      left: leftRes?.metrics ? { headHeightPct: leftRes.metrics.headHeightPct, eyeLinePct: leftRes.metrics.eyeLinePct, scaleApplied: leftScale } : undefined,
-      right: rightRes?.metrics ? { headHeightPct: rightRes.metrics.headHeightPct, eyeLinePct: rightRes.metrics.eyeLinePct, scaleApplied: rightScale } : undefined,
+      subject: subjRes?.metrics ? { headHeightPct: subjRes.metrics.headHeightPct, shouldersHeightPct: subjRes.metrics.shouldersHeightPct, hasVisibleShoulders: subjRes.metrics.hasVisibleShoulders, eyeLinePct: subjRes.metrics.eyeLinePct, scaleApplied: baseScale } : undefined,
+      left: leftRes?.metrics ? { headHeightPct: leftRes.metrics.headHeightPct, shouldersHeightPct: leftRes.metrics.shouldersHeightPct, hasVisibleShoulders: leftRes.metrics.hasVisibleShoulders, eyeLinePct: leftRes.metrics.eyeLinePct, scaleApplied: leftScale } : undefined,
+      right: rightRes?.metrics ? { headHeightPct: rightRes.metrics.headHeightPct, shouldersHeightPct: rightRes.metrics.shouldersHeightPct, hasVisibleShoulders: rightRes.metrics.hasVisibleShoulders, eyeLinePct: rightRes.metrics.eyeLinePct, scaleApplied: rightScale } : undefined,
     },
     howToRefine: `Para ajustar cualquier detalle sin escribir CSS llama 'refine_design' con { "designId": "${id}", ... } (ej. swapSubjects: true, template: "rivalry_dual", backgroundBrightness: "brighter", accentColor: "#FFFC00", topLine: "...", mainStat: "...", highlightPill: "..." ).`,
   };

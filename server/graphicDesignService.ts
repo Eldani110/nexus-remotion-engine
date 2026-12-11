@@ -261,24 +261,41 @@ export async function auditDesignImage(params: {
       });
     }
 
-    // Real silhouette proportion balance audit across multi-portrait cutouts referenced in this design!
+    // Real silhouette proportion & MANDATORY VISIBLE SHOULDERS audit across portrait cutouts referenced in this design!
+    // Quality Rule: ANY person image (especially close-up/zoomed face portraits) MUST show visible shoulders — NEVER a floating head!
     const cutoutMatches = Array.from(new Set(Array.from(src.matchAll(/\/media\/cutouts\/([A-Za-z0-9._%-]+\.png)/gi)).map((m) => decodeURIComponent(m[1]))));
-    if (isThumbnail && cutoutMatches.length >= 2) {
+    if (cutoutMatches.length >= 1) {
       const projectRoot = path.resolve(path.dirname(tsxSourcePath), "..", "..");
       const cutoutsBase = path.join(projectRoot, "media", "cutouts");
       const portraitStats: Array<{ file: string; m: PortraitSilhouetteMetrics }> = [];
-      for (const fname of cutoutMatches.slice(0, 4)) {
+      const nonPersonFileRe = /(?:^|[_\-\s])(logo|brand|icon|badge|product|prop|building|car|phone|arrow|stamp|sticker|vector|coin|chart)(?:[_\-\s.]|$)/i;
+
+      for (const fname of cutoutMatches.slice(0, 6)) {
         const fullCutoutPath = path.join(cutoutsBase, fname);
         if (fs.existsSync(fullCutoutPath)) {
           try {
             const m = await analyzeCutoutSilhouette(fullCutoutPath);
+            const isExplicitNonPerson = nonPersonFileRe.test(fname);
+            const isPersonCandidate = !isExplicitNonPerson && (m.isLikelyPortrait || m.isFloatingHeadNoShoulders);
+
+            if (isPersonCandidate && !m.hasVisibleShoulders) {
+              score -= 32;
+              issues.push({
+                code: "PORTRAIT_MISSING_SHOULDERS",
+                severity: "error",
+                message: `⛔ CRITERIO DE CALIDAD VIOLADO — Persona sin hombros visibles en "${fname}" (cabeza ${m.headHeightPct}%, hombros ${m.shouldersHeightPct}%, expansión ${m.shoulderExpansion}x, base ${m.bottomWidthRatio}x). Las imágenes ampliadas al rostro NUNCA deben verse sin hombros.`,
+                fix: "REGLA OBLIGATORIA: Toda imagen donde aparezca una persona (especialmente ampliada al rostro o en primer plano) DEBE mostrar sus hombros visibles (plano busto/pecho). Reemplaza esta foto por un retrato con hombros completos visibles y vuelve a componer/renderizar.",
+              });
+            }
+
             if (m.isLikelyPortrait) {
               portraitStats.push({ file: fname, m });
             }
           } catch {}
         }
       }
-      if (portraitStats.length >= 2) {
+
+      if (isThumbnail && portraitStats.length >= 2) {
         const headPcts = portraitStats.map((p) => p.m.headHeightPct);
         const ratios = portraitStats.map((p) => p.m.aspectRatio);
         const minHead = Math.min(...headPcts);
@@ -291,16 +308,29 @@ export async function auditDesignImage(params: {
         if (portraitBalanceRatio > 1.38 || arMismatch > 1.68) {
           score -= 28;
           const summary = portraitStats
-            .map((p) => `${p.file} (cabeza ${p.m.headHeightPct}%, ratio ${p.m.aspectRatio})`)
+            .map((p) => `${p.file} (cabeza ${p.m.headHeightPct}%, hombros ${p.m.shouldersHeightPct}%, ratio ${p.m.aspectRatio})`)
             .join(" vs ");
           issues.push({
             code: "PORTRAIT_PROPORTION_MISMATCH",
             severity: "error",
             message: `Desbalance severo de proporción entre los retratos (${portraitBalanceRatio}x en escala de cabeza): ${summary}. Uno se verá angosto/pequeño y el otro gigante.`,
-            fix: "Pasa AMBOS retratos por 'enhance_subject' con framing: 'bust' (recorta excesos de cintura para igualar el busto). Si uno es un primer plano extremo (cabeza > 65%), descarga una foto con hombros visibles o ajusta leftScale/rightScale.",
+            fix: "Pasa AMBOS retratos por 'enhance_subject' con framing: 'bust' (recorta excesos de cintura conservando hombros completos). Si uno es un primer plano extremo (cabeza > 65%), descarga una foto con hombros visibles o ajusta leftScale/rightScale.",
           });
         }
       }
+    }
+
+    // Guardrail against excessive scale/zoom on portraits in TSX that pushes shoulders out of the frame
+    const scaleMatches = Array.from(src.matchAll(/(?:subjectScale|leftScale|rightScale)\s*=\s*\{\s*([0-9]+(?:\.[0-9]+)?)\s*\}/g));
+    const maxSubjectScale = scaleMatches.reduce((mx, m) => Math.max(mx, Number(m[1]) || 0), 0);
+    if (maxSubjectScale > 1.42) {
+      score -= 18;
+      issues.push({
+        code: "PORTRAIT_OVERZOOM_CUTS_SHOULDERS",
+        severity: maxSubjectScale >= 1.6 ? "error" : "warning",
+        message: `Zoom excesivo sobre retrato (scale=${maxSubjectScale}): ampliar demasiado al rostro expulsa los hombros fuera del cuadro.`,
+        fix: "Mantén subjectScale/leftScale/rightScale <= 1.32 para ampliar el rostro SIN cortar ni esconder los hombros de la persona.",
+      });
     }
 
     if (/for\s*\([^)]*\)\s*\{[\s\S]{0,240}teeth|BANNER_PATH[\s\S]{0,120}%/i.test(src)) {
@@ -1168,6 +1198,16 @@ export interface PortraitSilhouetteMetrics {
   headHeightPct: number;
   eyeLinePct: number;
   headCenterXPct: number;
+  /** Ratio of widest shoulder/torso row below neck vs headPeakW (real bust >= 1.24; floating head <= 1.15) */
+  shoulderExpansion: number;
+  /** Percentage of cutout height below neck occupied by shoulders/upper torso (real bust >= 22%) */
+  shouldersHeightPct: number;
+  /** Average opaque width of bottom 12% of cutout vs headPeakW (widens at shoulders >= 1.15; narrows at chin/neck < 1.05) */
+  bottomWidthRatio: number;
+  /** True only when the portrait has clearly visible shoulders/upper torso below the neck */
+  hasVisibleShoulders: boolean;
+  /** True when the silhouette looks like a cropped floating head/face without shoulders */
+  isFloatingHeadNoShoulders: boolean;
 }
 
 /**
@@ -1257,8 +1297,27 @@ export async function analyzeCutoutSilhouette(input: Buffer | string): Promise<P
     if (smooth[y] > maxShoulderW) maxShoulderW = smooth[y];
   }
 
+  // Average width across bottom 12% rows: portraits with shoulders stay wide at the bottom,
+  // whereas floating heads cropped at chin/neck taper inward at the bottom!
+  const bottomStart = Math.max(topY, Math.floor(h * 0.88));
+  let bottomSum = 0;
+  let bottomCnt = 0;
+  for (let y = bottomStart; y < h; y++) {
+    if (smooth[y] > 0) {
+      bottomSum += smooth[y];
+      bottomCnt++;
+    }
+  }
+  const bottomAvgW = bottomCnt > 0 ? bottomSum / bottomCnt : 0;
+
+  // Crown tapering check (top 12% of head is narrower than headPeakW — distinguishes real oval heads from flat rectangles/banners)
+  const crownRowY = Math.min(h - 1, topY + Math.max(2, Math.round(h * 0.04)));
+  const crownRatio = smooth[crownRowY] / Math.max(1, headPeakW);
+
   const headWidthRatio = headPeakW / Math.max(1, w);
-  const shoulderExpansion = maxShoulderW / Math.max(1, headPeakW);
+  const shoulderExpansion = Number((maxShoulderW / Math.max(1, headPeakW)).toFixed(2));
+  const bottomWidthRatio = Number((bottomAvgW / Math.max(1, headPeakW)).toFixed(2));
+
   const isLikelyPortrait =
     neckY > topY &&
     headWidthRatio >= 0.16 &&
@@ -1271,9 +1330,40 @@ export async function analyzeCutoutSilhouette(input: Buffer | string): Promise<P
     neckY > topY ? neckY - topY : Math.min(h * 0.68, Math.max(headPeakW * 1.3, h * 0.25)),
   );
   const headHeightPct = Number(((headHeightPx / Math.max(1, h)) * 100).toFixed(1));
+  const shouldersHeightPct =
+    neckY > topY
+      ? Number((Math.max(0, h - neckY) / Math.max(1, h) * 100).toFixed(1))
+      : 0;
   const eyeLineY = topY + headHeightPx * 0.48;
   const eyeLinePct = Number(((eyeLineY / Math.max(1, h)) * 100).toFixed(1));
   const headCenterXPct = Number(((rowCx[Math.min(h - 1, Math.round(headPeakY))] / Math.max(1, w)) * 100).toFixed(1));
+
+  // Mandatory Shoulder Quality Rule:
+  // A valid portrait/close-up MUST have visible shoulders: clear neck-to-shoulder widening (>= 1.22x),
+  // >= 22% of frame height below neck for shoulders/chest, bottom doesn't taper into a floating chin/neck (>= 1.12x),
+  // and head alone doesn't consume > 68% of vertical height.
+  const hasVisibleShoulders =
+    neckY > topY &&
+    shoulderExpansion >= 1.22 &&
+    shouldersHeightPct >= 22 &&
+    bottomWidthRatio >= 1.12 &&
+    headHeightPct <= 68;
+
+  // Floating-head detector (catches close-up faces cropped at chin/neck where isLikelyPortrait would otherwise be false!)
+  const hasHeadLikeOvalShape =
+    aspectRatio >= 0.56 &&
+    aspectRatio <= 1.18 &&
+    crownRatio <= 0.82 &&
+    headPeakY <= topY + h * 0.6 &&
+    headWidthRatio >= 0.52;
+  const isFloatingHeadNoShoulders =
+    !hasVisibleShoulders &&
+    (
+      // Case 1: Portrait detected with neck, but cropped way too tight (head > 68% or tiny shoulders < 22% or narrow bottom)
+      (isLikelyPortrait && (headHeightPct > 68 || shouldersHeightPct < 22 || bottomWidthRatio < 1.12)) ||
+      // Case 2: Oval head silhouette with NO shoulder expansion at all (cropped at chin/neck)
+      (hasHeadLikeOvalShape && (shoulderExpansion < 1.22 || bottomWidthRatio < 1.06))
+    );
 
   return {
     width: w,
@@ -1288,6 +1378,11 @@ export async function analyzeCutoutSilhouette(input: Buffer | string): Promise<P
     headHeightPct,
     eyeLinePct,
     headCenterXPct,
+    shoulderExpansion,
+    shouldersHeightPct,
+    bottomWidthRatio,
+    hasVisibleShoulders,
+    isFloatingHeadNoShoulders,
   };
 }
 
@@ -1370,12 +1465,14 @@ export async function enhanceSubjectPhoto(params: {
   let preMetrics = await analyzeCutoutSilhouette(workingPng);
   let framingApplied: string = "none";
   if ((framing === "bust" || framing === "head_shoulders") && preMetrics.isLikelyPortrait) {
-    const targetHeadPct = framing === "head_shoulders" ? 58 : 52;
+    // Preserve generous visible shoulders & upper chest (head <= 48-54% so shoulders NEVER get cropped out!)
+    const targetHeadPct = framing === "head_shoulders" ? 54 : 48;
     if (preMetrics.headHeightPct < targetHeadPct - 3.5) {
-      // Tall/narrow torso or full-body photo: trim excess lower waist/legs cleanly to standardized chest-up bust!
+      // Tall/narrow torso or full-body photo: trim excess lower waist/legs cleanly to standardized chest-up bust with full shoulders!
       const desiredH = Math.round((preMetrics.headHeightPx / targetHeadPct) * 100);
-      const minSensibleH = Math.round(preMetrics.width * 0.72);
-      const cropH = Math.min(preMetrics.height, Math.max(minSensibleH, desiredH));
+      const minShouldersH = preMetrics.neckY > preMetrics.topY ? Math.round(preMetrics.neckY + preMetrics.headHeightPx * 0.72) : desiredH;
+      const minSensibleH = Math.round(preMetrics.width * 0.78);
+      const cropH = Math.min(preMetrics.height, Math.max(minSensibleH, desiredH, minShouldersH));
       if (cropH < preMetrics.height - 16) {
         workingPng = await sharp(workingPng)
           .extract({ left: 0, top: 0, width: preMetrics.width, height: cropH })
@@ -1416,12 +1513,17 @@ export async function enhanceSubjectPhoto(params: {
   }
 
   const recommendedScaleForDualPortrait =
-    finalMetrics.isLikelyPortrait && finalMetrics.headHeightPct > 62
-      ? Number(Math.max(0.68, Math.min(1, 52 / finalMetrics.headHeightPct)).toFixed(2))
+    finalMetrics.isLikelyPortrait && finalMetrics.headHeightPct > 60
+      ? Number(Math.max(0.68, Math.min(1, 50 / finalMetrics.headHeightPct)).toFixed(2))
       : 1;
-  const proportionWarning =
-    finalMetrics.isLikelyPortrait && finalMetrics.headHeightPct > 64
-      ? `⚠️ Primer plano muy cerrado (cabeza ocupa ${finalMetrics.headHeightPct}% de la altura). Si lo colocas junto a otra persona en una miniatura dual, prefiere una foto con más hombros visibles o aplica scale=${recommendedScaleForDualPortrait} para igualar el tamaño de cabezas.`
+  const shoulderQualityPass = !(
+    finalMetrics.isFloatingHeadNoShoulders ||
+    (finalMetrics.isLikelyPortrait && !finalMetrics.hasVisibleShoulders)
+  );
+  const proportionWarning = !shoulderQualityPass
+    ? `⛔ CRITERIO DE CALIDAD VIOLADO — PERSONA SIN HOMBROS VISIBLES (cabeza ${finalMetrics.headHeightPct}%, hombros ${finalMetrics.shouldersHeightPct}%, expansión ${finalMetrics.shoulderExpansion}x). REGLA OBLIGATORIA: Nunca uses una imagen ampliada al rostro donde la persona quede sin hombros (cabeza flotante). Descarta esta foto y elige otra con plano busto/hombros completos visibles.`
+    : finalMetrics.isLikelyPortrait && finalMetrics.headHeightPct > 62
+      ? `⚠️ Primer plano cerrado (cabeza ${finalMetrics.headHeightPct}%, hombros ${finalMetrics.shouldersHeightPct}%). Asegúrate de que los hombros sigan completamente visibles en el encuadre final (en miniatura dual usa scale=${recommendedScaleForDualPortrait}).`
       : undefined;
 
   // Gentle Camera Raw / Clarity enhancement (preserves alpha cleanly & avoids halftone moire artifacts!)
@@ -1555,6 +1657,12 @@ export async function enhanceSubjectPhoto(params: {
       framingRequested: framing,
       framingApplied,
       headHeightPct: finalMetrics.headHeightPct,
+      shouldersHeightPct: finalMetrics.shouldersHeightPct,
+      shoulderExpansion: finalMetrics.shoulderExpansion,
+      bottomWidthRatio: finalMetrics.bottomWidthRatio,
+      hasVisibleShoulders: finalMetrics.hasVisibleShoulders,
+      isFloatingHeadNoShoulders: finalMetrics.isFloatingHeadNoShoulders,
+      shoulderQualityPass,
       eyeLinePct: finalMetrics.eyeLinePct,
       headCenterXPct: finalMetrics.headCenterXPct,
       recommendedScaleForDualPortrait,
