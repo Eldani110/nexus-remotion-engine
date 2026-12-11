@@ -3001,3 +3001,199 @@ export const DebateHeroColumn: React.FC<{
     </AbsoluteFill>
   );
 };
+
+// ============================================================================
+// 17. PODCAST STACKED BARS — Ref #17 ("¡Olvida / tu logo y / céntrate / aquí!" · 2 Macro Close-Ups + 4 Individual Black/Vermilion Label Bars)
+// ============================================================================
+
+export const PodcastStackedBars: React.FC<{
+  lines: string[]; // 2–3 short sentence-case lines, each in its own razor-sharp black bar!
+  accentLine: string; // Final punch bar in vivid vermilion/accent color (e.g. "aquí!")
+  backgroundImage: string; // Blurred warm-dark studio bokeh backdrop
+  leftSubjectImage: string; // Extreme close-up left speaker
+  rightSubjectImage: string; // Extreme close-up right speaker
+  accentColor?: string; // Default vivid vermilion-orange "#ef4423"
+  leftScale?: number;
+  rightScale?: number;
+  font?: VideoFontName; // Default "Montserrat" (exact bold geometric sentence-case!)
+}> = ({
+  lines = ["¡Olvida", "tu logo y", "céntrate"],
+  accentLine = "aquí!",
+  backgroundImage,
+  leftSubjectImage,
+  rightSubjectImage,
+  accentColor = "#ef4423",
+  leftScale = 1,
+  rightScale = 1,
+  font = "Montserrat",
+}) => {
+  const fontFamily = loadVideoFont(font);
+  const cleanLines = (lines || []).map((l) => l.trim()).filter(Boolean).slice(0, 3);
+  const allBarTexts = [...cleanLines, accentLine].filter(Boolean);
+  const longest = allBarTexts.reduce((a, b) => (b.length > a.length ? b : a), "");
+
+  // Shared crisp size so all 4 individual stacked label bars feel unified & bold across x=350..930px!
+  const fontSize = fitSingleLineFontSize(longest, fontFamily, 495, 58, 92, 800);
+  const safeL = Math.max(0.75, Math.min(1.22, leftScale));
+  const safeR = Math.max(0.75, Math.min(1.22, rightScale));
+
+  // Auto contrast ink on the bottom accent bar (white on vermilion/red/blue/dark, black on bright yellow/lime)
+  const hex = accentColor.replace("#", "");
+  const r = parseInt(hex.slice(0, 2), 16) || 239;
+  const g = parseInt(hex.slice(2, 4), 16) || 68;
+  const b = parseInt(hex.slice(4, 6), 16) || 35;
+  const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  const accentInk = lum > 0.64 ? "#090b10" : "#ffffff";
+
+  return (
+    <AbsoluteFill style={{ background: "#0b0d10", overflow: "hidden", fontFamily }}>
+      {/* Softly Blurred Warm-Dark Studio Room Bokeh */}
+      <AbsoluteFill data-layout-role="background" style={{ zIndex: 1 }}>
+        <Img
+          src={backgroundImage}
+          style={{
+            width: "100%",
+            height: "100%",
+            objectFit: "cover",
+            transform: "scale(1.08)",
+            filter: "blur(8px) brightness(0.56) saturate(1.1) contrast(1.12)",
+          }}
+        />
+        <AbsoluteFill
+          data-layout-ignore="true"
+          style={{
+            background:
+              "radial-gradient(ellipse 68% 72% at 50% 50%, rgba(8,10,12,0.18) 0%, rgba(6,8,10,0.58) 100%)",
+          }}
+        />
+      </AbsoluteFill>
+
+      {/* Left Extreme Close-Up Speaker — fixed-center anchor locks face at x=165px (12.9%) for dramatic macro presence! */}
+      <div
+        style={{
+          position: "absolute",
+          left: -255,
+          width: 840,
+          bottom: -36,
+          height: Math.round(746 * safeL),
+          display: "flex",
+          justifyContent: "center",
+          alignItems: "flex-end",
+          zIndex: 5,
+        }}
+      >
+        <Img
+          src={leftSubjectImage}
+          style={{
+            height: "100%",
+            width: "auto",
+            maxWidth: "none",
+            display: "block",
+            filter: "contrast(1.08) saturate(1.06) drop-shadow(20px 10px 34px rgba(0,0,0,0.78))",
+          }}
+        />
+      </div>
+
+      {/* Right Extreme Close-Up Speaker — mirrored fixed-center anchor locks face at x=1115px (87.1%)! */}
+      <div
+        style={{
+          position: "absolute",
+          right: -255,
+          width: 840,
+          bottom: -36,
+          height: Math.round(746 * safeR),
+          display: "flex",
+          justifyContent: "center",
+          alignItems: "flex-end",
+          zIndex: 5,
+        }}
+      >
+        <Img
+          src={rightSubjectImage}
+          style={{
+            height: "100%",
+            width: "auto",
+            maxWidth: "none",
+            display: "block",
+            filter: "contrast(1.08) saturate(1.06) drop-shadow(-20px 10px 34px rgba(0,0,0,0.78))",
+          }}
+        />
+      </div>
+
+      {/* Center Column of Individual Razor-Sharp Black Label Bars + Final Vermilion Punch Bar */}
+      <div
+        style={{
+          position: "absolute",
+          left: 340,
+          right: 340,
+          top: "50%",
+          transform: "translateY(-50%)",
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "center",
+          gap: 14,
+          zIndex: 10,
+        }}
+      >
+        {cleanLines.map((ln, idx) => (
+          <div
+            key={idx}
+            style={{
+              background: "#000000",
+              padding: "6px 26px 10px",
+              borderRadius: 0,
+              boxShadow: "0 12px 30px rgba(0,0,0,0.62)",
+              display: "inline-flex",
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+          >
+            <span
+              style={{
+                fontFamily,
+                fontSize,
+                fontWeight: 800,
+                color: "#ffffff",
+                letterSpacing: "-0.025em",
+                lineHeight: 1.02,
+                whiteSpace: "nowrap",
+              }}
+            >
+              {ln}
+            </span>
+          </div>
+        ))}
+
+        {accentLine && (
+          <div
+            style={{
+              background: accentColor,
+              padding: "6px 28px 11px",
+              borderRadius: 0,
+              boxShadow: "0 14px 34px rgba(0,0,0,0.68)",
+              display: "inline-flex",
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+          >
+            <span
+              style={{
+                fontFamily,
+                fontSize,
+                fontWeight: 800,
+                color: accentInk,
+                letterSpacing: "-0.025em",
+                lineHeight: 1.02,
+                whiteSpace: "nowrap",
+              }}
+            >
+              {accentLine}
+            </span>
+          </div>
+        )}
+      </div>
+
+      <FilmGrainOverlay opacity={0.045} />
+    </AbsoluteFill>
+  );
+};

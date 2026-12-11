@@ -2390,6 +2390,7 @@ export {
   MentorKeynoteWaves,
   GeopoliticsNewsSplit,
   DebateHeroColumn,
+  PodcastStackedBars,
   type WhiteboardCluster,
 } from "./ViralThumbnailTemplates";
 

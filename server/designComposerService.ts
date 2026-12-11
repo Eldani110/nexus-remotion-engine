@@ -48,7 +48,8 @@ export type DesignTemplateId =
   | "editorial_bw_highlight"
   | "mentor_keynote_waves"
   | "geopolitics_news_split"
-  | "debate_hero_column";
+  | "debate_hero_column"
+  | "podcast_stacked_bars";
 
 export interface DesignAssetInput {
   url?: string;
@@ -318,6 +319,13 @@ export const DESIGN_TEMPLATES_CATALOG = [
     requiredFields: ["topLine", "mainStat", "highlightPill", "background", "leftSubject", "rightSubject"],
     optionalFields: ["accentColor", "leftScale", "rightScale"],
   },
+  {
+    id: "podcast_stacked_bars",
+    label: "Podcast Barras Negras Apiladas + Remate Naranja (Estilo '¡Olvida / tu logo y / céntrate / aquí!')",
+    bestFor: "Podcasts de negocios, marketing, entrevistas intensas o frases gancho conversacionales: 2 primerísimos planos macro flanqueando los bordes + 3 barras negras individuales con texto blanco limpio en oración + 1 barra final de color vibrante (naranja/rojo) centradas en columna",
+    requiredFields: ["topLine", "mainStat", "highlightPill", "background", "leftSubject", "rightSubject"],
+    optionalFields: ["accentColor", "leftScale", "rightScale"],
+  },
 ] as const;
 
 function sanitizeId(raw: string): string {
@@ -535,7 +543,7 @@ export async function buildDesignXRaySheet(params: {
 
   // Template-specific lane annotations
   let laneOverlays = "";
-  if (template === "podcast_hero_quote" || template === "podcast_faceoff_bold" || template === "dark_studio_podcast" || template === "debate_hero_column") {
+  if (template === "podcast_hero_quote" || template === "podcast_faceoff_bold" || template === "dark_studio_podcast" || template === "debate_hero_column" || template === "podcast_stacked_bars") {
     laneOverlays = `
       <rect x="14" y="138" width="376" height="572" fill="none" stroke="#22c55e" stroke-width="2.5" stroke-dasharray="10 6"/>
       <text x="24" y="160" fill="#4ade80" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" font-weight="700">CARRIL IZQ ${leftHeadPct ? `(cabeza ${leftHeadPct}%)` : ""}</text>
@@ -978,6 +986,33 @@ function buildArchetypeJsx(params: {
     };
   }
 
+  if (template === "podcast_stacked_bars") {
+    const rawBlackParts: string[] = [];
+    if (recipe.topLine) rawBlackParts.push(...recipe.topLine.split(/\n+/));
+    if (recipe.mainStat) rawBlackParts.push(...recipe.mainStat.split(/\n+/));
+    if (rawBlackParts.length === 0 && recipe.headline) {
+      const words = recipe.headline.trim().split(/\s+/).filter(Boolean);
+      for (let i = 0; i < words.length && rawBlackParts.length < 3; i += 2) {
+        rawBlackParts.push(words.slice(i, i + 2).join(" "));
+      }
+    }
+    const cleanBars = rawBlackParts.map((s) => s.trim()).filter(Boolean).slice(0, 3);
+    const finalAccent = (recipe.highlightPill || recipe.subtitle || "aquí!").trim();
+    return {
+      imports: ["PodcastStackedBars"],
+      jsx: `<PodcastStackedBars
+        lines={${JSON.stringify(cleanBars.length > 0 ? cleanBars : ["¡Olvida", "tu logo y", "céntrate"])}}
+        accentLine=${escapeJsStr(finalAccent)}
+        backgroundImage=${escapeJsStr(resolvedBg || "")}
+        leftSubjectImage=${escapeJsStr(resolvedLeft || resolvedSubject || "")}
+        rightSubjectImage=${escapeJsStr(resolvedRight || resolvedSubject || "")}
+        accentColor=${escapeJsStr(recipe.accentColor && recipe.accentColor !== "auto" ? effectiveAccent : "#ef4423")}
+        leftScale={${leftScale}}
+        rightScale={${rightScale}}${fontProp}
+      />`,
+    };
+  }
+
   if (template === "podcast_hero_quote") {
     const tint =
       recipe.tintColor !== undefined
@@ -1270,6 +1305,7 @@ export async function composeDesign(params: {
     mentor_keynote_waves: "dark_drama",
     geopolitics_news_split: "dark_drama",
     debate_hero_column: "finance_market",
+    podcast_stacked_bars: "podcast_studio",
   };
 
   const buildingObj = normalizeAssetObj(recipe.buildingImage);
@@ -1605,6 +1641,7 @@ export default ${id};
     "mentor_keynote_waves",
     "geopolitics_news_split",
     "debate_hero_column",
+    "podcast_stacked_bars",
     "concept_diagram_behind",
     "curve_story_grid",
     "whiteboard_mindmap",
