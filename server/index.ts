@@ -2580,9 +2580,28 @@ apiRouter.get("/design/templates", (_req, res) => {
   });
 });
 
+// Helper: flatten nested recipe wrappers (props / templateProps / fields / params / changes / data)
+// that LLMs sometimes send around compose_design / refine_design parameters.
+function flattenDesignRequestBody(raw: unknown): Record<string, any> {
+  const base = raw && typeof raw === "object" && !Array.isArray(raw) ? { ...(raw as Record<string, any>) } : {};
+  const wrapperKeys = ["templateProps", "props", "fields", "params", "changes", "recipe", "data"] as const;
+  for (const key of wrapperKeys) {
+    const nested = base[key];
+    if (nested && typeof nested === "object" && !Array.isArray(nested)) {
+      for (const [k, v] of Object.entries(nested)) {
+        if (base[k] === undefined) {
+          base[k] = v;
+        }
+      }
+      delete base[key];
+    }
+  }
+  return base;
+}
+
 apiRouter.post("/design/compose", async (req, res) => {
   try {
-    const body = req.body || {};
+    const body = flattenDesignRequestBody(req.body);
     const templateRaw = String(body.template || body.style || body.archetype || "podcast_hero_quote")
       .trim()
       .toLowerCase();
@@ -2616,6 +2635,23 @@ apiRouter.post("/design/compose", async (req, res) => {
       leftLabel: typeof body.leftLabel === "string" ? body.leftLabel : undefined,
       rightLabel: typeof body.rightLabel === "string" ? body.rightLabel : undefined,
       centerBadgeText: typeof body.centerBadgeText === "string" ? body.centerBadgeText : undefined,
+      // Extended slots for the 11 viral studio templates
+      archivePhoto: body.archivePhoto ?? body.archiveImage ?? body.vintagePhoto,
+      headlineLeft: typeof body.headlineLeft === "string" ? body.headlineLeft : undefined,
+      headlineAccent: typeof body.headlineAccent === "string" ? body.headlineAccent : undefined,
+      mainLine: typeof body.mainLine === "string" ? body.mainLine : undefined,
+      accentLine: typeof body.accentLine === "string" ? body.accentLine : undefined,
+      highlightWord: typeof body.highlightWord === "string" ? body.highlightWord : undefined,
+      mainWord: typeof body.mainWord === "string" ? body.mainWord : undefined,
+      actLeftTitle: typeof body.actLeftTitle === "string" ? body.actLeftTitle : undefined,
+      actLeftSub: typeof body.actLeftSub === "string" ? body.actLeftSub : undefined,
+      actRightTitle: typeof body.actRightTitle === "string" ? body.actRightTitle : undefined,
+      actRightSub: typeof body.actRightSub === "string" ? body.actRightSub : undefined,
+      pointLabels: Array.isArray(body.pointLabels) ? body.pointLabels : undefined,
+      curveLabels: Array.isArray(body.curveLabels) ? body.curveLabels : undefined,
+      clusters: Array.isArray(body.clusters) ? body.clusters : undefined,
+      invertLogoToWhite: typeof body.invertLogoToWhite === "boolean" ? body.invertLogoToWhite : undefined,
+      arrowColor: typeof body.arrowColor === "string" ? body.arrowColor : undefined,
       background: body.background ?? body.backgroundImage,
       rightBackground: body.rightBackground ?? body.rightBackgroundImage,
       aiBackgroundCategory: typeof body.aiBackgroundCategory === "string" ? body.aiBackgroundCategory : typeof body.backgroundCategory === "string" ? body.backgroundCategory : undefined,
@@ -2677,7 +2713,7 @@ apiRouter.post("/design/compose", async (req, res) => {
 
 apiRouter.post("/design/refine", async (req, res) => {
   try {
-    const body = req.body || {};
+    const body = flattenDesignRequestBody(req.body);
     const designId = String(body.designId || body.id || body.compositionId || body.composition || "").trim();
     if (!designId) {
       res.status(400).json({ error: "Debes indicar 'designId' (el ID devuelto por 'compose_design') para refinar el diseño." });
@@ -2695,6 +2731,8 @@ apiRouter.post("/design/refine", async (req, res) => {
     if (body.rightSubjectImage !== undefined && body.rightSubject === undefined) changes.rightSubject = body.rightSubjectImage;
     if (body.subjectImage !== undefined && body.subject === undefined) changes.subject = body.subjectImage;
     if (body.logoImage !== undefined && body.logo === undefined) changes.logo = body.logoImage;
+    if (body.archiveImage !== undefined && body.archivePhoto === undefined) changes.archivePhoto = body.archiveImage;
+    if (body.vintagePhoto !== undefined && body.archivePhoto === undefined) changes.archivePhoto = body.vintagePhoto;
 
     const result = await refineDesign({
       designId,
