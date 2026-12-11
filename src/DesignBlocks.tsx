@@ -1,6 +1,17 @@
 import React, { useMemo } from "react";
 import { AbsoluteFill, Img } from "remotion";
 import { loadVideoFont, type VideoFontName } from "./FontsLibrary";
+export {
+  useDesignGrid,
+  SmartPortrait,
+  StudioAtmosphere,
+  BalancedHeadline,
+  type DesignGridOptions,
+  type SmartPortraitMetrics,
+  type SmartPortraitProps,
+  type StudioAtmosphereProps,
+  type BalancedHeadlineProps,
+} from "./DesignStudioKit";
 import { FilmGrainOverlay, LightLeakOverlay, TornPaperPhoto } from "./ThumbnailArchetypes";
 
 // ============================================================================

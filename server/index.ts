@@ -104,6 +104,7 @@ import {
   enhanceSubjectPhoto,
   preparePhotoBackground,
   extractImagePalette,
+  analyzeReferenceDesign,
   SERVER_DESIGN_PRESETS,
   type PhotoGradePreset,
 } from "./graphicDesignService";
@@ -748,8 +749,9 @@ function buildCapabilitiesPayload() {
         composeDesign: "POST /design/compose (acelerador opcional con 9 arquetipos editables — genera el TSX editable en src/custom/ para que puedas partir de él o pulirlo libremente luego con patch_composition + render_design)",
         refineDesign: "POST /design/refine (atajo semántico para retocar una composición creada con compose_design; para cambios creativos libres edita directo el TSX con patch_composition + render_design)",
         listDesignTemplates: "GET /design/templates (lista los 9 templates opcionales de punto de partida y sus campos JSON)",
-        renderDesign: "POST /design/render (MOTOR PRINCIPAL DE ESTUDIO LIBRE — renderiza cualquier composición TSX personalizada de miniatura, post, infografía o flyer en PNG/JPG/WebP a resolución completa en ~2s + ejecuta Auditoría DOM Rayos X en Chromium 1:1 + test 240px móvil + control automático de hombros/contraste)",
-        auditDesign: "POST /design/audit (auditoría matemática + TSX de un diseño/miniatura ya creado o renderizado: score 0-100, darkPixelPct, contrastSpread, zona 14:25 y defectos accionables)",
+        renderDesign: "POST /design/render (MOTOR PRINCIPAL DE ESTUDIO LIBRE — renderiza cualquier composición TSX personalizada de miniatura, post, infografía o flyer en PNG/JPG/WebP a resolución completa en ~2s + ejecuta Auditoría DOM Rayos X en Chromium 1:1 + Contraste Local WCAG detrás de cada texto + Mapa de Peso Visual por Cuadrantes + test 240px móvil + control automático de hombros)",
+        analyzeReference: "POST /design/analyze-reference (Reference Blueprint Extractor: analiza cualquier imagen de referencia —URL, localPath o chat attachmentIndex— y devuelve dimensiones/preset, paleta HEX real, temperatura de luz, mapa de peso visual por cuadrantes y receta de grilla/SmartPortrait para clonar su arquitectura profesional con tu contenido)",
+        auditDesign: "POST /design/audit (auditoría matemática + TSX de un diseño/miniatura ya creado o renderizado: score 0-100, visualBalance por cuadrantes, darkPixelPct, contrastSpread, zona 14:25 y defectos accionables)",
         renderCarousel: "POST /design/carousel (renderiza en lote las láminas 0..N-1 de un carrusel en PNG/JPG a resolución completa + hoja visual de contactos QA)",
         renderThumbnailVariants: "POST /design/thumbnail-variants (renderiza 2-4 variantes A/B/C de miniatura desde los frames 0..N-1 + genera Simulador de Feed Real de YouTube Desktop y Móvil 220px con reloj 14:25 + designAudits automáticos)",
         removeBackground: "POST /image/remove-bg (recorta el fondo localmente en PNG transparente con @imgly/background-removal-node — acepta base64/chat attachmentIndex, url, localPath o mediaFileName)",
@@ -779,7 +781,8 @@ function buildCapabilitiesPayload() {
         "@remotion/lottie (Lottie — animaciones vectoriales After Effects sincronizadas frame a frame)",
         "lucide-react (1,500+ iconos vectoriales profesionales: ShieldAlert, Scale, Gavel, Coins, TrendingUp, Rocket, Brain, Sparkles, CheckCircle2, etc.)",
         "@remotion/transitions (TransitionSeries, linearTiming, springTiming) y @remotion/transitions/fade, /slide, /wipe, /flip",
-        "../DesignBlocks (Lego de Estudio para diseñar CUALQUIER formato desde 0: AutoFitText, PhotoBackdrop, MultiColumnBackdrop, StudioStageBackdrop, MultiSubjectRow, FramedPhoto, MagazineMasthead, OfferBurstBadge, CensoredBar)",
+        "../DesignStudioKit (BLOQUES ATÓMICOS DE CALIDAD PHOTOSHOP/FIGMA SIN PLANTILLAS RÍGIDAS — también re-exportados en ../DesignBlocks: useDesignGrid grilla matemática de 12 columnas y tercios col/row/area, SmartPortrait anclaje por línea de ojos y escala 1:1 de cabeza con doble sombra y armonización ambiental, StudioAtmosphere pegamento óptico 3 planos con backlight/scrim/light-leak/bokeh/grano, BalancedHeadline tipografía balanceada con auto-fit y halo protector de contraste)",
+        "../DesignBlocks (Lego de Estudio para diseñar CUALQUIER formato desde 0: AutoFitText, PhotoBackdrop, MultiColumnBackdrop, StudioStageBackdrop, MultiSubjectRow, FramedPhoto, MagazineMasthead, OfferBurstBadge, CensoredBar + re-exporta useDesignGrid, SmartPortrait, StudioAtmosphere, BalancedHeadline)",
         "../ThumbnailArchetypes (9 arquetipos cerrados de alto CTR 100% foto real con proporciones y carriles anti-colisión: BrandHistoryBanner, RivalryDualPortrait, PodcastHeroQuote, DocumentaryPoster, CreatorReaction, EditorialCollage, SplitCompare, BrutalStat, ProductShowcase3D + GrungeBrushBanner, FilmGrainOverlay, LightLeakOverlay, PaperTextureOverlay, HighlighterText, TornPaperPhoto)",
         "../GraphicDesignKit (ThumbnailCanvas, ImpactText, CutoutSubject, AccentBadge, AnnotationArrow, AnnotationCircle, InfographicCanvas, KpiStatCard, TimelineSteps, CompareSplit, GraphicBarChart, GraphicDonutChart, CarouselSlide, DESIGN_PRESETS — también re-exporta todos los ThumbnailArchetypes)",
         "../ChartsLibrary (AnimatedBarChart, AnimatedLineChart, AnimatedDonutChart, ProgressRing, AnimatedCounter, ComparisonBadge, TimelineSteps)",
@@ -2824,9 +2827,12 @@ apiRouter.post("/image/enhance-subject", async (req, res) => {
       framing,
       clarity: body.clarity !== undefined ? Number(body.clarity) : 0.7,
       tone,
-      rimColor: typeof body.rimColor === "string" ? body.rimColor : "#facc15",
+      rimColor: typeof body.rimColor === "string" ? body.rimColor : undefined,
       rimSide,
       rimStrength: body.rimStrength !== undefined ? Number(body.rimStrength) : 0.45,
+      matchBackgroundUrl: typeof body.matchBackgroundUrl === "string" ? body.matchBackgroundUrl : typeof body.backgroundUrl === "string" ? body.backgroundUrl : undefined,
+      ambientTintColor: typeof body.ambientTintColor === "string" ? body.ambientTintColor : undefined,
+      ambientStrength: body.ambientStrength !== undefined ? Number(body.ambientStrength) : 0.12,
       returnBase64: body.returnBase64 !== false,
       mediaDir: MEDIA_DIR,
       cutoutsDir: CUTOUTS_DIR,
@@ -2874,6 +2880,22 @@ apiRouter.post("/image/palette", async (req, res) => {
   try {
     const body = req.body || {};
     const result = await extractImagePalette({
+      base64: typeof body.base64 === "string" ? body.base64 : typeof body.imageBase64 === "string" ? body.imageBase64 : typeof body.dataUrl === "string" ? body.dataUrl : undefined,
+      url: typeof body.url === "string" ? body.url : typeof body.imageUrl === "string" ? body.imageUrl : undefined,
+      localPath: typeof body.localPath === "string" ? body.localPath : undefined,
+      mediaFileName: typeof body.mediaFileName === "string" ? body.mediaFileName : typeof body.sourceFileName === "string" ? body.sourceFileName : undefined,
+      mediaDir: MEDIA_DIR,
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+apiRouter.post("/design/analyze-reference", async (req, res) => {
+  try {
+    const body = req.body || {};
+    const result = await analyzeReferenceDesign({
       base64: typeof body.base64 === "string" ? body.base64 : typeof body.imageBase64 === "string" ? body.imageBase64 : typeof body.dataUrl === "string" ? body.dataUrl : undefined,
       url: typeof body.url === "string" ? body.url : typeof body.imageUrl === "string" ? body.imageUrl : undefined,
       localPath: typeof body.localPath === "string" ? body.localPath : undefined,

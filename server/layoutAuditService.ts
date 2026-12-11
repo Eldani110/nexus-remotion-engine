@@ -29,6 +29,14 @@ export interface LayoutDefect {
   secondBox?: CanvasRect;
 }
 
+export interface TextBoxSnapshot extends CanvasRect {
+  text: string;
+  fontSize: number;
+  textColor?: string;
+  bgColor?: string;
+  hasStroke?: boolean;
+}
+
 export interface FrameLayoutAuditResult {
   frame: number;
   timeSec: number;
@@ -50,6 +58,7 @@ export interface FrameLayoutAuditResult {
   };
   defects: LayoutDefect[];
   highlightBoxes: Array<CanvasRect & { severity: "error" | "warning" }>;
+  textBoxes?: TextBoxSnapshot[];
 }
 
 export interface CompositionLayoutAuditSummary {
@@ -161,6 +170,9 @@ interface RawDomNodeInfo {
   clipsY: boolean;
   fontSize: number;
   zIndex: number;
+  textColor?: string;
+  bgColor?: string;
+  hasStroke?: boolean;
 }
 
 interface RawDomFrameSnapshot {
@@ -491,6 +503,18 @@ function analyzeFrameDomGeometry(params: {
   const errorCount = sortedDefects.filter((d) => d.severity === "error").length;
   const warningCount = sortedDefects.filter((d) => d.severity === "warning").length;
 
+  const textBoxes: TextBoxSnapshot[] = foreground
+    .filter((n) => n.hasDirectText && n.text.length >= 2 && n.w >= 20 && n.h >= 12)
+    .slice(0, 24)
+    .map((n) => ({
+      ...clampRect({ x: n.x, y: n.y, w: n.w, h: n.h }, width, height),
+      text: n.text,
+      fontSize: Math.round(n.fontSize || 0),
+      textColor: n.textColor,
+      bgColor: n.bgColor,
+      hasStroke: n.hasStroke,
+    }));
+
   return {
     frame,
     timeSec,
@@ -504,6 +528,7 @@ function analyzeFrameDomGeometry(params: {
     contentBounds,
     defects: sortedDefects,
     highlightBoxes: highlightBoxes.slice(0, 12),
+    textBoxes,
   };
 }
 
@@ -646,7 +671,10 @@ const DOM_SNAPSHOT_IIFE = `(function(canvasW, canvasH) {
       clipsX: overflowX === "hidden" || overflowX === "clip",
       clipsY: overflowY === "hidden" || overflowY === "clip",
       fontSize: parseFloat(style.fontSize || "0") || 0,
-      zIndex: parseInt(style.zIndex || "0", 10) || 0
+      zIndex: parseInt(style.zIndex || "0", 10) || 0,
+      textColor: style.color || "",
+      bgColor: (bg && bg !== "transparent" && bg !== "rgba(0, 0, 0, 0)") ? bg : "",
+      hasStroke: parseFloat(style.webkitTextStrokeWidth || "0") >= 2 || (style.textShadow && style.textShadow !== "none" && style.textShadow.length > 25)
     });
   }
   for (var i = 0; i < keptEls.length; i++) {

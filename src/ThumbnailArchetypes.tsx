@@ -1027,7 +1027,7 @@ export const ProductShowcase3D: React.FC<{
 );
 
 /** Exact Canvas 2D text width measurer so headlines NEVER overflow into faces or leave dead margins. */
-function fitSingleLineFontSize(
+export function fitSingleLineFontSize(
   text: string,
   fontFamily: string,
   maxWidthPx: number,

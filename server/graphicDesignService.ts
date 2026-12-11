@@ -87,6 +87,21 @@ async function buildThumbnailLegibilityCheck(sourcePngPath: string, outputPath: 
   return `data:image/jpeg;base64,${fs.readFileSync(outputPath).toString("base64")}`;
 }
 
+export interface VisualBalanceMetrics {
+  leftWeightPct: number;
+  rightWeightPct: number;
+  topWeightPct: number;
+  bottomWeightPct: number;
+  quadrants: {
+    topLeftPct: number;
+    topRightPct: number;
+    bottomLeftPct: number;
+    bottomRightPct: number;
+  };
+  deadVoidPct: number;
+  focalQuadrant: "top-left" | "top-right" | "bottom-left" | "bottom-right";
+}
+
 export interface DesignAuditIssue {
   code: string;
   severity: "error" | "warning";
@@ -105,8 +120,100 @@ export interface DesignAuditReport {
     contrastSpread: number;
     topBannerDeadMarginPct: number;
     bottomRightEdgeScore: number;
+    portraitBalanceRatio?: number;
+    visualBalance?: VisualBalanceMetrics;
   };
   issues: DesignAuditIssue[];
+}
+
+function computeVisualBalanceFromLums(lums: Uint8Array, w: number, h: number): VisualBalanceMetrics {
+  const halfW = Math.floor(w / 2);
+  const halfH = Math.floor(h / 2);
+  let tl = 0;
+  let tr = 0;
+  let bl = 0;
+  let br = 0;
+
+  // 8x6 coarse grid for dead-void measurement
+  const cols = 8;
+  const rows = 6;
+  const cellEnergy = new Float64Array(cols * rows);
+  const cellCount = new Uint32Array(cols * rows);
+
+  for (let y = 1; y < h - 1; y++) {
+    const rowOff = y * w;
+    const gr = Math.min(rows - 1, Math.floor((y / h) * rows));
+    for (let x = 1; x < w - 1; x++) {
+      const c = lums[rowOff + x];
+      const gx = Math.abs(lums[rowOff + (x + 1)] - lums[rowOff + (x - 1)]);
+      const gy = Math.abs(lums[rowOff + w + x] - lums[rowOff - w + x]);
+      // Edge energy + gentle luminance lift so bright focal zones also register weight
+      const e = gx + gy + (c > 165 ? 8 : 0);
+      if (y < halfH) {
+        if (x < halfW) tl += e;
+        else tr += e;
+      } else {
+        if (x < halfW) bl += e;
+        else br += e;
+      }
+      const gc = Math.min(cols - 1, Math.floor((x / w) * cols));
+      const ci = gr * cols + gc;
+      cellEnergy[ci] += gx + gy;
+      cellCount[ci]++;
+    }
+  }
+
+  const totalE = Math.max(1, tl + tr + bl + br);
+  const topLeftPct = Number(((tl / totalE) * 100).toFixed(1));
+  const topRightPct = Number(((tr / totalE) * 100).toFixed(1));
+  const bottomLeftPct = Number(((bl / totalE) * 100).toFixed(1));
+  const bottomRightPct = Number(((br / totalE) * 100).toFixed(1));
+
+  const leftWeightPct = Number((topLeftPct + bottomLeftPct).toFixed(1));
+  const rightWeightPct = Number((100 - leftWeightPct).toFixed(1));
+  const topWeightPct = Number((topLeftPct + topRightPct).toFixed(1));
+  const bottomWeightPct = Number((100 - topWeightPct).toFixed(1));
+
+  let deadCells = 0;
+  for (let i = 0; i < cols * rows; i++) {
+    const avg = cellEnergy[i] / Math.max(1, cellCount[i]);
+    if (avg < 5.5) deadCells++;
+  }
+  const deadVoidPct = Number(((deadCells / (cols * rows)) * 100).toFixed(1));
+
+  const qPairs: Array<["top-left" | "top-right" | "bottom-left" | "bottom-right", number]> = [
+    ["top-left", topLeftPct],
+    ["top-right", topRightPct],
+    ["bottom-left", bottomLeftPct],
+    ["bottom-right", bottomRightPct],
+  ];
+  qPairs.sort((a, b) => b[1] - a[1]);
+
+  return {
+    leftWeightPct,
+    rightWeightPct,
+    topWeightPct,
+    bottomWeightPct,
+    quadrants: { topLeftPct, topRightPct, bottomLeftPct, bottomRightPct },
+    deadVoidPct,
+    focalQuadrant: qPairs[0][0],
+  };
+}
+
+function srgbChannelToLinear(c: number): number {
+  const s = Math.max(0, Math.min(255, c)) / 255;
+  return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+}
+
+function relativeLuminance(r: number, g: number, b: number): number {
+  return 0.2126 * srgbChannelToLinear(r) + 0.7152 * srgbChannelToLinear(g) + 0.0722 * srgbChannelToLinear(b);
+}
+
+function parseCssRgb(raw?: string): [number, number, number] | null {
+  if (!raw) return null;
+  const m = raw.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
+  if (!m) return null;
+  return [Number(m[1]), Number(m[2]), Number(m[3])];
 }
 
 /**
@@ -188,9 +295,31 @@ export async function auditDesignImage(params: {
     }
   }
   const bottomRightEdgeScore = Number((brEdgeSum / Math.max(1, brCount)).toFixed(1));
+  const visualBalance = computeVisualBalanceFromLums(lums, info.width, info.height);
 
   const issues: DesignAuditIssue[] = [];
   let score = 100;
+
+  if (Math.max(visualBalance.leftWeightPct, visualBalance.rightWeightPct) > 78) {
+    const heavySide = visualBalance.leftWeightPct > visualBalance.rightWeightPct ? "izquierda" : "derecha";
+    score -= 10;
+    issues.push({
+      code: "SPATIAL_IMBALANCE",
+      severity: "warning",
+      message: `Peso visual muy recargado hacia la ${heavySide} (IZQ ${visualBalance.leftWeightPct}% vs DER ${visualBalance.rightWeightPct}%).`,
+      fix: "Equilibra la composición usando useDesignGrid() (12 columnas / tercios) con un contrapeso visual en el lado opuesto (titular, badge, dato o segundo plano).",
+    });
+  }
+
+  if (visualBalance.deadVoidPct > 50) {
+    score -= 10;
+    issues.push({
+      code: "EXCESSIVE_DEAD_VOID",
+      severity: "warning",
+      message: `${visualBalance.deadVoidPct}% del lienzo son zonas vacías sin detalle ni contraste (huecos muertos).`,
+      fix: "Acércate más al sujeto (<SmartPortrait targetHeadPct={30}/>), amplía el titular (<BalancedHeadline/>) o añade textura/profundidad con <StudioAtmosphere/>.",
+    });
+  }
 
   if (darkPixelPct > 62) {
     score -= 25;
@@ -244,7 +373,7 @@ export async function auditDesignImage(params: {
   let portraitBalanceRatio: number | undefined;
   if (tsxSourcePath && fs.existsSync(tsxSourcePath)) {
     const src = fs.readFileSync(tsxSourcePath, "utf8");
-    const usesStudioKit = /(?:BrandHistoryBanner|RivalryDualPortrait|PodcastHeroQuote|DocumentaryPoster|CreatorReaction|EditorialCollage|SplitCompare|BrutalStat|ProductShowcase3D|PhotoBackdrop|MultiColumnBackdrop|StudioStageBackdrop|MultiSubjectRow|GrungeBrushBanner|AutoFitText|CutoutSubject|TornPaperPhoto|ImpactText|HighlighterText|FramedPhoto|EditorialHighlightCard|DocumentStampCard|HeroMetricCard|ProcessFlowStrip|SplitCompareStage|CalloutStage|EditorialPhotoPin|VectorShowcase|SafeCanvas|FitText)/.test(src);
+    const usesStudioKit = /(?:BrandHistoryBanner|RivalryDualPortrait|PodcastHeroQuote|DocumentaryPoster|CreatorReaction|EditorialCollage|SplitCompare|BrutalStat|ProductShowcase3D|PhotoBackdrop|MultiColumnBackdrop|StudioStageBackdrop|MultiSubjectRow|GrungeBrushBanner|AutoFitText|CutoutSubject|TornPaperPhoto|ImpactText|HighlighterText|FramedPhoto|EditorialHighlightCard|DocumentStampCard|HeroMetricCard|ProcessFlowStrip|SplitCompareStage|CalloutStage|EditorialPhotoPin|VectorShowcase|SafeCanvas|FitText|SmartPortrait|StudioAtmosphere|BalancedHeadline|useDesignGrid)/.test(src);
 
     if (/\b(?:WebkitMaskImage|maskImage)\s*:/i.test(src)) {
       score -= 25;
@@ -447,6 +576,7 @@ export async function auditDesignImage(params: {
       contrastSpread,
       topBannerDeadMarginPct,
       bottomRightEdgeScore,
+      visualBalance,
       ...(portraitBalanceRatio !== undefined ? { portraitBalanceRatio } : {}),
     },
     issues,
@@ -749,6 +879,86 @@ export async function renderGraphicDesign(params: {
             if (d.box) filteredBoxes.push({ ...d.box, severity: "warning" });
           }
         }
+        // Real Local WCAG Text Contrast Auditor:
+        // Samples the immediate border pixels around each Chromium text box on the rendered PNG
+        // and verifies readable contrast against the text's real foreground RGB color!
+        const textBoxes = (domFrameAudit.textBoxes || []).filter((tb) => tb.fontSize >= 20 && tb.w >= 28 && tb.h >= 16);
+        if (textBoxes.length > 0) {
+          try {
+            const { data: pngData, info: pngInfo } = await sharp(outputPath)
+              .removeAlpha()
+              .raw()
+              .toBuffer({ resolveWithObject: true });
+            const scaleX = pngInfo.width / Math.max(1, composition.width);
+            const scaleY = pngInfo.height / Math.max(1, composition.height);
+            let lowContrastReported = 0;
+
+            for (const tb of textBoxes) {
+              if (lowContrastReported >= 3) break;
+              const fgRgb = parseCssRgb(tb.textColor);
+              if (!fgRgb) continue;
+              const fgLum = relativeLuminance(fgRgb[0], fgRgb[1], fgRgb[2]);
+
+              // If the text element itself has a solid pill/badge backgroundColor, measure fg vs that exact pill bgColor!
+              let bgLum: number | null = null;
+              const ownBgRgb = parseCssRgb(tb.bgColor);
+              if (ownBgRgb) {
+                const alphaMatch = tb.bgColor?.match(/rgba\([^,]+,[^,]+,[^,]+,\s*([0-9.]+)\s*\)/i);
+                const ownAlpha = alphaMatch ? Number(alphaMatch[1]) : 1;
+                if (ownAlpha >= 0.72) {
+                  bgLum = relativeLuminance(ownBgRgb[0], ownBgRgb[1], ownBgRgb[2]);
+                }
+              }
+
+              if (bgLum === null) {
+                const x0 = Math.max(0, Math.round(tb.x * scaleX));
+                const y0 = Math.max(0, Math.round(tb.y * scaleY));
+                const x1 = Math.min(pngInfo.width - 1, Math.round((tb.x + tb.w) * scaleX));
+                const y1 = Math.min(pngInfo.height - 1, Math.round((tb.y + tb.h) * scaleY));
+                const pad = Math.max(3, Math.round(6 * scaleX));
+
+                // Sample perimeter ring just outside the text glyph box to estimate real local background luminance
+                let bgLumSum = 0;
+                let bgSamples = 0;
+                const samplePx = (px: number, py: number) => {
+                  if (px < 0 || px >= pngInfo.width || py < 0 || py >= pngInfo.height) return;
+                  const off = (py * pngInfo.width + px) * 3;
+                  bgLumSum += relativeLuminance(pngData[off], pngData[off + 1], pngData[off + 2]);
+                  bgSamples++;
+                };
+                const stepX = Math.max(2, Math.floor((x1 - x0) / 18));
+                const stepY = Math.max(2, Math.floor((y1 - y0) / 10));
+                for (let x = x0; x <= x1; x += stepX) {
+                  samplePx(x, Math.max(0, y0 - pad));
+                  samplePx(x, Math.min(pngInfo.height - 1, y1 + pad));
+                }
+                for (let y = y0; y <= y1; y += stepY) {
+                  samplePx(Math.max(0, x0 - pad), y);
+                  samplePx(Math.min(pngInfo.width - 1, x1 + pad), y);
+                }
+                if (bgSamples < 6) continue;
+                bgLum = bgLumSum / bgSamples;
+              }
+
+              const contrastRatio = (Math.max(fgLum, bgLum) + 0.05) / (Math.min(fgLum, bgLum) + 0.05);
+              // Text with thick protective stroke/shadow has higher perceived contrast; unstroked text needs >= 3.0:1
+              const minAcceptable = tb.hasStroke ? 1.85 : 3.0;
+              if (contrastRatio < minAcceptable) {
+                lowContrastReported++;
+                const sev: "error" | "warning" = contrastRatio < 1.8 ? "error" : "warning";
+                designAudit.score = Math.max(0, designAudit.score - (sev === "error" ? 18 : 9));
+                designAudit.issues.push({
+                  code: "LOW_LOCAL_TEXT_CONTRAST",
+                  severity: sev,
+                  message: `Contraste local bajo (${contrastRatio.toFixed(1)}:1) detrás del texto "${tb.text.slice(0, 32)}": en móvil 240px costará leerlo.`,
+                  fix: "Añade <StudioAtmosphere layer='behind' scrimZone='...' /> o backingGlow={true} + strokeWidth={6} en <BalancedHeadline /> para separar limpiamente las letras del fondo.",
+                });
+                filteredBoxes.push({ x: tb.x, y: tb.y, w: tb.w, h: tb.h, severity: sev });
+              }
+            }
+          } catch {}
+        }
+
         domHighlightBoxes = filteredBoxes.slice(0, 10);
         const domErrCnt = filteredDefects.filter((d) => d.severity === "error").length;
         const domWarnCnt = filteredDefects.filter((d) => d.severity === "warning").length;
@@ -1763,6 +1973,12 @@ export async function enhanceSubjectPhoto(params: {
   rimColor?: string; // e.g. "#38bdf8" or "#facc15"
   rimSide?: "left" | "right" | "both" | "top";
   rimStrength?: number; // 0..1 (default 0.45)
+  /** Optional target background URL/path to auto-match ambient color temperature & rim-light! */
+  matchBackgroundUrl?: string;
+  /** Optional explicit hex ambient tint color (e.g. "#22c55e") blended 8-14% into cutout shadows/edges */
+  ambientTintColor?: string;
+  /** Ambient color-match blend strength 0..0.35 (default 0.12 when matchBackgroundUrl/ambientTintColor is provided) */
+  ambientStrength?: number;
   returnBase64?: boolean;
   mediaDir: string;
   cutoutsDir: string;
@@ -1773,13 +1989,33 @@ export async function enhanceSubjectPhoto(params: {
     framing = "bust",
     clarity = 0.7,
     tone = "natural",
-    rimColor = "#facc15",
     rimSide = "both",
     rimStrength = 0.45,
+    matchBackgroundUrl,
+    ambientTintColor,
+    ambientStrength = 0.12,
     returnBase64 = true,
     cutoutsDir,
     baseUrl,
   } = params;
+  let effectiveRimColor = params.rimColor || "#facc15";
+  let matchedAmbientHex: string | undefined = ambientTintColor;
+
+  // Automatic Background Color-Match (Photoshop optical color harmonization!)
+  if (matchBackgroundUrl && !matchedAmbientHex) {
+    try {
+      const bgPal = await extractImagePalette({ url: matchBackgroundUrl, mediaDir: params.mediaDir });
+      const detectedAccent = bgPal.recommendedPalette?.rimGlowColor || bgPal.recommendedPalette?.accentColor;
+      if (detectedAccent) {
+        matchedAmbientHex = detectedAccent;
+        if (!params.rimColor || params.rimColor === "auto") {
+          effectiveRimColor = detectedAccent;
+        }
+      }
+    } catch {}
+  } else if (matchedAmbientHex && (!params.rimColor || params.rimColor === "auto")) {
+    effectiveRimColor = matchedAmbientHex;
+  }
 
   fs.mkdirSync(cutoutsDir, { recursive: true });
   const { buffer, sourceLabel } = await resolveInputImageBuffer(params);
@@ -1922,9 +2158,31 @@ export async function enhanceSubjectPhoto(params: {
   const h = alphaOut.info.height;
   const alphaRaw = alphaOut.data;
 
+  // Subtle Photoshop Ambient Color Harmonization (blends 8-14% of background ambient light into cutout shadows/midtones)
+  if (matchedAmbientHex && ambientStrength > 0.01 && w > 8 && h > 8) {
+    try {
+      const ambRgb = hexToRgb(matchedAmbientHex);
+      const ambFactor = Math.max(0.03, Math.min(0.28, ambientStrength));
+      const { data: rgbaRaw } = await sharp(enhancedBuf).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+      const outRgba = Buffer.from(rgbaRaw);
+      for (let i = 0; i < w * h; i++) {
+        const p = i * 4;
+        const a = outRgba[p + 3];
+        if (a < 20) continue;
+        // Weight ambient wash slightly stronger in shadows/midtones than specular skin highlights
+        const lum = (0.299 * outRgba[p] + 0.587 * outRgba[p + 1] + 0.114 * outRgba[p + 2]) / 255;
+        const wMix = ambFactor * (1.15 - lum * 0.55);
+        outRgba[p] = Math.min(255, Math.round(outRgba[p] * (1 - wMix) + ambRgb.r * wMix));
+        outRgba[p + 1] = Math.min(255, Math.round(outRgba[p + 1] * (1 - wMix) + ambRgb.g * wMix));
+        outRgba[p + 2] = Math.min(255, Math.round(outRgba[p + 2] * (1 - wMix) + ambRgb.b * wMix));
+      }
+      enhancedBuf = await sharp(outRgba, { raw: { width: w, height: h, channels: 4 } }).png().toBuffer();
+    } catch {}
+  }
+
   // Real Optical Light Wrap / Directional Rim-Light painted cleanly ONLY on the outer alpha edge
-  if (rimColor && rimStrength > 0.05 && w > 8 && h > 8) {
-    const rgb = hexToRgb(rimColor);
+  if (effectiveRimColor && rimStrength > 0.05 && w > 8 && h > 8) {
+    const rgb = hexToRgb(effectiveRimColor);
     const blurSigma = Math.max(3, Math.min(16, Math.round(Math.min(w, h) * 0.012)));
     const blurredOut = await sharp(alphaRaw, { raw: { width: w, height: h, channels: 1 } })
       .blur(blurSigma)
@@ -2016,6 +2274,7 @@ export async function enhanceSubjectPhoto(params: {
     height: h,
     autoUpscaled,
     aspectRatio: finalMetrics.aspectRatio,
+    ...(matchedAmbientHex ? { ambientColorMatched: matchedAmbientHex, rimColorApplied: effectiveRimColor } : {}),
     framingMetrics: {
       isLikelyPortrait: finalMetrics.isLikelyPortrait,
       framingRequested: framing,
@@ -2227,5 +2486,119 @@ export async function renderThumbnailVariants(params: {
     designAudits: variantAudits,
     variants: variants.map(({ outputPath: _drop, ...rest }) => rest),
     stills,
+  };
+}
+
+/**
+ * Reference Blueprint Extractor (ZERO generative AI):
+ * Analyzes ANY reference thumbnail, infographic, poster, or carousel slide and returns its exact
+ * structural blueprint: dimensions/preset, dominant HEX palette with weights, color temperature,
+ * quadrant visual weight heatmap, darkness/contrast profile, and actionable DesignStudioKit hints
+ * so the agent can reproduce that studio architecture with its own content & brand!
+ */
+export async function analyzeReferenceDesign(params: {
+  base64?: string;
+  url?: string;
+  localPath?: string;
+  mediaFileName?: string;
+  mediaDir: string;
+}) {
+  const { buffer, sourceLabel } = await resolveInputImageBuffer(params);
+  const meta = await sharp(buffer).metadata();
+  const origW = meta.width || 1280;
+  const origH = meta.height || 720;
+  const ar = Number((origW / Math.max(1, origH)).toFixed(2));
+
+  let recommendedPreset: keyof typeof SERVER_DESIGN_PRESETS = "youtube_thumbnail";
+  if (ar >= 1.5) recommendedPreset = "youtube_thumbnail";
+  else if (ar >= 0.9 && ar <= 1.15) recommendedPreset = "instagram_post";
+  else if (ar >= 0.72 && ar < 0.9) recommendedPreset = "instagram_portrait";
+  else if (ar >= 0.5 && ar < 0.72) recommendedPreset = "story_cover";
+  else recommendedPreset = "infographic_vertical";
+
+  const sampleW = 240;
+  const sampleH = Math.max(120, Math.round(sampleW * (origH / Math.max(1, origW))));
+  const { data, info } = await sharp(buffer)
+    .resize(sampleW, sampleH, { fit: "fill" })
+    .removeAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+
+  const totalPx = info.width * info.height;
+  const lums = new Uint8Array(totalPx);
+  let darkCount = 0;
+  let brightCount = 0;
+  let warmSum = 0;
+  let coolSum = 0;
+  let satSum = 0;
+
+  for (let i = 0; i < totalPx; i++) {
+    const r = data[i * 3];
+    const g = data[i * 3 + 1];
+    const b = data[i * 3 + 2];
+    const lum = Math.round(0.299 * r + 0.587 * g + 0.114 * b);
+    lums[i] = lum;
+    if (lum < 28) darkCount++;
+    if (lum > 215) brightCount++;
+    warmSum += r - b;
+    coolSum += b - r;
+    const mx = Math.max(r, g, b);
+    const mn = Math.min(r, g, b);
+    satSum += mx > 0 ? (mx - mn) / mx : 0;
+  }
+
+  const sorted = Array.from(lums).sort((a, b) => a - b);
+  const p10 = sorted[Math.floor(totalPx * 0.1)] || 0;
+  const p95 = sorted[Math.floor(totalPx * 0.95)] || 0;
+  const contrastSpread = p95 - p10;
+  const darkPixelPct = Number(((darkCount / Math.max(1, totalPx)) * 100).toFixed(1));
+  const brightPixelPct = Number(((brightCount / Math.max(1, totalPx)) * 100).toFixed(1));
+  const avgWarm = warmSum / Math.max(1, totalPx);
+  const avgSat = satSum / Math.max(1, totalPx);
+
+  const lightTemperature: "warm" | "cool" | "neon" | "neutral" =
+    avgSat > 0.52 ? "neon" : avgWarm > 14 ? "warm" : avgWarm < -14 ? "cool" : "neutral";
+
+  const visualBalance = computeVisualBalanceFromLums(lums, info.width, info.height);
+  const paletteRes = await extractImagePalette({
+    base64: `data:image/png;base64,${buffer.toString("base64")}`,
+    mediaDir: params.mediaDir,
+  });
+
+  const isHorizontalBalanced = Math.abs(visualBalance.leftWeightPct - visualBalance.rightWeightPct) <= 14;
+  const suggestedLayout =
+    recommendedPreset === "youtube_thumbnail"
+      ? isHorizontalBalanced
+        ? "Composición simétrica/dual equilibrada (ej. 2 focos a izquierda y derecha con centro en columnas 5..8 usando useDesignGrid(12) + 2x <SmartPortrait eyeY={0.36} targetHeadPct={29} />)"
+        : visualBalance.leftWeightPct > visualBalance.rightWeightPct
+          ? "Foco principal a la IZQUIERDA (cols 1..6) + contrapeso/titular a la DERECHA (cols 7..12) con <StudioAtmosphere layer='behind' scrimZone='right' />"
+          : "Titular/datos a la IZQUIERDA (cols 1..6) + protagonista/objeto a la DERECHA (cols 7..12) con <StudioAtmosphere layer='behind' scrimZone='left' />"
+      : "Retícula editorial vertical de 12 columnas (useDesignGrid) con bloque titular superior, zonas de contenido en <SafeStack> y ~25-35% de aire limpio.";
+
+  return {
+    ok: true,
+    kind: "reference_blueprint",
+    source: sourceLabel,
+    dimensions: { width: origW, height: origH, aspectRatio: ar },
+    recommendedPreset,
+    palette: paletteRes.palette,
+    recommendedPalette: paletteRes.recommendedPalette,
+    lighting: {
+      lightTemperature,
+      darkPixelPct,
+      brightPixelPct,
+      contrastSpread,
+      mood:
+        darkPixelPct > 42
+          ? "Alto drama oscuro (usa glow direccional + rim-light fuerte + titular blanco/vibrante)"
+          : brightPixelPct > 28
+            ? "Luminoso editorial (usa tipografía oscura o scrim local detrás del titular)"
+            : "Cinematográfico balanceado (contraste medio-alto con iluminación de estudio)",
+    },
+    visualBalance,
+    blueprintAdvice: {
+      suggestedLayout,
+      studioKitRecipe: `Usa useDesignGrid({ columns: 12 }), <SmartPortrait eyeY={0.36} targetHeadPct={29} rimGlowColor="${paletteRes.recommendedPalette?.rimGlowColor || "#38bdf8"}" />, <BalancedHeadline highlightColor="${paletteRes.recommendedPalette?.accentColor || "#facc15"}" /> y <StudioAtmosphere glowColor="${paletteRes.recommendedPalette?.accentColor || "#38bdf8"}" />.`,
+    },
   };
 }
