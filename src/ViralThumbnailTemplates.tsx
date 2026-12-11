@@ -2401,3 +2401,204 @@ export const EditorialBwHighlight: React.FC<{
     </AbsoluteFill>
   );
 };
+
+// ============================================================================
+// 14. MENTOR KEYNOTE WAVES — Ref #14 ("OBLÍGATE A / HABLAR BIEN · BRIAN TRACY" · Dark Studio + Flowing Acoustic Contour Waves + Left Speaker + Condensed Stack)
+// ============================================================================
+
+export const MentorKeynoteWaves: React.FC<{
+  topLine: string; // e.g. "OBLÍGATE A" (crisp white condensed uppercase)
+  mainLine: string; // e.g. "HABLAR BIEN" (massive vivid accent condensed uppercase)
+  speakerName?: string; // e.g. "BRIAN TRACY" (optional centered speaker/author credit underneath)
+  subjectImage: string; // Authoritative mentor/speaker cutout on the left
+  accentColor?: string; // Default electric keynote sky-blue "#38a7f8"
+  subjectScale?: number; // 0.75..1.25 (default 1)
+  subjectOffsetX?: number;
+  font?: VideoFontName; // Default "Oswald" (exact tall condensed keynote proportion!)
+}> = ({
+  topLine = "OBLÍGATE A",
+  mainLine = "HABLAR BIEN",
+  speakerName,
+  subjectImage,
+  accentColor = "#38a7f8",
+  subjectScale = 1,
+  subjectOffsetX = 0,
+  font = "Oswald",
+}) => {
+  const fontFamily = loadVideoFont(font);
+  // Oswald/condensed glyphs are ~30% narrower than geometric sans, so we size them for bold monumental keynote punch!
+  const isCondensed = font === "Oswald" || font === "BebasNeue" || font === "Anton" || font === "BarlowCondensed";
+  const widthFactor = isCondensed ? 1.36 : 1.0;
+  const topSize = fitSingleLineFontSize(topLine.toUpperCase(), fontFamily, Math.round(520 * widthFactor), 76, 126, 700);
+  const mainSize = fitSingleLineFontSize(mainLine.toUpperCase(), fontFamily, Math.round(680 * widthFactor), 112, 182, 700);
+  const safeScale = Math.max(0.75, Math.min(1.25, subjectScale));
+  const subjH = Math.round(676 * safeScale);
+
+  // Flowing silky topographic/acoustic wave ribbons (34 delicate sweeping vector contours!)
+  const waveCurves = Array.from({ length: 34 }, (_, i) => {
+    const t = i / 33;
+    const yStart = 90 + i * 21;
+    const c1x = 260 + Math.sin(t * Math.PI) * 140 + i * 7;
+    const c1y = 20 + Math.sin(t * Math.PI * 1.25) * 130 + i * 16;
+    const c2x = 780 - Math.cos(t * Math.PI) * 110 - i * 5;
+    const c2y = 560 - Math.sin(t * Math.PI * 1.1) * 170 + i * 13;
+    const yEnd = 220 + i * 25;
+    const op = (0.14 + Math.sin(t * Math.PI) * 0.44).toFixed(2);
+    return {
+      d: `M -80 ${yStart} C ${c1x} ${c1y}, ${c2x} ${c2y}, 1360 ${yEnd}`,
+      op,
+    };
+  });
+
+  return (
+    <AbsoluteFill
+      style={{
+        background: `radial-gradient(ellipse 68% 76% at 30% 52%, ${accentColor}30 0%, #11182c 44%, #090b12 78%, #050609 100%)`,
+        overflow: "hidden",
+        fontFamily,
+      }}
+    >
+      {/* Subtle studio atmosphere vignette behind the silk wave mesh */}
+      <AbsoluteFill
+        data-layout-ignore="true"
+        style={{
+          zIndex: 1,
+          pointerEvents: "none",
+          background:
+            "radial-gradient(ellipse 58% 64% at 28% 52%, transparent 22%, rgba(4,5,9,0.62) 100%)",
+        }}
+      />
+
+      {/* Delicate Flowing Acoustic / Topographic Silk Wave Ribbons (crisp & visible across the studio backdrop!) */}
+      <svg
+        data-layout-ignore="true"
+        width="1280"
+        height="720"
+        viewBox="0 0 1280 720"
+        style={{ position: "absolute", inset: 0, zIndex: 2, pointerEvents: "none" }}
+      >
+        <defs>
+          <linearGradient id="mentorWaveStroke" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stopColor={accentColor} stopOpacity="0.22" />
+            <stop offset="48%" stopColor={accentColor} stopOpacity="0.82" />
+            <stop offset="100%" stopColor="#cbd5e1" stopOpacity="0.34" />
+          </linearGradient>
+        </defs>
+        {waveCurves.map((w, idx) => (
+          <path
+            key={idx}
+            d={w.d}
+            fill="none"
+            stroke="url(#mentorWaveStroke)"
+            strokeWidth="1.45"
+            opacity={w.op}
+          />
+        ))}
+      </svg>
+
+      {/* Left Authoritative Speaker / Mentor Cutout (clean natural studio lighting — ZERO white sticker stroke!) */}
+      <div
+        style={{
+          position: "absolute",
+          left: Math.round(-62 + subjectOffsetX),
+          bottom: -14,
+          height: subjH,
+          display: "flex",
+          alignItems: "flex-end",
+          zIndex: 5,
+        }}
+      >
+        <Img
+          src={subjectImage}
+          style={{
+            height: "100%",
+            width: "auto",
+            maxWidth: "none",
+            display: "block",
+            filter: "contrast(1.06) saturate(1.04) drop-shadow(20px 10px 36px rgba(0,0,0,0.82))",
+          }}
+        />
+      </div>
+
+      {/* Right Centered Monumental Condensed Typographic Stack (ZERO boxes, ZERO pills, ZERO badges!) */}
+      <div
+        style={{
+          position: "absolute",
+          left: 486,
+          right: 34,
+          top: "52%",
+          transform: "translateY(-50%)",
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "center",
+          textAlign: "center",
+          zIndex: 9,
+        }}
+      >
+        <span
+          style={{
+            fontFamily,
+            fontSize: topSize,
+            fontWeight: 700,
+            color: "#ffffff",
+            textTransform: "uppercase",
+            letterSpacing: "0.01em",
+            lineHeight: 0.94,
+            whiteSpace: "nowrap",
+            textShadow: "0 8px 26px rgba(0,0,0,0.92)",
+          }}
+        >
+          {topLine}
+        </span>
+
+        <span
+          style={{
+            fontFamily,
+            fontSize: mainSize,
+            fontWeight: 700,
+            color: accentColor,
+            textTransform: "uppercase",
+            letterSpacing: "-0.01em",
+            lineHeight: 0.92,
+            marginTop: 6,
+            whiteSpace: "nowrap",
+            textShadow: "0 12px 34px rgba(0,0,0,0.94)",
+          }}
+        >
+          {mainLine}
+        </span>
+
+        {speakerName && (
+          <span
+            style={{
+              fontFamily,
+              fontSize: 34,
+              fontWeight: 600,
+              color: "rgba(255,255,255,0.94)",
+              textTransform: "uppercase",
+              letterSpacing: "0.08em",
+              lineHeight: 1.1,
+              marginTop: 18,
+              whiteSpace: "nowrap",
+              textShadow: "0 4px 16px rgba(0,0,0,0.95)",
+            }}
+          >
+            {speakerName}
+          </span>
+        )}
+      </div>
+
+      {/* Subtle bottom floor grounding gradient */}
+      <AbsoluteFill
+        data-layout-ignore="true"
+        style={{
+          zIndex: 8,
+          pointerEvents: "none",
+          background: "linear-gradient(to top, rgba(5,6,9,0.72) 0%, transparent 16%)",
+        }}
+      />
+
+      <FilmGrainOverlay opacity={0.045} />
+    </AbsoluteFill>
+  );
+};

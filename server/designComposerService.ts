@@ -45,7 +45,8 @@ export type DesignTemplateId =
   | "dark_studio_podcast"
   | "before_after_clean"
   | "intimate_glow_portrait"
-  | "editorial_bw_highlight";
+  | "editorial_bw_highlight"
+  | "mentor_keynote_waves";
 
 export interface DesignAssetInput {
   url?: string;
@@ -293,6 +294,13 @@ export const DESIGN_TEMPLATES_CATALOG = [
     bestFor: "Video-ensayos, perfiles de personajes, análisis de comunicación/oratoria o casos de estudio: fondo estudio blanco-gris claro ultra limpio + titular en minúsculas/oración arriba con última palabra resaltada en marcador amarillo + 2 retratos grandes en B/N lado a lado + flecha curva dibujada a mano en tinta negra",
     requiredFields: ["headline", "leftSubject", "rightSubject"],
     optionalFields: ["highlightWord", "accentColor", "leftScale", "rightScale"],
+  },
+  {
+    id: "mentor_keynote_waves",
+    label: "Mentor / Conferencia + Ondas Acústicas (Estilo 'OBLÍGATE A HABLAR BIEN · BRIAN TRACY')",
+    bestFor: "Charlas de desarrollo personal, ventas, liderazgo, oratoria, filosofía o resúmenes de mentores/autores: fondo oscuro minimalista con finas ondas topográficas/acústicas + ponente con autoridad a la izquierda + titular condensado gigante en 2 líneas (blanco arriba + color vibrante gigante abajo) + firma discreta del autor debajo",
+    requiredFields: ["topLine", "mainStat", "subject"],
+    optionalFields: ["subtitle", "accentColor", "subjectScale"],
   },
 ] as const;
 
@@ -876,6 +884,37 @@ function buildArchetypeJsx(params: {
     };
   }
 
+  if (template === "mentor_keynote_waves") {
+    let tLine = (recipe.topLine || "").trim();
+    let mLine = (recipe.mainStat || recipe.highlightPill || "").trim();
+    if (!tLine || !mLine) {
+      const raw = (recipe.headline || "OBLÍGATE A\nHABLAR BIEN").trim();
+      if (raw.includes("\n")) {
+        const parts = raw.split(/\n+/).map((p) => p.trim()).filter(Boolean);
+        tLine = tLine || parts[0] || "OBLÍGATE A";
+        mLine = mLine || parts.slice(1).join(" ") || "HABLAR BIEN";
+      } else {
+        const words = raw.split(/\s+/).filter(Boolean);
+        const mid = Math.max(1, Math.floor(words.length / 2));
+        tLine = tLine || words.slice(0, mid).join(" ") || "OBLÍGATE A";
+        mLine = mLine || words.slice(mid).join(" ") || "HABLAR BIEN";
+      }
+    }
+    const speaker = (recipe.subtitle || recipe.footerBrand || recipe.brandBadge || "").trim();
+    return {
+      imports: ["MentorKeynoteWaves"],
+      jsx: `<MentorKeynoteWaves
+        topLine=${escapeJsStr(tLine)}
+        mainLine=${escapeJsStr(mLine)}
+        ${speaker ? `speakerName=${escapeJsStr(speaker)}` : ""}
+        subjectImage=${escapeJsStr(resolvedSubject || resolvedLeft || "")}
+        accentColor=${escapeJsStr(recipe.accentColor && recipe.accentColor !== "auto" ? effectiveAccent : "#38a7f8")}
+        subjectScale={${subjScale}}
+        ${recipe.subjectOffsetX ? `subjectOffsetX={${recipe.subjectOffsetX}}` : ""}${fontProp}
+      />`,
+    };
+  }
+
   if (template === "podcast_hero_quote") {
     const tint =
       recipe.tintColor !== undefined
@@ -1165,6 +1204,7 @@ export async function composeDesign(params: {
     before_after_clean: "studio_spotlight",
     intimate_glow_portrait: "editorial_office",
     editorial_bw_highlight: "minimal_clean",
+    mentor_keynote_waves: "dark_drama",
   };
 
   const buildingObj = normalizeAssetObj(recipe.buildingImage);
@@ -1183,6 +1223,7 @@ export async function composeDesign(params: {
       "origin_product_vintage",
       "dark_studio_podcast",
       "editorial_bw_highlight",
+      "mentor_keynote_waves",
     ].includes(template);
 
   const resolvedBg = await resolveBackgroundOrAiBank(
@@ -1496,6 +1537,7 @@ export default ${id};
     "podcast_faceoff_bold",
     "dark_studio_podcast",
     "editorial_bw_highlight",
+    "mentor_keynote_waves",
     "concept_diagram_behind",
     "curve_story_grid",
     "whiteboard_mindmap",

@@ -2387,6 +2387,7 @@ export {
   BeforeAfterClean,
   IntimateGlowPortrait,
   EditorialBwHighlight,
+  MentorKeynoteWaves,
   type WhiteboardCluster,
 } from "./ViralThumbnailTemplates";
 
