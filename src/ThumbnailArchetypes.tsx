@@ -376,21 +376,15 @@ export const DocumentaryPoster: React.FC<{
           zIndex: textBehindSubject && subjectSide === "center" ? 2 : 7,
         }}
       >
+        {/* Pure floating brand mark — ZERO SaaS glass app-icon box! */}
         {logoImage && (
           <div
             style={{
-              display: "inline-flex",
-              alignItems: "center",
-              justifyContent: "center",
-              padding: "10px 16px",
-              borderRadius: 16,
-              background: "rgba(10,16,28,0.72)",
-              border: `1.5px solid rgba(255,255,255,0.18)`,
-              boxShadow: `0 12px 28px rgba(0,0,0,0.55), 0 0 22px ${accentColor}28`,
               marginBottom: 4,
+              filter: "drop-shadow(0 10px 22px rgba(0,0,0,0.8))",
             }}
           >
-            <Img src={logoImage} style={{ height: 52, maxWidth: 180, objectFit: "contain", display: "block" }} />
+            <Img src={logoImage} style={{ height: 64, maxWidth: 200, objectFit: "contain", display: "block" }} />
           </div>
         )}
 
@@ -398,13 +392,13 @@ export const DocumentaryPoster: React.FC<{
           <div
             style={{
               fontFamily: cleanFont,
-              fontSize: 34,
+              fontSize: 32,
               fontWeight: 900,
-              letterSpacing: "0.18em",
+              letterSpacing: "0.14em",
               textTransform: "uppercase",
-              color: accentColor,
+              color: "#f8fafc",
               textAlign,
-              textShadow: "0 4px 16px rgba(0,0,0,0.9)",
+              textShadow: "0 4px 16px rgba(0,0,0,0.92)",
               lineHeight: 1.05,
             }}
           >
@@ -414,7 +408,7 @@ export const DocumentaryPoster: React.FC<{
 
         <div
           style={{
-            filter: "drop-shadow(0 6px 0 rgba(0,0,0,0.82)) drop-shadow(0 18px 36px rgba(0,0,0,0.88))",
+            filter: "drop-shadow(0 6px 0 rgba(0,0,0,0.84)) drop-shadow(0 18px 34px rgba(0,0,0,0.88))",
             maxWidth: "100%",
           }}
         >
@@ -427,13 +421,7 @@ export const DocumentaryPoster: React.FC<{
               letterSpacing: "-0.015em",
               textTransform: "uppercase",
               textAlign,
-              background:
-                headlineColor === "#ffffff"
-                  ? "linear-gradient(180deg, #ffffff 0%, #ffffff 58%, #d6e1ef 100%)"
-                  : undefined,
-              color: headlineColor === "#ffffff" ? undefined : headlineColor,
-              WebkitBackgroundClip: headlineColor === "#ffffff" ? "text" : undefined,
-              WebkitTextFillColor: headlineColor === "#ffffff" ? "transparent" : undefined,
+              color: headlineColor,
               wordBreak: "break-word",
             }}
           >
@@ -441,48 +429,28 @@ export const DocumentaryPoster: React.FC<{
           </div>
         </div>
 
-        {/* Sleek accent divider + integrated documentary tag pill */}
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 14,
-            marginTop: 6,
-            flexDirection: isLeftText || subjectSide === "center" ? "row" : "row-reverse",
-          }}
-        >
-          {tagText ? (
-            <div
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 10,
-                padding: "10px 24px",
-                borderRadius: 10,
-                background: accentColor,
-                color: pillTextColor,
-                fontFamily: cleanFont,
-                fontSize: 28,
-                fontWeight: 900,
-                letterSpacing: "0.06em",
-                textTransform: "uppercase",
-                boxShadow: `0 14px 32px rgba(0,0,0,0.68), 0 0 26px ${accentColor}44`,
-              }}
-            >
-              {tagText}
-            </div>
-          ) : (
-            <div
-              style={{
-                width: 148,
-                height: 8,
-                borderRadius: 999,
-                background: accentColor,
-                boxShadow: `0 0 22px ${accentColor}88`,
-              }}
-            />
-          )}
-        </div>
+        {/* Sharp Dieck Docs / MagnatesMedia rectangular highlight bar (ZERO rounded SaaS pill!) */}
+        {tagText && (
+          <div
+            style={{
+              display: "inline-block",
+              marginTop: 4,
+              padding: "8px 20px 9px",
+              borderRadius: 3,
+              background: accentColor,
+              color: pillTextColor,
+              fontFamily: cleanFont,
+              fontSize: 30,
+              fontWeight: 900,
+              letterSpacing: "0.04em",
+              textTransform: "uppercase",
+              lineHeight: 1,
+              boxShadow: "0 12px 28px rgba(0,0,0,0.72)",
+            }}
+          >
+            {tagText}
+          </div>
+        )}
       </div>
 
       <LightLeakOverlay color={`${accentColor}38`} position={isLeftText ? "top-right" : "top-left"} opacity={0.72} />
@@ -679,41 +647,21 @@ export const CreatorReaction: React.FC<{
           zIndex: 7,
         }}
       >
+        {/* Clean editorial YouTube eyebrow (NO glowing SaaS status-dot pill!) */}
         {subBadge && (
           <div
             style={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 10,
-              padding: "8px 18px",
-              borderRadius: 999,
-              background: "rgba(9,14,24,0.82)",
-              border: `2px solid ${accentColor}cc`,
-              boxShadow: `0 10px 26px rgba(0,0,0,0.5), 0 0 18px ${accentColor}30`,
+              fontFamily: cleanFont,
+              fontSize: 26,
+              fontWeight: 900,
+              letterSpacing: "0.14em",
+              textTransform: "uppercase",
+              color: accentColor,
+              lineHeight: 1,
+              textShadow: "0 4px 14px rgba(0,0,0,0.92)",
             }}
           >
-            <span
-              style={{
-                width: 10,
-                height: 10,
-                borderRadius: 999,
-                background: accentColor,
-                boxShadow: `0 0 10px ${accentColor}`,
-              }}
-            />
-            <span
-              style={{
-                fontFamily: cleanFont,
-                fontSize: 21,
-                fontWeight: 800,
-                letterSpacing: "0.14em",
-                textTransform: "uppercase",
-                color: "#f8fafc",
-                lineHeight: 1,
-              }}
-            >
-              {subBadge}
-            </span>
+            {subBadge}
           </div>
         )}
 
@@ -1121,7 +1069,7 @@ export const SplitCompare: React.FC<{
         <AbsoluteFill style={{ background: `linear-gradient(180deg, rgba(0,0,0,0.34) 0%, transparent 32%, ${rightColor}38 100%)` }} />
       </AbsoluteFill>
 
-      {/* Crisp bright divider line with dramatic glow */}
+      {/* Crisp bright divider line */}
       <svg data-layout-ignore="true" width="1280" height="720" viewBox="0 0 1280 720" style={{ position: "absolute", inset: 0, zIndex: 4 }}>
         <line
           x1={diagonal ? 704 : 640}
@@ -1129,12 +1077,12 @@ export const SplitCompare: React.FC<{
           x2={diagonal ? 576 : 640}
           y2={720}
           stroke="#ffffff"
-          strokeWidth="10"
-          style={{ filter: "drop-shadow(0 0 18px rgba(0,0,0,0.95))" }}
+          strokeWidth="7"
+          style={{ filter: "drop-shadow(0 0 14px rgba(0,0,0,0.95))" }}
         />
       </svg>
 
-      {/* Center VS Medallion */}
+      {/* Center VS Medallion (clean, crisp, zero cartoon bloat) */}
       {centerBadge && (
         <div
           style={{
@@ -1142,20 +1090,20 @@ export const SplitCompare: React.FC<{
             top: "50%",
             left: "50%",
             transform: "translate(-50%, -50%)",
-            width: 118,
-            height: 118,
+            width: 96,
+            height: 96,
             borderRadius: 999,
-            background: "radial-gradient(circle at 35% 30%, #1e293b 0%, #060913 100%)",
-            border: "6px solid #ffffff",
-            color: "#facc15",
+            background: "#090d16",
+            border: "5px solid #ffffff",
+            color: "#ffffff",
             fontFamily: displayFont,
-            fontSize: 54,
+            fontSize: 44,
             fontWeight: 900,
             letterSpacing: "0.02em",
             display: "flex",
             alignItems: "center",
             justifyContent: "center",
-            boxShadow: "0 20px 44px rgba(0,0,0,0.9), 0 0 28px rgba(250,204,21,0.35)",
+            boxShadow: "0 16px 36px rgba(0,0,0,0.9)",
             zIndex: 6,
           }}
         >
@@ -1163,49 +1111,47 @@ export const SplitCompare: React.FC<{
         </div>
       )}
 
-      {/* Left Label (sleek crisp pill) */}
+      {/* Left Label (sharp editorial YouTube bar — zero rounded web button!) */}
       <div
         style={{
           position: "absolute",
-          top: 38,
-          left: 42,
+          top: 34,
+          left: 38,
           zIndex: 7,
-          padding: "10px 26px",
-          borderRadius: 12,
+          padding: "8px 22px 9px",
+          borderRadius: 4,
           background: leftColor,
-          border: "2.5px solid rgba(255,255,255,0.82)",
           color: leftTextColor,
           fontFamily: displayFont,
-          fontSize: 42,
+          fontSize: 48,
           fontWeight: 900,
-          letterSpacing: "0.03em",
+          letterSpacing: "0.02em",
           textTransform: "uppercase",
           lineHeight: 1,
-          boxShadow: "0 14px 32px rgba(0,0,0,0.65)",
+          boxShadow: "0 12px 28px rgba(0,0,0,0.72)",
         }}
       >
         {leftLabel}
       </div>
 
-      {/* Right Label (sleek crisp pill) */}
+      {/* Right Label (sharp editorial YouTube bar) */}
       <div
         style={{
           position: "absolute",
-          top: 38,
-          right: 42,
+          top: 34,
+          right: 38,
           zIndex: 7,
-          padding: "10px 26px",
-          borderRadius: 12,
+          padding: "8px 22px 9px",
+          borderRadius: 4,
           background: rightColor,
-          border: "2.5px solid rgba(255,255,255,0.82)",
           color: rightTextColor,
           fontFamily: displayFont,
-          fontSize: 42,
+          fontSize: 48,
           fontWeight: 900,
-          letterSpacing: "0.03em",
+          letterSpacing: "0.02em",
           textTransform: "uppercase",
           lineHeight: 1,
-          boxShadow: "0 14px 32px rgba(0,0,0,0.65)",
+          boxShadow: "0 12px 28px rgba(0,0,0,0.72)",
         }}
       >
         {rightLabel}
@@ -1242,8 +1188,6 @@ export const BrutalStat: React.FC<{
   font = "Anton",
 }) => {
   const displayFont = loadVideoFont(font);
-  const cleanFont = loadVideoFont("Montserrat");
-  const pillText = creatorContrastTextForBg(accentColor);
   const statLen = (statText || "").trim().length;
   const statSize = subjectImage
     ? statLen <= 4
@@ -1385,7 +1329,7 @@ export const BrutalStat: React.FC<{
         }}
       />
 
-      {/* Sculptural Giant Stat + Clean High-Contrast Headline */}
+      {/* Pure Viral YouTube Stat + Clean High-Impact Headline (ZERO SaaS cards or dashboard chips!) */}
       <div
         style={{
           position: "absolute",
@@ -1398,40 +1342,20 @@ export const BrutalStat: React.FC<{
           flexDirection: "column",
           justifyContent: "center",
           alignItems: subjectImage ? "flex-start" : "center",
-          gap: 16,
+          gap: 14,
           zIndex: 7,
         }}
       >
         <div
           style={{
-            display: "inline-flex",
-            alignItems: "center",
-            gap: 8,
-            padding: "6px 16px",
-            borderRadius: 999,
-            background: `${accentColor}20`,
-            border: `1.5px solid ${accentColor}aa`,
-            fontFamily: cleanFont,
-            fontSize: 20,
-            fontWeight: 800,
-            letterSpacing: "0.14em",
-            textTransform: "uppercase",
-            color: accentColor,
-          }}
-        >
-          <span>{trend === "down" ? "▼ IMPACTO" : "▲ RÉCORD"}</span>
-        </div>
-
-        <div
-          style={{
             fontFamily: displayFont,
             fontSize: statSize,
             fontWeight: 900,
-            lineHeight: 0.85,
+            lineHeight: 0.86,
             letterSpacing: "-0.02em",
             color: accentColor,
             textAlign: subjectImage ? "left" : "center",
-            textShadow: `0 8px 0 rgba(0,0,0,0.82), 0 22px 44px rgba(0,0,0,0.88), 0 0 36px ${accentColor}40`,
+            textShadow: "0 8px 0 rgba(0,0,0,0.88), 0 22px 44px rgba(0,0,0,0.92)",
           }}
         >
           {statText}
@@ -1439,29 +1363,19 @@ export const BrutalStat: React.FC<{
 
         <div
           style={{
-            display: "inline-block",
-            padding: "10px 24px",
-            borderRadius: 10,
-            background: "rgba(10,16,28,0.88)",
-            borderLeft: `6px solid ${accentColor}`,
-            boxShadow: "0 16px 34px rgba(0,0,0,0.72)",
+            fontFamily: displayFont,
+            fontSize: subjectImage ? 82 : 96,
+            fontWeight: 900,
+            lineHeight: 0.92,
+            letterSpacing: "0.005em",
+            textTransform: "uppercase",
+            color: "#ffffff",
+            textAlign: subjectImage ? "left" : "center",
+            textShadow: "0 6px 0 rgba(0,0,0,0.86), 0 18px 34px rgba(0,0,0,0.92)",
             maxWidth: "100%",
           }}
         >
-          <div
-            style={{
-              fontFamily: displayFont,
-              fontSize: subjectImage ? 68 : 82,
-              fontWeight: 900,
-              lineHeight: 0.96,
-              letterSpacing: "0.01em",
-              textTransform: "uppercase",
-              color: "#ffffff",
-              textAlign: subjectImage ? "left" : "center",
-            }}
-          >
-            {headline}
-          </div>
+          {headline}
         </div>
       </div>
 
@@ -1495,9 +1409,11 @@ export const ProductShowcase3D: React.FC<{
 }) => {
   const displayFont = loadVideoFont(font);
   const cleanFont = loadVideoFont("Montserrat");
-  const pillText = creatorContrastTextForBg(accentColor);
   const cleanHeadline = (headline || "").trim();
-  const headSize = cleanHeadline.length <= 14 ? 98 : cleanHeadline.length <= 24 ? 82 : 68;
+  const longestWord = cleanHeadline.split(/\s+/).reduce((a, b) => (b.length > a.length ? b : a), cleanHeadline);
+  const wordFitSize = Math.floor(500 / Math.max(4, longestWord.length * 0.72));
+  const lenBaseSize = cleanHeadline.length <= 14 ? 90 : cleanHeadline.length <= 24 ? 76 : 64;
+  const headSize = Math.max(48, Math.min(lenBaseSize, wordFitSize));
 
   return (
     <AbsoluteFill
@@ -1540,39 +1456,34 @@ export const ProductShowcase3D: React.FC<{
         }}
       />
 
-      {/* Left Editorial Tech Typography */}
+      {/* Left Editorial Tech Typography (MKBHD / clean studio — ZERO SaaS rounded buttons or fake floor ovals!) */}
       <div
         style={{
           position: "absolute",
           top: 0,
           bottom: 0,
           left: 0,
-          width: "50%",
-          padding: "56px 32px 56px 64px",
+          width: "46%",
+          padding: "56px 24px 56px 60px",
           display: "flex",
           flexDirection: "column",
           justifyContent: "center",
           alignItems: "flex-start",
-          gap: 20,
+          gap: 16,
           zIndex: 6,
         }}
       >
         {subBadge && (
           <div
             style={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 10,
-              padding: "9px 20px",
-              borderRadius: 999,
-              background: accentColor,
-              color: pillText,
               fontFamily: cleanFont,
-              fontSize: 22,
+              fontSize: 24,
               fontWeight: 900,
-              letterSpacing: "0.08em",
+              letterSpacing: "0.14em",
               textTransform: "uppercase",
-              boxShadow: `0 12px 28px rgba(0,0,0,0.55), 0 0 24px ${accentColor}44`,
+              color: accentColor,
+              lineHeight: 1,
+              textShadow: "0 4px 14px rgba(0,0,0,0.85)",
             }}
           >
             {subBadge}
@@ -1581,107 +1492,60 @@ export const ProductShowcase3D: React.FC<{
 
         <div
           style={{
-            filter: "drop-shadow(0 6px 0 rgba(0,0,0,0.72)) drop-shadow(0 18px 34px rgba(0,0,0,0.82))",
+            fontFamily: displayFont,
+            fontSize: headSize,
+            fontWeight: 900,
+            lineHeight: 0.96,
+            letterSpacing: "-0.025em",
+            textTransform: "uppercase",
+            color: "#ffffff",
+            textShadow: "0 10px 30px rgba(0,0,0,0.85)",
             maxWidth: "100%",
           }}
         >
-          <div
-            style={{
-              fontFamily: displayFont,
-              fontSize: headSize,
-              fontWeight: 900,
-              lineHeight: 0.96,
-              letterSpacing: "-0.025em",
-              textTransform: "uppercase",
-              background: "linear-gradient(180deg, #ffffff 0%, #ffffff 60%, #cfdbe9 100%)",
-              WebkitBackgroundClip: "text",
-              WebkitTextFillColor: "transparent",
-            }}
-          >
-            {cleanHeadline}
-          </div>
+          {cleanHeadline}
         </div>
+      </div>
 
-        <div
+      {/* Right Large Photographic Hero Product Showcase (MKBHD edge-lit depth, ZERO fake neon border!) */}
+      <div
+        style={{
+          position: "absolute",
+          right: 44,
+          top: "50%",
+          transform: `translateY(-50%) scale(${Math.max(0.7, Math.min(1.45, subjectScale))}) perspective(1400px) rotateY(-8deg) rotateX(2deg)`,
+          width: 576,
+          height: 454,
+          borderRadius: 20,
+          overflow: "hidden",
+          boxShadow: "0 34px 72px rgba(0,0,0,0.88), 0 0 0 1px rgba(255,255,255,0.16)",
+          zIndex: 5,
+        }}
+      >
+        <Img
+          src={productImage}
           style={{
-            width: 136,
-            height: 8,
-            borderRadius: 999,
-            background: `linear-gradient(90deg, ${accentColor} 0%, ${accentColor}44 100%)`,
-            boxShadow: `0 0 20px ${accentColor}77`,
+            width: "100%",
+            height: "100%",
+            objectFit: "cover",
+            objectPosition: "center center",
+            display: "block",
+            filter: "contrast(1.08) saturate(1.08)",
+          }}
+        />
+        <div
+          data-layout-ignore="true"
+          style={{
+            position: "absolute",
+            inset: 0,
+            background: "linear-gradient(135deg, rgba(255,255,255,0.12) 0%, transparent 34%, rgba(0,0,0,0.22) 100%)",
+            pointerEvents: "none",
           }}
         />
       </div>
 
-      {/* Right 3D Studio Product Showcase Card (fills landscape glass bezel cleanly — zero cramped tall strip!) */}
-      <div
-        style={{
-          position: "absolute",
-          right: 54,
-          top: "50%",
-          transform: `translateY(-50%) scale(${Math.max(0.7, Math.min(1.45, subjectScale))}) perspective(1200px) rotateY(-12deg) rotateX(4deg)`,
-          width: 540,
-          height: 410,
-          borderRadius: 28,
-          background: "linear-gradient(145deg, rgba(255,255,255,0.16) 0%, rgba(15,23,42,0.82) 100%)",
-          padding: 4,
-          boxShadow: `0 36px 80px rgba(0,0,0,0.88), 0 0 56px ${accentColor}40`,
-          zIndex: 5,
-        }}
-      >
-        <div
-          style={{
-            position: "relative",
-            width: "100%",
-            height: "100%",
-            borderRadius: 24,
-            overflow: "hidden",
-            background: "#090f1d",
-          }}
-        >
-          <Img
-            src={productImage}
-            style={{
-              width: "100%",
-              height: "100%",
-              objectFit: "cover",
-              objectPosition: "center center",
-              display: "block",
-              filter: "contrast(1.08) saturate(1.08)",
-            }}
-          />
-          <div
-            data-layout-ignore="true"
-            style={{
-              position: "absolute",
-              inset: 0,
-              background:
-                "linear-gradient(135deg, rgba(255,255,255,0.22) 0%, transparent 36%, rgba(0,0,0,0.22) 100%)",
-              pointerEvents: "none",
-            }}
-          />
-        </div>
-      </div>
-
-      {/* Subtle studio floor reflection oval */}
-      <div
-        data-layout-ignore="true"
-        style={{
-          position: "absolute",
-          right: 92,
-          bottom: 44,
-          width: 460,
-          height: 36,
-          borderRadius: "50%",
-          background: `radial-gradient(ellipse, ${accentColor}44 0%, transparent 72%)`,
-          filter: "blur(10px)",
-          zIndex: 3,
-          pointerEvents: "none",
-        }}
-      />
-
-      <LightLeakOverlay color={`${accentColor}30`} position="top-right" opacity={0.72} />
-      <FilmGrainOverlay opacity={0.055} />
+      <LightLeakOverlay color={`${accentColor}26`} position="top-right" opacity={0.62} />
+      <FilmGrainOverlay opacity={0.05} />
     </AbsoluteFill>
   );
 };
@@ -2283,29 +2147,30 @@ export const PodcastHeroQuote: React.FC<{
         />
       </AbsoluteFill>
 
-      {/* Top-Left Brand Badge in dedicated safe strip (y=22..66px, ALWAYS above portrait crowns!) */}
+      {/* Top-Left Subtle Studio Channel Mark (authentic Tengo un Plan / AUP style — zero bright SaaS box!) */}
       {brandBadge && (
         <div
           style={{
             position: "absolute",
-            left: 28,
-            top: 22,
-            background: accentColor,
-            padding: "8px 18px 9px",
-            borderRadius: 6,
-            boxShadow: "0 10px 26px rgba(0,0,0,0.62)",
+            left: 34,
+            top: 26,
+            display: "flex",
+            alignItems: "center",
+            gap: 10,
             zIndex: 10,
           }}
         >
+          <div style={{ width: 4, height: 22, background: accentColor, borderRadius: 2 }} />
           <span
             style={{
               fontFamily,
-              fontSize: 20,
+              fontSize: 21,
               fontWeight: 900,
-              color: "#04141f",
-              letterSpacing: 1.4,
+              color: "rgba(255,255,255,0.92)",
+              letterSpacing: "0.14em",
               lineHeight: 1,
               textTransform: "uppercase",
+              textShadow: "0 4px 16px rgba(0,0,0,0.95)",
             }}
           >
             {brandBadge}
@@ -2334,7 +2199,7 @@ export const PodcastHeroQuote: React.FC<{
             width: "auto",
             maxWidth: "none",
             display: "block",
-            filter: `drop-shadow(16px 12px 26px rgba(0,0,0,0.82)) drop-shadow(0 0 22px ${accentColor}44)`,
+            filter: "drop-shadow(18px 12px 28px rgba(0,0,0,0.88))",
           }}
         />
       </div>
@@ -2360,7 +2225,7 @@ export const PodcastHeroQuote: React.FC<{
             width: "auto",
             maxWidth: "none",
             display: "block",
-            filter: `drop-shadow(-16px 12px 26px rgba(0,0,0,0.82)) drop-shadow(0 0 22px ${accentColor}44)`,
+            filter: "drop-shadow(-18px 12px 28px rgba(0,0,0,0.88))",
           }}
         />
       </div>
@@ -2423,10 +2288,10 @@ export const PodcastHeroQuote: React.FC<{
         <div
           style={{
             background: accentColor,
-            padding: "6px 24px 10px",
-            borderRadius: 6,
+            padding: "6px 24px 9px",
+            borderRadius: 4,
             marginTop: 18,
-            boxShadow: "0 16px 36px rgba(0,0,0,0.58)",
+            boxShadow: "0 14px 32px rgba(0,0,0,0.62)",
           }}
         >
           <span
@@ -2434,11 +2299,10 @@ export const PodcastHeroQuote: React.FC<{
               fontFamily,
               fontSize: pillTextSize,
               fontWeight: 900,
-              color: "#ffffff",
+              color: creatorContrastTextForBg(accentColor),
               letterSpacing: "-0.025em",
               lineHeight: 1.06,
               whiteSpace: "nowrap",
-              textShadow: "0 3px 10px rgba(0,0,0,0.35)",
             }}
           >
             {highlightPill}

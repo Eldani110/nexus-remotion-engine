@@ -747,7 +747,7 @@ export const WhiteboardMindmap: React.FC<{
 }) => {
   const fontFamily = loadVideoFont(font);
   const safeScale = Math.max(0.75, Math.min(1.18, subjectScale));
-  const subjH = Math.round(625 * safeScale);
+  const subjH = Math.round(595 * safeScale);
   const c0 = clusters[0] || { title: "CLAVE 1", bullets: ["Paso A", "Paso B"] };
   const c1 = clusters[1] || { title: "CLAVE 2", bullets: ["Paso A", "Paso B"] };
   const c2 = clusters[2] || { title: "CLAVE 3", bullets: ["Paso A", "Paso B"] };
@@ -815,7 +815,7 @@ export const WhiteboardMindmap: React.FC<{
           overflow: "hidden",
         }}
       >
-        {/* Radial Mind-Map Connector Arrows with crisp arrowheads */}
+        {/* Radial Mind-Map Connector Arrows + Authentic Dry-Erase Studio Micro-Doodles */}
         <svg
           data-layout-ignore="true"
           width={840}
@@ -824,29 +824,68 @@ export const WhiteboardMindmap: React.FC<{
           style={{ position: "absolute", inset: 0, pointerEvents: "none" }}
         >
           {/* Top-left arrow */}
-          <path d="M 278 242 L 196 196" stroke="#0f172a" strokeWidth="4" strokeLinecap="round" />
-          <polyline points="200,210 192,194 210,194" fill="none" stroke="#0f172a" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" />
+          <path d="M 294 242 L 218 196" stroke="#0f172a" strokeWidth="4" strokeLinecap="round" />
+          <polyline points="222,210 214,194 232,194" fill="none" stroke="#0f172a" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" />
           {/* Top-center arrow */}
-          <path d="M 412 224 L 412 170" stroke="#0f172a" strokeWidth="4" strokeLinecap="round" />
-          <polyline points="402,182 412,166 422,182" fill="none" stroke="#0f172a" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" />
+          <path d="M 426 224 L 426 170" stroke="#0f172a" strokeWidth="4" strokeLinecap="round" />
+          <polyline points="416,182 426,166 436,182" fill="none" stroke="#0f172a" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" />
           {/* Top-right arrow */}
-          <path d="M 552 242 L 626 196" stroke="#0f172a" strokeWidth="4" strokeLinecap="round" />
-          <polyline points="612,194 630,194 622,210" fill="none" stroke="#0f172a" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" />
+          <path d="M 564 242 L 636 196" stroke="#0f172a" strokeWidth="4" strokeLinecap="round" />
+          <polyline points="622,194 640,194 632,210" fill="none" stroke="#0f172a" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" />
           {/* Bottom-left arrow */}
-          <path d="M 358 412 L 326 452" stroke="#0f172a" strokeWidth="4" strokeLinecap="round" />
-          <polyline points="342,450 322,456 326,438" fill="none" stroke="#0f172a" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" />
+          <path d="M 384 412 L 362 452" stroke="#0f172a" strokeWidth="4" strokeLinecap="round" />
+          <polyline points="378,448 358,456 362,438" fill="none" stroke="#0f172a" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" />
           {/* Bottom-right arrow */}
-          <path d="M 526 412 L 588 452" stroke="#0f172a" strokeWidth="4" strokeLinecap="round" />
-          <polyline points="582,438 592,454 572,454" fill="none" stroke="#0f172a" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" />
+          <path d="M 544 412 L 606 452" stroke="#0f172a" strokeWidth="4" strokeLinecap="round" />
+          <polyline points="600,438 610,454 590,454" fill="none" stroke="#0f172a" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" />
+
+          {/* Doodle 1: Lightbulb (open pocket left of central title) */}
+          <g transform="translate(132, 266)">
+            <path d="M 28 16 C 14 16 6 26 6 38 C 6 48 13 54 17 62 L 39 62 C 43 54 50 48 50 38 C 50 26 42 16 28 16 Z" fill={accentColor} fillOpacity="0.45" stroke="#0f172a" strokeWidth="3.2" strokeLinejoin="round" />
+            <line x1="19" y1="70" x2="37" y2="70" stroke="#0f172a" strokeWidth="3.2" strokeLinecap="round" />
+            <line x1="22" y1="77" x2="34" y2="77" stroke="#0f172a" strokeWidth="3.2" strokeLinecap="round" />
+            <line x1="28" y1="2" x2="28" y2="10" stroke={accentColor} strokeWidth="3.5" strokeLinecap="round" />
+            <line x1="4" y1="14" x2="10" y2="20" stroke={accentColor} strokeWidth="3.5" strokeLinecap="round" />
+            <line x1="52" y1="14" x2="46" y2="20" stroke={accentColor} strokeWidth="3.5" strokeLinecap="round" />
+            <line x1="-2" y1="38" x2="4" y2="38" stroke={accentColor} strokeWidth="3.5" strokeLinecap="round" />
+            <line x1="52" y1="38" x2="58" y2="38" stroke={accentColor} strokeWidth="3.5" strokeLinecap="round" />
+          </g>
+
+          {/* Doodle 2: Heart (right of top-right cluster) */}
+          <g transform="translate(740, 56)">
+            <path d="M 26 46 C 26 46 4 32 4 17 C 4 8 11 3 18 3 C 22 3 25 6 26 9 C 27 6 30 3 34 3 C 41 3 48 8 48 17 C 48 32 26 46 26 46 Z" fill={accentColor} stroke="#0f172a" strokeWidth="3.2" strokeLinejoin="round" />
+            <line x1="26" y1="-8" x2="26" y2="-2" stroke={accentColor} strokeWidth="3" strokeLinecap="round" />
+            <line x1="50" y1="2" x2="56" y2="-2" stroke={accentColor} strokeWidth="3" strokeLinecap="round" />
+            <line x1="2" y1="2" x2="-4" y2="-2" stroke={accentColor} strokeWidth="3" strokeLinecap="round" />
+          </g>
+
+          {/* Doodle 3: Mini Rising Bar Chart (open pocket between c3 and c4) */}
+          <g transform="translate(494, 514)">
+            <rect x="6" y="48" width="12" height="24" fill={accentColor} stroke="#0f172a" strokeWidth="2.8" />
+            <rect x="24" y="34" width="12" height="38" fill={accentColor} stroke="#0f172a" strokeWidth="2.8" />
+            <rect x="42" y="18" width="12" height="54" fill={accentColor} stroke="#0f172a" strokeWidth="2.8" />
+            <line x1="0" y1="72" x2="64" y2="72" stroke="#0f172a" strokeWidth="3.2" strokeLinecap="round" />
+            <path d="M 8 34 Q 26 24 48 4" fill="none" stroke="#0f172a" strokeWidth="3" strokeLinecap="round" />
+            <polyline points="38,5 49,3 48,14" fill="none" stroke="#0f172a" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+          </g>
+
+          {/* Doodle 4: Target / Bullseye (right of bottom-right cluster) */}
+          <g transform="translate(744, 480)">
+            <circle cx="28" cy="28" r="24" fill="#ffffff" stroke="#0f172a" strokeWidth="3" />
+            <circle cx="28" cy="28" r="14" fill={accentColor} stroke="#0f172a" strokeWidth="2.8" />
+            <circle cx="28" cy="28" r="5" fill="#0f172a" />
+            <line x1="32" y1="24" x2="54" y2="2" stroke="#0f172a" strokeWidth="3.2" strokeLinecap="round" />
+            <polyline points="46,1 55,1 55,10" fill="none" stroke="#0f172a" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+          </g>
         </svg>
 
         {/* Central Highlighted Whiteboard Title */}
         <div
           style={{
             position: "absolute",
-            left: 214,
+            left: 234,
             top: 238,
-            width: 396,
+            width: 392,
             display: "flex",
             flexDirection: "column",
             alignItems: "center",
@@ -866,7 +905,7 @@ export const WhiteboardMindmap: React.FC<{
             <span
               style={{
                 fontFamily,
-                fontSize: fitSingleLineFontSize(headlineTop, fontFamily, 356, 36, 54, 900),
+                fontSize: fitSingleLineFontSize(headlineTop, fontFamily, 352, 36, 54, 900),
                 fontWeight: 900,
                 color: "#090b10",
                 lineHeight: 1.02,
@@ -880,7 +919,7 @@ export const WhiteboardMindmap: React.FC<{
             style={{
               marginTop: 4,
               fontFamily,
-              fontSize: fitSingleLineFontSize(headlineBottom, fontFamily, 356, 40, 60, 900),
+              fontSize: fitSingleLineFontSize(headlineBottom, fontFamily, 352, 40, 60, 900),
               fontWeight: 900,
               color: "#090b10",
               lineHeight: 1.02,
@@ -891,12 +930,56 @@ export const WhiteboardMindmap: React.FC<{
           </div>
         </div>
 
-        {/* 5 Radial Mind-Map Clusters — 100% unobstructed inside the whiteboard! */}
-        {renderNode(c0, { left: 42, top: 26 })}
-        {renderNode(c1, { left: 306, top: 22 })}
-        {renderNode(c2, { left: 572, top: 26 })}
-        {renderNode(c3, { left: 264, top: 458 })}
-        {renderNode(c4, { left: 556, top: 458 })}
+        {/* 5 Radial Mind-Map Clusters — 100% unobstructed inside the whiteboard (even for broad shoulders!) */}
+        {renderNode(c0, { left: 72, top: 26 })}
+        {renderNode(c1, { left: 314, top: 22 })}
+        {renderNode(c2, { left: 544, top: 26 })}
+        {renderNode(c3, { left: 304, top: 458 })}
+        {renderNode(c4, { left: 576, top: 458 })}
+      </div>
+
+      {/* Realistic Aluminum Bottom Marker Tray + Dry-Erase Markers & Felt Eraser */}
+      <div
+        data-layout-ignore="true"
+        style={{
+          position: "absolute",
+          left: 454,
+          right: 0,
+          bottom: 22,
+          height: 16,
+          background: "linear-gradient(180deg, #e2e8f0 0%, #94a3b8 55%, #64748b 100%)",
+          boxShadow: "0 10px 20px rgba(0,0,0,0.42)",
+          zIndex: 5,
+        }}
+      >
+        {/* Black + Yellow-cap dry-erase marker */}
+        <div
+          style={{
+            position: "absolute",
+            left: 292,
+            top: -12,
+            width: 146,
+            height: 14,
+            borderRadius: 7,
+            background: "linear-gradient(90deg, #0f172a 0%, #0f172a 24%, #ffffff 24%, #f8fafc 76%, #facc15 76%, #eab308 100%)",
+            boxShadow: "0 4px 8px rgba(0,0,0,0.38)",
+            border: "1px solid rgba(15,23,42,0.22)",
+          }}
+        />
+        {/* Black rectangular felt whiteboard eraser */}
+        <div
+          style={{
+            position: "absolute",
+            right: 52,
+            top: -26,
+            width: 122,
+            height: 28,
+            borderRadius: 4,
+            background: "linear-gradient(180deg, #334155 0%, #0f172a 65%, #020617 100%)",
+            borderBottom: "4px solid #475569",
+            boxShadow: "0 6px 14px rgba(0,0,0,0.45)",
+          }}
+        />
       </div>
 
       {/* Host Portrait cleanly framed on the left (NEVER covers whiteboard clusters!) */}
@@ -904,7 +987,7 @@ export const WhiteboardMindmap: React.FC<{
         data-layout-ignore="true"
         style={{
           position: "absolute",
-          left: -26,
+          left: -58,
           bottom: -10,
           height: subjH,
           display: "flex",
@@ -1322,8 +1405,8 @@ export const PodcastFaceoffBold: React.FC<{
   font = "Anton",
 }) => {
   const fontFamily = loadVideoFont(font);
-  const topSize = fitSingleLineFontSize(topLine.toUpperCase(), fontFamily, 360, 68, 144, 900);
-  const pillSize = fitSingleLineFontSize(highlightPill.toUpperCase(), fontFamily, 380, 56, 114, 900);
+  const topSize = fitSingleLineFontSize(topLine.toUpperCase(), fontFamily, 620, 62, 118, 900);
+  const pillSize = fitSingleLineFontSize(highlightPill.toUpperCase(), fontFamily, 640, 56, 108, 900);
   const safeL = Math.max(0.75, Math.min(1.22, leftScale));
   const safeR = Math.max(0.75, Math.min(1.22, rightScale));
 
@@ -1338,24 +1421,24 @@ export const PodcastFaceoffBold: React.FC<{
             height: "100%",
             objectFit: "cover",
             transform: "scale(1.08)",
-            filter: "blur(6px) brightness(0.62) saturate(1.32) contrast(1.14)",
+            filter: "blur(6px) brightness(0.62) saturate(1.28) contrast(1.14)",
           }}
         />
         <AbsoluteFill
           data-layout-ignore="true"
           style={{
-            background: "radial-gradient(ellipse at 50% 44%, rgba(3,11,26,0.34) 0%, rgba(3,11,26,0.78) 100%)",
+            background: "radial-gradient(ellipse at 50% 42%, rgba(3,11,26,0.22) 0%, rgba(3,11,26,0.72) 100%)",
           }}
         />
       </AbsoluteFill>
 
-      {/* Left Close-Up Conversational Subject */}
+      {/* Left Large Expressive Conversational Subject — 100% unobstructed upper face! */}
       <div
         style={{
           position: "absolute",
-          left: -64,
-          bottom: -12,
-          height: Math.round(645 * safeL),
+          left: -46,
+          bottom: -18,
+          height: Math.round(692 * safeL),
           display: "flex",
           alignItems: "flex-end",
           zIndex: 5,
@@ -1368,18 +1451,18 @@ export const PodcastFaceoffBold: React.FC<{
             width: "auto",
             maxWidth: "none",
             display: "block",
-            filter: "drop-shadow(16px 10px 30px rgba(0,0,0,0.82))",
+            filter: "drop-shadow(18px 10px 30px rgba(0,0,0,0.85))",
           }}
         />
       </div>
 
-      {/* Right Close-Up Conversational Subject */}
+      {/* Right Large Expressive Conversational Subject — 100% unobstructed upper face! */}
       <div
         style={{
           position: "absolute",
-          right: -64,
-          bottom: -12,
-          height: Math.round(645 * safeR),
+          right: -46,
+          bottom: -18,
+          height: Math.round(692 * safeR),
           display: "flex",
           alignItems: "flex-end",
           zIndex: 5,
@@ -1392,33 +1475,46 @@ export const PodcastFaceoffBold: React.FC<{
             width: "auto",
             maxWidth: "none",
             display: "block",
-            filter: "drop-shadow(-16px 10px 30px rgba(0,0,0,0.82))",
+            filter: "drop-shadow(-18px 10px 30px rgba(0,0,0,0.85))",
           }}
         />
       </div>
 
-      {/* Top-Left Episode Tag Badge */}
+      {/* Smooth Lower Studio Gradient Scrim (verified Adrià Solà / Tengo un Plan pattern — anchors lower-center quote!) */}
+      <AbsoluteFill
+        data-layout-ignore="true"
+        style={{
+          zIndex: 7,
+          pointerEvents: "none",
+          background:
+            "linear-gradient(to top, rgba(3,8,18,0.96) 0%, rgba(3,8,18,0.78) 28%, rgba(3,8,18,0.24) 48%, transparent 64%)",
+        }}
+      />
+
+      {/* Top-Left Clean Editorial Episode Mark (subtle white + accent stripe, zero loud box!) */}
       {brandBadge && (
         <div
           style={{
             position: "absolute",
-            left: 44,
-            top: 32,
-            background: accentColor,
-            padding: "6px 16px 7px",
+            left: 36,
+            top: 28,
+            display: "flex",
+            alignItems: "center",
+            gap: 10,
             zIndex: 10,
-            boxShadow: "0 10px 24px rgba(0,0,0,0.55)",
           }}
         >
+          <div style={{ width: 5, height: 28, background: accentColor, borderRadius: 2 }} />
           <span
             style={{
               fontFamily: loadVideoFont("Montserrat"),
-              fontSize: 36,
+              fontSize: 28,
               fontWeight: 900,
               fontStyle: "italic",
-              color: "#090b10",
-              letterSpacing: "-0.02em",
+              color: "#ffffff",
+              letterSpacing: "0.04em",
               lineHeight: 1,
+              textShadow: "0 4px 18px rgba(0,0,0,0.95)",
             }}
           >
             {brandBadge}
@@ -1426,18 +1522,18 @@ export const PodcastFaceoffBold: React.FC<{
         </div>
       )}
 
-      {/* Center Bold Stacked White + Accent Block */}
+      {/* Lower-Center Bold Stacked White + Accent Block (ZERO overlap on faces/ears!) */}
       <div
         style={{
           position: "absolute",
-          left: 380,
-          right: 380,
-          top: 96,
+          left: 220,
+          right: 220,
+          bottom: 34,
           display: "flex",
           flexDirection: "column",
           alignItems: "center",
-          gap: 8,
-          zIndex: 9,
+          gap: 6,
+          zIndex: 10,
         }}
       >
         <span
@@ -1449,7 +1545,7 @@ export const PodcastFaceoffBold: React.FC<{
             textTransform: "uppercase",
             lineHeight: 0.9,
             whiteSpace: "nowrap",
-            textShadow: "0 10px 28px rgba(0,0,0,0.92)",
+            textShadow: "0 10px 30px rgba(0,0,0,0.98), 0 3px 8px rgba(0,0,0,0.95)",
           }}
         >
           {topLine}
@@ -1457,8 +1553,9 @@ export const PodcastFaceoffBold: React.FC<{
         <div
           style={{
             background: accentColor,
-            padding: "6px 26px 8px",
-            boxShadow: "0 14px 36px rgba(0,0,0,0.75)",
+            padding: "6px 28px 8px",
+            borderRadius: 4,
+            boxShadow: "0 14px 36px rgba(0,0,0,0.82)",
           }}
         >
           <span
@@ -1476,16 +1573,6 @@ export const PodcastFaceoffBold: React.FC<{
           </span>
         </div>
       </div>
-
-      {/* Grounding vignette for crisp studio floor anchoring */}
-      <AbsoluteFill
-        data-layout-ignore="true"
-        style={{
-          zIndex: 8,
-          pointerEvents: "none",
-          background: "linear-gradient(to top, rgba(3,8,18,0.82) 0%, rgba(3,8,18,0.22) 14%, transparent 28%)",
-        }}
-      />
 
       <FilmGrainOverlay opacity={0.05} />
     </AbsoluteFill>
@@ -1590,33 +1677,30 @@ export const OriginProductVintage: React.FC<{
         />
       </div>
 
-      {/* Right Iconic Vintage Framed Product Photo (cream editorial mat + deep shadow, zero face overlap) */}
+      {/* Right Iconic Product Shot (clean floating studio cutout/photo — ZERO awkward bright cream mat box!) */}
       <div
         style={{
           position: "absolute",
-          right: 44,
-          top: 158,
-          width: 585,
-          height: 486,
-          padding: 14,
-          background: "#f3ead8",
-          borderRadius: 6,
+          right: 40,
+          top: 152,
+          width: 600,
+          height: 500,
           display: "flex",
           alignItems: "center",
           justifyContent: "center",
-          transform: "rotate(-2.5deg)",
+          transform: "rotate(-3deg)",
           zIndex: 6,
-          boxShadow: "0 28px 54px rgba(0,0,0,0.82), 0 4px 12px rgba(0,0,0,0.45)",
         }}
       >
         <Img
           src={productImage}
           style={{
-            width: "100%",
-            height: "100%",
-            objectFit: "cover",
+            maxWidth: "100%",
+            maxHeight: "100%",
+            objectFit: "contain",
+            borderRadius: 10,
             display: "block",
-            filter: "contrast(1.08) saturate(1.06)",
+            filter: "contrast(1.08) saturate(1.08) drop-shadow(0 28px 46px rgba(0,0,0,0.88))",
           }}
         />
       </div>
@@ -1686,8 +1770,8 @@ export const DarkStudioPodcast: React.FC<{
   const middleLines = mainStat.split(/\n+/).filter(Boolean);
   const allWhite = [topLine, ...middleLines].filter(Boolean);
   const longest = allWhite.reduce((a, b) => (b.length > a.length ? b : a), "");
-  const whiteSize = fitSingleLineFontSize(longest, fontFamily, 290, 36, 58, 900);
-  const pillSize = fitSingleLineFontSize(highlightPill, fontFamily, 270, 44, 66, 900);
+  const whiteSize = fitSingleLineFontSize(longest, fontFamily, 560, 42, 64, 900);
+  const pillSize = fitSingleLineFontSize(highlightPill, fontFamily, 560, 48, 76, 900);
   const safeL = Math.max(0.75, Math.min(1.2, leftScale));
   const safeR = Math.max(0.75, Math.min(1.2, rightScale));
 
@@ -1698,17 +1782,17 @@ export const DarkStudioPodcast: React.FC<{
         data-layout-ignore="true"
         style={{
           zIndex: 1,
-          background: `radial-gradient(circle at 22% 52%, ${rimColor}2e 0%, transparent 40%), radial-gradient(circle at 82% 48%, ${rimColor}28 0%, transparent 40%)`,
+          background: `radial-gradient(circle at 22% 46%, ${rimColor}28 0%, transparent 42%), radial-gradient(circle at 80% 46%, ${rimColor}22 0%, transparent 42%)`,
         }}
       />
 
-      {/* Left Host Cutout */}
+      {/* Left Large Dramatic Host Cutout — clean dark studio shadow, ZERO neon halo! */}
       <div
         style={{
           position: "absolute",
-          left: -68,
-          bottom: -10,
-          height: Math.round(640 * safeL),
+          left: -46,
+          bottom: -16,
+          height: Math.round(688 * safeL),
           display: "flex",
           alignItems: "flex-end",
           zIndex: 5,
@@ -1721,18 +1805,18 @@ export const DarkStudioPodcast: React.FC<{
             width: "auto",
             maxWidth: "none",
             display: "block",
-            filter: `drop-shadow(16px 8px 28px rgba(0,0,0,0.92)) drop-shadow(0 0 18px ${rimColor}33)`,
+            filter: "drop-shadow(18px 10px 30px rgba(0,0,0,0.95))",
           }}
         />
       </div>
 
-      {/* Right Guest Cutout */}
+      {/* Right Large Dramatic Guest Cutout — clean dark studio shadow, ZERO neon halo! */}
       <div
         style={{
           position: "absolute",
-          right: -68,
-          bottom: -10,
-          height: Math.round(630 * safeR),
+          right: -46,
+          bottom: -16,
+          height: Math.round(680 * safeR),
           display: "flex",
           alignItems: "flex-end",
           zIndex: 5,
@@ -1745,24 +1829,35 @@ export const DarkStudioPodcast: React.FC<{
             width: "auto",
             maxWidth: "none",
             display: "block",
-            filter: `drop-shadow(-16px 8px 28px rgba(0,0,0,0.92)) drop-shadow(0 0 18px ${rimColor}33)`,
+            filter: "drop-shadow(-18px 10px 30px rgba(0,0,0,0.95))",
           }}
         />
       </div>
 
-      {/* Clean Geometric Center Quote Stack */}
+      {/* Smooth Pitch-Black Lower Scrim — anchors lower-center quote cleanly below both faces! */}
+      <AbsoluteFill
+        data-layout-ignore="true"
+        style={{
+          zIndex: 7,
+          pointerEvents: "none",
+          background:
+            "linear-gradient(to top, rgba(3,4,8,0.97) 0%, rgba(3,4,8,0.82) 32%, rgba(3,4,8,0.28) 54%, transparent 70%)",
+        }}
+      />
+
+      {/* Lower-Center Editorial Quote Stack (ZERO overlap on eyes, ears or cheeks!) */}
       <div
         style={{
           position: "absolute",
-          left: 420,
-          right: 420,
-          top: 170,
+          left: 220,
+          right: 220,
+          bottom: 36,
           display: "flex",
           flexDirection: "column",
           alignItems: "center",
           textAlign: "center",
-          gap: 4,
-          zIndex: 9,
+          gap: 3,
+          zIndex: 10,
         }}
       >
         {allWhite.map((ln, idx) => (
@@ -1774,9 +1869,9 @@ export const DarkStudioPodcast: React.FC<{
               fontWeight: 900,
               color: "#ffffff",
               letterSpacing: "-0.03em",
-              lineHeight: 1.06,
+              lineHeight: 1.04,
               whiteSpace: "nowrap",
-              textShadow: "0 8px 26px rgba(0,0,0,0.95)",
+              textShadow: "0 8px 28px rgba(0,0,0,0.98), 0 2px 8px rgba(0,0,0,0.95)",
             }}
           >
             {ln}
@@ -1784,10 +1879,11 @@ export const DarkStudioPodcast: React.FC<{
         ))}
         <div
           style={{
-            marginTop: 12,
+            marginTop: 10,
             background: accentColor,
-            padding: "6px 26px 10px",
-            boxShadow: "0 14px 34px rgba(0,0,0,0.85)",
+            padding: "6px 28px 9px",
+            borderRadius: 4,
+            boxShadow: "0 14px 36px rgba(0,0,0,0.88)",
           }}
         >
           <span
@@ -1806,15 +1902,7 @@ export const DarkStudioPodcast: React.FC<{
         </div>
       </div>
 
-      <AbsoluteFill
-        data-layout-ignore="true"
-        style={{
-          zIndex: 8,
-          pointerEvents: "none",
-          background: "linear-gradient(to top, rgba(3,4,8,0.84) 0%, rgba(3,4,8,0.22) 14%, transparent 28%)",
-        }}
-      />
-      <LightLeakOverlay color={`${rimColor}22`} position="top-right" opacity={0.5} />
+      <LightLeakOverlay color={`${rimColor}1c`} position="top-right" opacity={0.42} />
       <FilmGrainOverlay opacity={0.05} />
     </AbsoluteFill>
   );
