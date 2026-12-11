@@ -27,17 +27,11 @@ export type DesignTemplateId =
   | "podcast_hero_quote"
   | "rivalry_dual"
   | "brand_history"
-  | "documentary_poster"
-  | "creator_reaction"
   | "editorial_collage"
   | "split_compare"
-  | "brutal_stat"
-  | "product_3d"
   | "empire_origin"
   | "concept_diagram_behind"
-  | "vintage_quote_split"
   | "curve_story_grid"
-  | "whiteboard_mindmap"
   | "monochrome_brand_drama"
   | "downfall_arrow_logo"
   | "podcast_faceoff_bold"
@@ -167,20 +161,6 @@ export const DESIGN_TEMPLATES_CATALOG = [
     optionalFields: ["prefixText", "highlightColor", "tone", "subjectScale"],
   },
   {
-    id: "documentary_poster",
-    label: "Documental Cinematográfico (Estilo MagnatesMedia / Netflix)",
-    bestFor: "Foto dramática de fondo + protagonista con iluminación de estudio + titular de 2-3 palabras + subtítulo",
-    requiredFields: ["headline", "background"],
-    optionalFields: ["subject", "subBadge", "accentColor", "font"],
-  },
-  {
-    id: "creator_reaction",
-    label: "YouTube Creator / Reacción Editorial de Estudio",
-    bestFor: "Persona expresiva a la derecha (sin borde sticker) + titular masivo + pill/acento + tarjeta de evidencia/logo a la izquierda conectada con flecha orgánica",
-    requiredFields: ["headline", "background", "subject"],
-    optionalFields: ["propImage", "highlightPill", "subBadge", "subtitle", "accentColor"],
-  },
-  {
     id: "editorial_collage",
     label: "Collage Editorial / Periodismo Visual (Estilo Vox / Johnny Harris)",
     bestFor: "Papel editorial texturizado + fotos reales rasgadas con captions + titular subrayado con marcador",
@@ -193,20 +173,6 @@ export const DESIGN_TEMPLATES_CATALOG = [
     bestFor: "Dos fotografías reales divididas con línea brillante + badge central VS + etiquetas superiores",
     requiredFields: ["background", "rightBackground", "leftLabel", "rightLabel"],
     optionalFields: ["centerBadgeText", "leftColor", "rightColor"],
-  },
-  {
-    id: "brutal_stat",
-    label: "Dato Gigante / Finanzas / Shock Económico",
-    bestFor: "Número gigante (-84%, $3B, 10X) + curva dramática de tendencia + foto real oscura + protagonista opcional",
-    requiredFields: ["statText", "headline", "background"],
-    optionalFields: ["subject", "trend", "accentColor"],
-  },
-  {
-    id: "product_3d",
-    label: "Showcase Tech / Software / Review en 3D",
-    bestFor: "Producto o captura en perspectiva 3D flotante con halo luminoso + titular limpio a la izquierda",
-    requiredFields: ["headline", "productImage"],
-    optionalFields: ["background", "subBadge", "accentColor"],
   },
   {
     id: "empire_origin",
@@ -223,25 +189,11 @@ export const DESIGN_TEMPLATES_CATALOG = [
     optionalFields: ["actLeftTitle", "actLeftSub", "actRightTitle", "actRightSub", "pointLabels", "accentColor", "subjectScale"],
   },
   {
-    id: "vintage_quote_split",
-    label: "Mentalidad / Disciplina / Conferencia Vintage (Estilo 'TE FALTA DISCIPLINA? MIRA ESTO')",
-    bestFor: "Foto vintage/sepia de mentor o conferencista a la izquierda fundiéndose a negro mate a la derecha + titular gigante en cursiva condensada con remate rojo/amarillo",
-    requiredFields: ["background", "topLine", "mainLine", "accentLine"],
-    optionalFields: ["accentColor", "tone"],
-  },
-  {
     id: "curve_story_grid",
     label: "Tutorial / Curva Narrativa con Pincelada (Estilo 'Addicting Storytelling')",
     bestFor: "Cuadrícula blanca + curva orgánica negra con círculos y flechas de marcador azul/acento + protagonista centrado + título inferior con pincelada de color en la palabra clave",
     requiredFields: ["highlightWord", "mainWord", "subject"],
     optionalFields: ["accentColor", "curveLabels", "subjectScale"],
-  },
-  {
-    id: "whiteboard_mindmap",
-    label: "Pizarra / Mapa Mental de Creador (Estilo 'Storytelling Adictivo')",
-    bestFor: "Pared de color vibrante + pizarra blanca enmarcada con mapa mental radial de 5 nodos y título central resaltado + presentador en primer plano a la izquierda",
-    requiredFields: ["topLine", "mainLine", "subject"],
-    optionalFields: ["accentColor", "clusters", "subjectScale"],
   },
   {
     id: "monochrome_brand_drama",
@@ -731,20 +683,6 @@ function buildArchetypeJsx(params: {
     };
   }
 
-  if (template === "vintage_quote_split") {
-    return {
-      imports: ["VintageQuoteSplit"],
-      jsx: `<VintageQuoteSplit
-        backgroundImage=${escapeJsStr(resolvedBg || resolvedSubject || "")}
-        topLine=${escapeJsStr(recipe.topLine || recipe.prefixText || "TE FALTA")}
-        mainLine=${escapeJsStr(recipe.mainLine || recipe.headline || "DISCIPLINA?")}
-        accentLine=${escapeJsStr(recipe.accentLine || recipe.highlightPill || "MIRA ESTO")}
-        accentColor=${escapeJsStr(recipe.accentColor && recipe.accentColor !== "auto" ? effectiveAccent : "#ef3b2d")}
-        ${recipe.tone ? `tone=${escapeJsStr(recipe.tone === "cinematic_warm" ? "warm_sepia" : recipe.tone)}` : ""}${fontProp}
-      />`,
-    };
-  }
-
   if (template === "curve_story_grid") {
     return {
       imports: ["CurveStoryGrid"],
@@ -756,20 +694,6 @@ function buildArchetypeJsx(params: {
         ${Array.isArray(recipe.curveLabels) && recipe.curveLabels.length > 0 ? `curveLabels={${JSON.stringify(recipe.curveLabels)}}` : ""}
         subjectScale={${singleSubjectScale}}
         ${recipe.subjectOffsetY !== undefined ? `subjectOffsetY={${recipe.subjectOffsetY}}` : ""}${fontProp}
-      />`,
-    };
-  }
-
-  if (template === "whiteboard_mindmap") {
-    return {
-      imports: ["WhiteboardMindmap"],
-      jsx: `<WhiteboardMindmap
-        headlineTop=${escapeJsStr(recipe.topLine || recipe.highlightWord || "Storytelling")}
-        headlineBottom=${escapeJsStr(recipe.mainLine || recipe.mainWord || recipe.headline || "Adictivo")}
-        subjectImage=${escapeJsStr(resolvedSubject || resolvedLeft || "")}
-        accentColor=${escapeJsStr(recipe.accentColor && recipe.accentColor !== "auto" ? effectiveAccent : "#facc15")}
-        ${Array.isArray(recipe.clusters) && recipe.clusters.length > 0 ? `clusters={${JSON.stringify(recipe.clusters)}}` : ""}
-        subjectScale={${singleSubjectScale}}${fontProp}
       />`,
     };
   }
@@ -1118,54 +1042,6 @@ function buildArchetypeJsx(params: {
     };
   }
 
-  if (template === "documentary_poster") {
-    return {
-      imports: ["DocumentaryPoster"],
-      jsx: `<DocumentaryPoster
-        backgroundImage=${escapeJsStr(resolvedBg || "")}
-        ${resolvedSubject || resolvedLeft ? `subjectImage=${escapeJsStr(resolvedSubject || resolvedLeft || "")}` : ""}
-        ${resolvedLogo ? `logoImage=${escapeJsStr(resolvedLogo)}` : ""}
-        ${recipe.prefixText ? `headlineTop=${escapeJsStr(recipe.prefixText)}` : ""}
-        headlineMain=${escapeJsStr(recipe.headline || recipe.brandName || "EL SECRETO")}
-        ${recipe.subBadge || recipe.brandBadge ? `tagText=${escapeJsStr(recipe.subBadge || recipe.brandBadge)}` : ""}
-        subjectScale={${singleSubjectScale}}
-        backgroundBrightness={${bgBrightNum}}
-        ${bgBlurNum !== undefined ? `backgroundBlur={${bgBlurNum}}` : ""}
-        accentColor=${escapeJsStr(effectiveAccent)}${fontProp}
-      />`,
-    };
-  }
-
-  if (template === "creator_reaction") {
-    const rawAccentWord = recipe.highlightPill || (recipe as any).accentWord || "";
-    const rawSubBadge = recipe.subBadge || (recipe as any).badgeText || "";
-    const rawSubtitle = (recipe as any).subtitle || recipe.subHeadline || "";
-    const rawRim = (recipe as any).rimColor || effectiveAccent;
-    const rawSide = (recipe as any).subjectSide === "left" ? "left" : "right";
-    const showArrowProp =
-      typeof (recipe as any).showArrow === "boolean"
-        ? `showArrow={${(recipe as any).showArrow}}`
-        : "";
-    return {
-      imports: ["CreatorReaction"],
-      jsx: `<CreatorReaction
-        backgroundImage=${escapeJsStr(resolvedBg || "")}
-        subjectImage=${escapeJsStr(resolvedSubject || resolvedLeft || "")}
-        ${resolvedProp || resolvedLogo ? `propImage=${escapeJsStr(resolvedProp || resolvedLogo || "")}` : ""}
-        headline=${escapeJsStr(recipe.headline || recipe.brandName || "NO LO CREERÁS")}
-        ${rawAccentWord ? `accentWord=${escapeJsStr(rawAccentWord)}` : ""}
-        ${rawSubBadge ? `subBadge=${escapeJsStr(rawSubBadge)}` : ""}
-        ${rawSubtitle ? `subtitle=${escapeJsStr(rawSubtitle)}` : ""}
-        rimColor=${escapeJsStr(rawRim)}
-        subjectSide=${escapeJsStr(rawSide)}
-        ${showArrowProp}
-        subjectScale={${singleSubjectScale}}
-        backgroundBrightness={${bgBrightNum}}
-        accentColor=${escapeJsStr(effectiveAccent)}${fontProp}
-      />`,
-    };
-  }
-
   if (template === "editorial_collage") {
     const photos =
       Array.isArray(recipe.photos) && recipe.photos.length > 0
@@ -1190,48 +1066,17 @@ function buildArchetypeJsx(params: {
     };
   }
 
-  if (template === "split_compare") {
-    return {
-      imports: ["SplitCompare"],
-      jsx: `<SplitCompare
-        leftImage=${escapeJsStr(resolvedBg || resolvedLeft || "")}
-        rightImage=${escapeJsStr(resolvedRightBg || resolvedRight || resolvedBg || "")}
-        leftLabel=${escapeJsStr(recipe.leftLabel || "ANTES")}
-        rightLabel=${escapeJsStr(recipe.rightLabel || "DESPUÉS")}
-        centerBadge=${escapeJsStr(recipe.centerBadgeText || "VS")}
-        ${recipe.leftColor ? `leftColor=${escapeJsStr(recipe.leftColor)}` : ""}
-        ${recipe.rightColor ? `rightColor=${escapeJsStr(recipe.rightColor)}` : ""}${fontProp}
-      />`,
-    };
-  }
-
-  if (template === "brutal_stat") {
-    return {
-      imports: ["BrutalStat"],
-      jsx: `<BrutalStat
-        ${resolvedBg ? `backgroundImage=${escapeJsStr(resolvedBg)}` : ""}
-        ${resolvedSubject || resolvedLeft ? `subjectImage=${escapeJsStr(resolvedSubject || resolvedLeft || "")}` : ""}
-        statText=${escapeJsStr(recipe.statText || recipe.mainStat || "$3B")}
-        headline=${escapeJsStr(recipe.headline || recipe.highlightPill || "EL IMPACTO")}
-        trend=${escapeJsStr(recipe.trend || "up")}
-        subjectScale={${singleSubjectScale}}
-        backgroundBrightness={${bgBrightNum}}
-        accentColor=${escapeJsStr(effectiveAccent)}${fontProp}
-      />`,
-    };
-  }
-
-  // product_3d
+  // split_compare (final fallback)
   return {
-    imports: ["ProductShowcase3D"],
-    jsx: `<ProductShowcase3D
-      productImage=${escapeJsStr(resolvedProduct || resolvedLogo || resolvedSubject || "")}
-      ${resolvedBg ? `backgroundImage=${escapeJsStr(resolvedBg)}` : ""}
-      headline=${escapeJsStr(recipe.headline || recipe.brandName || "NUEVO")}
-      ${recipe.subBadge ? `subBadge=${escapeJsStr(recipe.subBadge)}` : ""}
-      subjectScale={${singleSubjectScale}}
-      backgroundBrightness={${bgBrightNum}}
-      accentColor=${escapeJsStr(effectiveAccent)}${fontProp}
+    imports: ["SplitCompare"],
+    jsx: `<SplitCompare
+      leftImage=${escapeJsStr(resolvedBg || resolvedLeft || "")}
+      rightImage=${escapeJsStr(resolvedRightBg || resolvedRight || resolvedBg || "")}
+      leftLabel=${escapeJsStr(recipe.leftLabel || "ANTES")}
+      rightLabel=${escapeJsStr(recipe.rightLabel || "DESPUÉS")}
+      centerBadge=${escapeJsStr(recipe.centerBadgeText || "VS")}
+      ${recipe.leftColor ? `leftColor=${escapeJsStr(recipe.leftColor)}` : ""}
+      ${recipe.rightColor ? `rightColor=${escapeJsStr(recipe.rightColor)}` : ""}${fontProp}
     />`,
   };
 }
@@ -1263,6 +1108,13 @@ export async function composeDesign(params: {
   const width = recipe.width || 1280;
   const height = recipe.height || 720;
   const template = recipe.template;
+
+  const allowedIds = DESIGN_TEMPLATES_CATALOG.map((t) => t.id) as string[];
+  if (!allowedIds.includes(template)) {
+    throw new Error(
+      `Plantilla "${template}" no disponible o retirada. Elige una de las ${allowedIds.length} plantillas activas: ${allowedIds.join(", ")}`,
+    );
+  }
 
   // 1. Resolve raw backgrounds & building photo (supports "ai:<category>" shortcut or aiBackgroundCategory!)
   const resolveBackgroundOrAiBank = async (
@@ -1308,17 +1160,11 @@ export async function composeDesign(params: {
     podcast_hero_quote: "podcast_studio",
     rivalry_dual: "tech_cyber",
     brand_history: "history_vintage",
-    documentary_poster: "dark_drama",
-    creator_reaction: "editorial_office",
     editorial_collage: "minimal_clean",
     split_compare: "rivalry_vs",
-    brutal_stat: "finance_market",
-    product_3d: "studio_spotlight",
     empire_origin: "dark_drama",
     concept_diagram_behind: "minimal_clean",
-    vintage_quote_split: "history_vintage",
     curve_story_grid: "minimal_clean",
-    whiteboard_mindmap: "minimal_clean",
     monochrome_brand_drama: "dark_drama",
     downfall_arrow_logo: "dark_drama",
     podcast_faceoff_bold: "podcast_studio",
@@ -1345,7 +1191,6 @@ export async function composeDesign(params: {
       "brand_history",
       "concept_diagram_behind",
       "curve_story_grid",
-      "whiteboard_mindmap",
       "monochrome_brand_drama",
       "origin_product_vintage",
       "dark_studio_podcast",
@@ -1506,7 +1351,7 @@ export async function composeDesign(params: {
                 : template === "concept_diagram_behind"
                   ? "curve_story_grid"
                   : template === "intimate_glow_portrait"
-                    ? "vintage_quote_split"
+                    ? "mentor_keynote_waves"
                     : template;
     const builtB = buildArchetypeJsx({
       template: altTemplate,
@@ -1671,8 +1516,6 @@ export default ${id};
     "narrator_bio_sepia",
     "concept_diagram_behind",
     "curve_story_grid",
-    "whiteboard_mindmap",
-    "creator_reaction",
     "brand_history",
   ]);
   const normalizeSlotAssetKey = (raw?: string): string => {
