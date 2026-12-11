@@ -1405,8 +1405,8 @@ export const PodcastFaceoffBold: React.FC<{
   font = "Anton",
 }) => {
   const fontFamily = loadVideoFont(font);
-  const topSize = fitSingleLineFontSize(topLine.toUpperCase(), fontFamily, 620, 62, 118, 900);
-  const pillSize = fitSingleLineFontSize(highlightPill.toUpperCase(), fontFamily, 640, 56, 108, 900);
+  const topSize = fitSingleLineFontSize(topLine.toUpperCase(), fontFamily, 350, 56, 118, 900);
+  const pillSize = fitSingleLineFontSize(highlightPill.toUpperCase(), fontFamily, 336, 48, 94, 900);
   const safeL = Math.max(0.75, Math.min(1.22, leftScale));
   const safeR = Math.max(0.75, Math.min(1.22, rightScale));
 
@@ -1421,24 +1421,25 @@ export const PodcastFaceoffBold: React.FC<{
             height: "100%",
             objectFit: "cover",
             transform: "scale(1.08)",
-            filter: "blur(6px) brightness(0.62) saturate(1.28) contrast(1.14)",
+            filter: "blur(7px) brightness(0.54) saturate(1.26) contrast(1.16)",
           }}
         />
         <AbsoluteFill
           data-layout-ignore="true"
           style={{
-            background: "radial-gradient(ellipse at 50% 42%, rgba(3,11,26,0.22) 0%, rgba(3,11,26,0.72) 100%)",
+            background:
+              "radial-gradient(ellipse 42% 65% at 50% 50%, rgba(2,6,14,0.82) 0%, rgba(3,11,26,0.44) 60%, rgba(2,5,12,0.78) 100%)",
           }}
         />
       </AbsoluteFill>
 
-      {/* Left Large Expressive Conversational Subject — 100% unobstructed upper face! */}
+      {/* Left Expressive Close-Up Subject pushed wide to outer third (opens clean central dark lane!) */}
       <div
         style={{
           position: "absolute",
-          left: -46,
-          bottom: -18,
-          height: Math.round(692 * safeL),
+          left: -118,
+          bottom: -14,
+          height: Math.round(648 * safeL),
           display: "flex",
           alignItems: "flex-end",
           zIndex: 5,
@@ -1451,18 +1452,18 @@ export const PodcastFaceoffBold: React.FC<{
             width: "auto",
             maxWidth: "none",
             display: "block",
-            filter: "drop-shadow(18px 10px 30px rgba(0,0,0,0.85))",
+            filter: "contrast(1.06) drop-shadow(18px 10px 30px rgba(0,0,0,0.88))",
           }}
         />
       </div>
 
-      {/* Right Large Expressive Conversational Subject — 100% unobstructed upper face! */}
+      {/* Right Expressive Close-Up Subject pushed wide to outer third (opens clean central dark lane!) */}
       <div
         style={{
           position: "absolute",
-          right: -46,
-          bottom: -18,
-          height: Math.round(692 * safeR),
+          right: -112,
+          bottom: -14,
+          height: Math.round(648 * safeR),
           display: "flex",
           alignItems: "flex-end",
           zIndex: 5,
@@ -1475,40 +1476,40 @@ export const PodcastFaceoffBold: React.FC<{
             width: "auto",
             maxWidth: "none",
             display: "block",
-            filter: "drop-shadow(-18px 10px 30px rgba(0,0,0,0.85))",
+            filter: "contrast(1.06) drop-shadow(-18px 10px 30px rgba(0,0,0,0.88))",
           }}
         />
       </div>
 
-      {/* Smooth Lower Studio Gradient Scrim (verified Adrià Solà / Tengo un Plan pattern — anchors lower-center quote!) */}
+      {/* Subtle studio center-depth scrim behind mid-center text (keeps torsos/shoulders crisp below!) */}
       <AbsoluteFill
         data-layout-ignore="true"
         style={{
           zIndex: 7,
           pointerEvents: "none",
           background:
-            "linear-gradient(to top, rgba(3,8,18,0.96) 0%, rgba(3,8,18,0.78) 28%, rgba(3,8,18,0.24) 48%, transparent 64%)",
+            "radial-gradient(ellipse 26% 36% at 50% 53%, rgba(2,6,14,0.78) 0%, rgba(2,6,14,0.28) 60%, transparent 100%), linear-gradient(to top, rgba(2,6,14,0.68) 0%, transparent 16%)",
         }}
       />
 
-      {/* Top-Left Clean Editorial Episode Mark (subtle white + accent stripe, zero loud box!) */}
+      {/* Top-Left Clean Editorial Episode Mark */}
       {brandBadge && (
         <div
           style={{
             position: "absolute",
-            left: 36,
-            top: 28,
+            left: 34,
+            top: 26,
             display: "flex",
             alignItems: "center",
             gap: 10,
             zIndex: 10,
           }}
         >
-          <div style={{ width: 5, height: 28, background: accentColor, borderRadius: 2 }} />
+          <div style={{ width: 5, height: 26, background: accentColor, borderRadius: 2 }} />
           <span
             style={{
               fontFamily: loadVideoFont("Montserrat"),
-              fontSize: 28,
+              fontSize: 26,
               fontWeight: 900,
               fontStyle: "italic",
               color: "#ffffff",
@@ -1522,16 +1523,18 @@ export const PodcastFaceoffBold: React.FC<{
         </div>
       )}
 
-      {/* Lower-Center Bold Stacked White + Accent Block (ZERO overlap on faces/ears!) */}
+      {/* Mid-Center Bold Stacked White + Sharp Square Yellow Block (exact 'El emperador no tiene ropa' geometry!) */}
       <div
         style={{
           position: "absolute",
-          left: 220,
-          right: 220,
-          bottom: 34,
+          left: 416,
+          right: 416,
+          top: "52%",
+          transform: "translateY(-50%)",
           display: "flex",
           flexDirection: "column",
           alignItems: "center",
+          textAlign: "center",
           gap: 6,
           zIndex: 10,
         }}
@@ -1543,19 +1546,20 @@ export const PodcastFaceoffBold: React.FC<{
             fontWeight: 900,
             color: "#ffffff",
             textTransform: "uppercase",
-            lineHeight: 0.9,
+            lineHeight: 0.92,
             whiteSpace: "nowrap",
-            textShadow: "0 10px 30px rgba(0,0,0,0.98), 0 3px 8px rgba(0,0,0,0.95)",
+            textShadow: "0 10px 28px rgba(0,0,0,0.96), 0 2px 8px rgba(0,0,0,0.95)",
           }}
         >
           {topLine}
         </span>
         <div
           style={{
+            marginTop: 6,
             background: accentColor,
-            padding: "6px 28px 8px",
-            borderRadius: 4,
-            boxShadow: "0 14px 36px rgba(0,0,0,0.82)",
+            padding: "5px 24px 8px",
+            borderRadius: 0,
+            boxShadow: "0 14px 36px rgba(0,0,0,0.85)",
           }}
         >
           <span
@@ -1563,7 +1567,7 @@ export const PodcastFaceoffBold: React.FC<{
               fontFamily,
               fontSize: pillSize,
               fontWeight: 900,
-              color: "#090b10",
+              color: "#05070c",
               textTransform: "uppercase",
               lineHeight: 0.94,
               whiteSpace: "nowrap",
@@ -1574,7 +1578,7 @@ export const PodcastFaceoffBold: React.FC<{
         </div>
       </div>
 
-      <FilmGrainOverlay opacity={0.05} />
+      <FilmGrainOverlay opacity={0.045} />
     </AbsoluteFill>
   );
 };
@@ -1770,29 +1774,29 @@ export const DarkStudioPodcast: React.FC<{
   const middleLines = mainStat.split(/\n+/).filter(Boolean);
   const allWhite = [topLine, ...middleLines].filter(Boolean);
   const longest = allWhite.reduce((a, b) => (b.length > a.length ? b : a), "");
-  const whiteSize = fitSingleLineFontSize(longest, fontFamily, 560, 42, 64, 900);
-  const pillSize = fitSingleLineFontSize(highlightPill, fontFamily, 560, 48, 76, 900);
+  const whiteSize = fitSingleLineFontSize(longest, fontFamily, 352, 38, 62, 900);
+  const pillSize = fitSingleLineFontSize(highlightPill, fontFamily, 336, 46, 70, 900);
   const safeL = Math.max(0.75, Math.min(1.2, leftScale));
   const safeR = Math.max(0.75, Math.min(1.2, rightScale));
 
   return (
-    <AbsoluteFill style={{ background: "#030408", overflow: "hidden", fontFamily }}>
-      {/* Deep Pitch-Black Studio with Subtle Cool Side Rim Glows */}
+    <AbsoluteFill style={{ background: "#020306", overflow: "hidden", fontFamily }}>
+      {/* Pure Pitch-Black Stage Backdrop with Subtle Cool Cobalt Side Rim Atmosphere */}
       <AbsoluteFill
         data-layout-ignore="true"
         style={{
           zIndex: 1,
-          background: `radial-gradient(circle at 22% 46%, ${rimColor}28 0%, transparent 42%), radial-gradient(circle at 80% 46%, ${rimColor}22 0%, transparent 42%)`,
+          background: `radial-gradient(circle at 20% 42%, ${rimColor}22 0%, transparent 38%), radial-gradient(circle at 80% 42%, ${rimColor}20 0%, transparent 38%)`,
         }}
       />
 
-      {/* Left Large Dramatic Host Cutout — clean dark studio shadow, ZERO neon halo! */}
+      {/* Left Large Dramatic Host Cutout pushed wide to outer third (opens clean pitch-black central lane!) */}
       <div
         style={{
           position: "absolute",
-          left: -46,
-          bottom: -16,
-          height: Math.round(688 * safeL),
+          left: -118,
+          bottom: -14,
+          height: Math.round(648 * safeL),
           display: "flex",
           alignItems: "flex-end",
           zIndex: 5,
@@ -1805,18 +1809,18 @@ export const DarkStudioPodcast: React.FC<{
             width: "auto",
             maxWidth: "none",
             display: "block",
-            filter: "drop-shadow(18px 10px 30px rgba(0,0,0,0.95))",
+            filter: "contrast(1.06) drop-shadow(18px 10px 30px rgba(0,0,0,0.96))",
           }}
         />
       </div>
 
-      {/* Right Large Dramatic Guest Cutout — clean dark studio shadow, ZERO neon halo! */}
+      {/* Right Large Dramatic Guest Cutout pushed wide to outer third (opens clean pitch-black central lane!) */}
       <div
         style={{
           position: "absolute",
-          right: -46,
-          bottom: -16,
-          height: Math.round(680 * safeR),
+          right: -112,
+          bottom: -14,
+          height: Math.round(644 * safeR),
           display: "flex",
           alignItems: "flex-end",
           zIndex: 5,
@@ -1829,29 +1833,30 @@ export const DarkStudioPodcast: React.FC<{
             width: "auto",
             maxWidth: "none",
             display: "block",
-            filter: "drop-shadow(-18px 10px 30px rgba(0,0,0,0.95))",
+            filter: "contrast(1.06) drop-shadow(-18px 10px 30px rgba(0,0,0,0.96))",
           }}
         />
       </div>
 
-      {/* Smooth Pitch-Black Lower Scrim — anchors lower-center quote cleanly below both faces! */}
+      {/* Subtle mid-center depth shadow + light bottom grounding (keeps full shirts/torsos natural below!) */}
       <AbsoluteFill
         data-layout-ignore="true"
         style={{
           zIndex: 7,
           pointerEvents: "none",
           background:
-            "linear-gradient(to top, rgba(3,4,8,0.97) 0%, rgba(3,4,8,0.82) 32%, rgba(3,4,8,0.28) 54%, transparent 70%)",
+            "radial-gradient(ellipse 26% 38% at 50% 53%, rgba(2,3,6,0.72) 0%, transparent 100%), linear-gradient(to top, rgba(2,3,6,0.68) 0%, transparent 16%)",
         }}
       />
 
-      {/* Lower-Center Editorial Quote Stack (ZERO overlap on eyes, ears or cheeks!) */}
+      {/* Mid-Center Geometric Editorial Quote Stack (exact 'El emperador no tiene ropa' placement & sharp square yellow block!) */}
       <div
         style={{
           position: "absolute",
-          left: 220,
-          right: 220,
-          bottom: 36,
+          left: 412,
+          right: 412,
+          top: "53%",
+          transform: "translateY(-50%)",
           display: "flex",
           flexDirection: "column",
           alignItems: "center",
@@ -1869,9 +1874,9 @@ export const DarkStudioPodcast: React.FC<{
               fontWeight: 900,
               color: "#ffffff",
               letterSpacing: "-0.03em",
-              lineHeight: 1.04,
+              lineHeight: 1.05,
               whiteSpace: "nowrap",
-              textShadow: "0 8px 28px rgba(0,0,0,0.98), 0 2px 8px rgba(0,0,0,0.95)",
+              textShadow: "0 8px 26px rgba(0,0,0,0.98), 0 2px 8px rgba(0,0,0,0.95)",
             }}
           >
             {ln}
@@ -1881,8 +1886,8 @@ export const DarkStudioPodcast: React.FC<{
           style={{
             marginTop: 10,
             background: accentColor,
-            padding: "6px 28px 9px",
-            borderRadius: 4,
+            padding: "4px 22px 9px",
+            borderRadius: 0,
             boxShadow: "0 14px 36px rgba(0,0,0,0.88)",
           }}
         >
@@ -1902,8 +1907,7 @@ export const DarkStudioPodcast: React.FC<{
         </div>
       </div>
 
-      <LightLeakOverlay color={`${rimColor}1c`} position="top-right" opacity={0.42} />
-      <FilmGrainOverlay opacity={0.05} />
+      <FilmGrainOverlay opacity={0.045} />
     </AbsoluteFill>
   );
 };
