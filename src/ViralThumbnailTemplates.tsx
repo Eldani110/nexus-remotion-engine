@@ -2815,20 +2815,19 @@ export const DebateHeroColumn: React.FC<{
   const fontFamily = loadVideoFont(font);
   const ribbonFont = loadVideoFont("Montserrat");
   const isCondensed = font === "Oswald" || font === "BebasNeue" || font === "Anton" || font === "BarlowCondensed";
-  const wFactor = isCondensed ? 1.38 : 1.0;
-
-  // Towering 3-tier center column sizing (fits cleanly inside x=418..862px, width 444px — ZERO eye/cheek overlap!)
-  const topSize = fitSingleLineFontSize(topLine.toUpperCase(), fontFamily, Math.round(415 * wFactor), 54, 96, 700);
-  const heroSize = fitSingleLineFontSize(heroWord.toUpperCase(), fontFamily, Math.round(420 * wFactor), 96, 186, 700);
-  const ribbonSize = fitSingleLineFontSize(bottomRibbon.toUpperCase(), ribbonFont, 396, 24, 38, 900);
+  // Exact full-width 3-tier broadcast lockup (608px wide, x=336..944px): ALL 3 tiers align edge-to-edge and bridge cleanly over both inner shoulders!
+  const wFactor = isCondensed ? 1.44 : 1.0;
+  const topSize = fitSingleLineFontSize(topLine.toUpperCase(), fontFamily, Math.round(576 * wFactor), 66, 134, 700);
+  const heroSize = fitSingleLineFontSize(heroWord.toUpperCase(), fontFamily, Math.round(584 * wFactor), 130, 268, 700);
+  const ribbonSize = fitSingleLineFontSize(bottomRibbon.toUpperCase(), ribbonFont, 560, 30, 52, 900);
   const safeL = Math.max(0.75, Math.min(1.22, leftScale));
   const safeR = Math.max(0.75, Math.min(1.22, rightScale));
 
   // Auto contrast ink on the bottom ribbon bar (white on crimson/blue/dark, black on bright yellow/lime)
   const hex = accentColor.replace("#", "");
   const r = parseInt(hex.slice(0, 2), 16) || 239;
-  const g = parseInt(hex.slice(2, 4), 16) || 29;
-  const b = parseInt(hex.slice(4, 6), 16) || 29;
+  const g = parseInt(hex.slice(2, 4), 16) || 20;
+  const b = parseInt(hex.slice(4, 6), 16) || 20;
   const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
   const ribbonTextColor = lum > 0.64 ? "#090b10" : "#ffffff";
 
@@ -2843,27 +2842,28 @@ export const DebateHeroColumn: React.FC<{
             height: "100%",
             objectFit: "cover",
             transform: "scale(1.08)",
-            filter: "blur(5px) brightness(0.46) saturate(1.25) contrast(1.18)",
+            filter: "blur(5px) brightness(0.46) saturate(1.28) contrast(1.18)",
           }}
         />
-        {/* Deep vertical center darkening column so white condensed letters pop at 100% contrast */}
         <AbsoluteFill
           data-layout-ignore="true"
           style={{
             background:
-              "radial-gradient(ellipse 46% 72% at 50% 42%, rgba(4,6,12,0.84) 0%, rgba(4,6,12,0.42) 62%, rgba(4,6,12,0.72) 100%)",
+              "radial-gradient(ellipse 46% 74% at 50% 42%, rgba(4,6,12,0.78) 0%, rgba(4,6,12,0.38) 62%, rgba(4,6,12,0.72) 100%)",
           }}
         />
       </AbsoluteFill>
 
-      {/* Left Giant Close-Up Portrait pushed tight to left edge */}
+      {/* Left Giant Close-Up Portrait — fixed-center anchor locks head center at x=170px (13.3%) regardless of cutout aspect ratio, so eyes stay 100% clear while inner shoulder tucks cleanly behind the red ribbon! */}
       <div
         style={{
           position: "absolute",
-          left: -178,
-          bottom: -14,
-          height: Math.round(640 * safeL),
+          left: -240,
+          width: 820,
+          bottom: -24,
+          height: Math.round(716 * safeL),
           display: "flex",
+          justifyContent: "center",
           alignItems: "flex-end",
           zIndex: 5,
         }}
@@ -2875,19 +2875,21 @@ export const DebateHeroColumn: React.FC<{
             width: "auto",
             maxWidth: "none",
             display: "block",
-            filter: "contrast(1.07) saturate(1.05) drop-shadow(20px 10px 34px rgba(0,0,0,0.9))",
+            filter: "contrast(1.07) saturate(1.06) drop-shadow(20px 10px 34px rgba(0,0,0,0.9))",
           }}
         />
       </div>
 
-      {/* Right Giant Close-Up Portrait pushed tight to right edge */}
+      {/* Right Giant Close-Up Portrait — exact mirrored fixed-center anchor locks head center at x=1110px (86.7%) regardless of aspect ratio! */}
       <div
         style={{
           position: "absolute",
-          right: -172,
-          bottom: -14,
-          height: Math.round(640 * safeR),
+          right: -240,
+          width: 820,
+          bottom: -24,
+          height: Math.round(716 * safeR),
           display: "flex",
+          justifyContent: "center",
           alignItems: "flex-end",
           zIndex: 5,
         }}
@@ -2899,18 +2901,18 @@ export const DebateHeroColumn: React.FC<{
             width: "auto",
             maxWidth: "none",
             display: "block",
-            filter: "contrast(1.07) saturate(1.05) drop-shadow(-20px 10px 34px rgba(0,0,0,0.9))",
+            filter: "contrast(1.07) saturate(1.06) drop-shadow(-20px 10px 34px rgba(0,0,0,0.9))",
           }}
         />
       </div>
 
-      {/* Towering 3-Tier Central Broadcast Headline Stack */}
+      {/* Towering 3-Tier Edge-to-Edge Central Broadcast Stack (zIndex: 10 — bridges boldly OVER both speakers' inner shoulders!) */}
       <div
         style={{
           position: "absolute",
-          left: 416,
-          right: 416,
-          top: 44,
+          left: 334,
+          right: 334,
+          top: 30,
           display: "flex",
           flexDirection: "column",
           alignItems: "center",
@@ -2925,9 +2927,11 @@ export const DebateHeroColumn: React.FC<{
             fontWeight: 700,
             color: "#ffffff",
             textTransform: "uppercase",
-            letterSpacing: "0.01em",
-            lineHeight: 0.94,
+            letterSpacing: "0.005em",
+            lineHeight: 0.92,
             whiteSpace: "nowrap",
+            transform: "scaleY(1.08)",
+            transformOrigin: "center top",
             textShadow: "0 10px 30px rgba(0,0,0,0.96), 0 3px 8px rgba(0,0,0,0.96)",
           }}
         >
@@ -2941,10 +2945,12 @@ export const DebateHeroColumn: React.FC<{
             fontWeight: 700,
             color: "#ffffff",
             textTransform: "uppercase",
-            letterSpacing: "-0.01em",
-            lineHeight: 0.88,
-            marginTop: 6,
+            letterSpacing: "-0.015em",
+            lineHeight: 0.84,
+            marginTop: 14,
             whiteSpace: "nowrap",
+            transform: "scaleY(1.06)",
+            transformOrigin: "center top",
             textShadow: "0 14px 36px rgba(0,0,0,0.98), 0 4px 10px rgba(0,0,0,0.96)",
           }}
         >
@@ -2953,11 +2959,15 @@ export const DebateHeroColumn: React.FC<{
 
         <div
           style={{
-            marginTop: 18,
+            marginTop: 28,
+            width: "100%",
             background: accentColor,
-            padding: "9px 24px 11px",
+            padding: "11px 20px 13px",
             borderRadius: 4,
-            boxShadow: "0 14px 36px rgba(0,0,0,0.85)",
+            display: "flex",
+            justifyContent: "center",
+            alignItems: "center",
+            boxShadow: "0 14px 38px rgba(0,0,0,0.88)",
           }}
         >
           <span
