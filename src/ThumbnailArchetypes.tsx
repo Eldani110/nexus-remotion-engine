@@ -2399,6 +2399,7 @@ export {
   EditorialDuotoneLive,
   EnsembleCeoLineup,
   EditorialSplitQuestion,
+  PodcastGuestTruth,
   type WhiteboardCluster,
 } from "./ViralThumbnailTemplates";
 

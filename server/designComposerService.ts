@@ -51,7 +51,8 @@ export type DesignTemplateId =
   | "brand_liquid_emblem"
   | "editorial_duotone_live"
   | "ensemble_ceo_lineup"
-  | "editorial_split_question";
+  | "editorial_split_question"
+  | "podcast_guest_truth";
 
 export interface DesignAssetInput {
   url?: string;
@@ -344,6 +345,13 @@ export const DESIGN_TEMPLATES_CATALOG = [
     bestFor: "Análisis de geopolítica, economía, elecciones, dilemas sociales, ciencia o documentales periodísticos con presentador: 2 escenas contrastantes divididas 50/50 con línea vertical blanca detrás del narrador centrado + logo minimalista opcional arriba izquierda + titular limpio en oración de 1 sola línea abajo",
     requiredFields: ["headline", "subject", "background", "rightBackground"],
     optionalFields: ["highlightWord", "logo", "invertLogoToWhite", "accentColor", "subjectScale", "backgroundBrightness"],
+  },
+  {
+    id: "podcast_guest_truth",
+    label: "Entrevista Invitado Único + Verdad en 3 Niveles y Banda Sólida (Estilo 'LA DURA VERDAD / QUE NADIE / QUIERE ACEPTAR')",
+    bestFor: "Entrevistas profundas o podcasts de 1 invitado experto en economía, política, negocios, salud o sociedad: fondo azul noche con imagen simbólica a la izquierda + titular masivo en 3 niveles (línea blanca + línea gigante 1.5x + banda rectangular azul/color sólida) + nombre del invitado subrayado debajo + primer plano del invitado a la derecha",
+    requiredFields: ["topLine", "mainStat", "highlightPill", "background", "subject"],
+    optionalFields: ["subtitle", "footerBrand", "logo", "invertLogoToWhite", "accentColor", "highlightColor", "subjectScale"],
   },
 ] as const;
 
@@ -1188,6 +1196,34 @@ function buildArchetypeJsx(params: {
     };
   }
 
+  if (template === "podcast_guest_truth") {
+    const speaker = (recipe.subtitle || recipe.footerBrand || recipe.brandBadge || "").trim();
+    const ribbonColor =
+      recipe.accentColor && recipe.accentColor !== "auto" && recipe.accentColor.toLowerCase() !== "#facc15"
+        ? effectiveAccent
+        : "#1432d9";
+    const lineAccent =
+      recipe.highlightColor && recipe.highlightColor !== "auto" && recipe.highlightColor !== ribbonColor
+        ? effectiveHighlight
+        : "#d9e86a";
+    return {
+      imports: ["PodcastGuestTruth"],
+      jsx: `<PodcastGuestTruth
+        topLine=${escapeJsStr(recipe.topLine || "LA DURA VERDAD")}
+        mainLine=${escapeJsStr(recipe.mainStat || recipe.headline || "QUE NADIE")}
+        bottomRibbon=${escapeJsStr(recipe.highlightPill || recipe.bottomHook || "QUIERE ACEPTAR")}
+        ${speaker ? `speakerName=${escapeJsStr(speaker)}` : ""}
+        backgroundImage=${escapeJsStr(resolvedBg || "")}
+        subjectImage=${escapeJsStr(resolvedSubject || resolvedRight || resolvedLeft || "")}
+        ${resolvedLogo ? `logoImage=${escapeJsStr(resolvedLogo)}` : ""}
+        ${recipe.invertLogoToWhite !== undefined ? `invertLogoToWhite={${Boolean(recipe.invertLogoToWhite)}}` : ""}
+        accentColor=${escapeJsStr(ribbonColor)}
+        underlineColor=${escapeJsStr(lineAccent)}
+        subjectScale={${singleSubjectScale}}${fontProp}
+      />`,
+    };
+  }
+
   if (template === "podcast_hero_quote") {
     const tint =
       recipe.tintColor !== undefined
@@ -1411,6 +1447,7 @@ export async function composeDesign(params: {
     editorial_duotone_live: "finance_market",
     ensemble_ceo_lineup: "dark_drama",
     editorial_split_question: "dark_drama",
+    podcast_guest_truth: "dark_drama",
   };
 
   const buildingObj = normalizeAssetObj(recipe.buildingImage);

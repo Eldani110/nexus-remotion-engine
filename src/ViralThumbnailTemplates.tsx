@@ -5045,3 +5045,307 @@ export const EditorialSplitQuestion: React.FC<{
     </AbsoluteFill>
   );
 };
+
+// ============================================================================
+// 26. PODCAST GUEST TRUTH — Ref #26 ("LA DURA VERDAD / QUE NADIE / QUIERE ACEPTAR · Iván Espinosa" · Midnight Studio + Left Symbolic Prop/Scene + 3-Tier Stacked Typography with Sharp Color Ribbon + Guest Name Underline + Macro Right Guest Portrait)
+// ============================================================================
+
+export const PodcastGuestTruth: React.FC<{
+  topLine: string; // e.g. "LA DURA VERDAD" (bold uppercase white)
+  mainLine: string; // e.g. "QUE NADIE" (MASSIVE 1.5x uppercase white)
+  bottomRibbon: string; // e.g. "QUIERE ACEPTAR" (uppercase white inside razor-sharp solid cobalt/color ribbon!)
+  speakerName?: string; // Optional guest name below ribbon (e.g. "Iván Espinosa") with signature thin accent underline!
+  backgroundImage: string; // Symbolic visual placed on left 60% behind the text (e.g. hourglass, map, crisis scene, symbol)
+  subjectImage: string; // Authoritative close-up guest portrait on right 42%
+  logoImage?: string; // Optional minimalist top-right channel emblem
+  invertLogoToWhite?: boolean; // Default false
+  accentColor?: string; // Solid ribbon fill color (default electric cobalt blue "#1432d9")
+  underlineColor?: string; // Signature thin underline & subtle outer border accent (default luminous lime-yellow "#d9e86a")
+  showFrameBorder?: boolean; // Default true — crisp 4px studio accent border like the reference
+  subjectScale?: number; // Default 1 (0.78..1.20)
+  font?: VideoFontName; // Default "Montserrat"
+}> = ({
+  topLine = "LA DURA VERDAD",
+  mainLine = "QUE NADIE",
+  bottomRibbon = "QUIERE ACEPTAR",
+  speakerName,
+  backgroundImage,
+  subjectImage,
+  logoImage,
+  invertLogoToWhite = false,
+  accentColor = "#1432d9",
+  underlineColor = "#d9e86a",
+  showFrameBorder = true,
+  subjectScale = 1,
+  font = "Montserrat",
+}) => {
+  const fontFamily = loadVideoFont(font);
+  const safeScale = Math.max(0.78, Math.min(1.2, subjectScale));
+  const subjH = Math.round(712 * safeScale);
+
+  const topClean = (topLine || "LA DURA VERDAD").trim().toUpperCase();
+  const mainClean = (mainLine || "QUE NADIE").trim().toUpperCase();
+  const ribbonClean = (bottomRibbon || "QUIERE ACEPTAR").trim().toUpperCase();
+
+  // Calibrated 3-tier hierarchy: Line 2 is monumentally bigger (~1.5x) than Line 1 & Line 3!
+  const topSize = fitSingleLineFontSize(topClean, fontFamily, 725, 48, 78, 900);
+  const mainSize = fitSingleLineFontSize(mainClean, fontFamily, 725, 72, 130, 900);
+  const ribbonSize = fitSingleLineFontSize(ribbonClean, fontFamily, 685, 44, 72, 900);
+
+  return (
+    <AbsoluteFill style={{ background: "#050c17", overflow: "hidden", fontFamily }}>
+      {/* Deep Midnight Navy Studio Atmosphere with Subtle Backlight */}
+      <AbsoluteFill
+        data-layout-ignore="true"
+        style={{
+          zIndex: 0,
+          background:
+            "radial-gradient(ellipse 66% 74% at 62% 42%, #0e2442 0%, #071426 52%, #030811 100%)",
+        }}
+      />
+
+      {/* Left-Weighted Symbolic Photo / Metaphor Visual (feathered cleanly into dark studio on the right!) */}
+      {backgroundImage && (
+        <div
+          data-layout-role="background"
+          style={{
+            position: "absolute",
+            left: 0,
+            top: 0,
+            width: "66%",
+            height: "100%",
+            zIndex: 1,
+            overflow: "hidden",
+            WebkitMaskImage:
+              "linear-gradient(90deg, rgba(0,0,0,0.96) 0%, rgba(0,0,0,0.90) 62%, rgba(0,0,0,0.35) 84%, transparent 100%)",
+            maskImage:
+              "linear-gradient(90deg, rgba(0,0,0,0.96) 0%, rgba(0,0,0,0.90) 62%, rgba(0,0,0,0.35) 84%, transparent 100%)",
+          }}
+        >
+          <Img
+            src={backgroundImage}
+            style={{
+              width: "100%",
+              height: "100%",
+              objectFit: "cover",
+              objectPosition: "center center",
+              filter: "contrast(1.12) brightness(0.76) saturate(1.06)",
+            }}
+          />
+        </div>
+      )}
+
+      {/* Targeted Mid-Left Text Contrast Cushion (keeps top & bottom of symbolic image clearly visible!) */}
+      <AbsoluteFill
+        data-layout-ignore="true"
+        style={{
+          zIndex: 2,
+          pointerEvents: "none",
+          background:
+            "radial-gradient(ellipse 56% 42% at 32% 52%, rgba(3,8,18,0.68) 0%, rgba(3,8,18,0.28) 60%, transparent 100%)",
+        }}
+      />
+
+      {/* Subtle Cool Studio Rim Glow Behind Right Guest Silhouette */}
+      <AbsoluteFill
+        data-layout-ignore="true"
+        style={{
+          zIndex: 3,
+          pointerEvents: "none",
+          background:
+            "radial-gradient(ellipse 36% 64% at 78% 42%, rgba(32,92,168,0.32) 0%, transparent 72%)",
+        }}
+      />
+
+      {/* Right-Side Authoritative Macro Guest Portrait (fixed center anchor on right 38%) */}
+      {subjectImage && (
+        <div
+          data-layout-role="subject"
+          style={{
+            position: "absolute",
+            left: 1015 - 380,
+            bottom: -14,
+            width: 760,
+            height: subjH,
+            display: "flex",
+            justifyContent: "center",
+            alignItems: "flex-end",
+            zIndex: 5,
+            pointerEvents: "none",
+          }}
+        >
+          <Img
+            src={subjectImage}
+            style={{
+              height: "100%",
+              width: "auto",
+              maxWidth: "none",
+              objectFit: "contain",
+              objectPosition: "bottom center",
+              filter:
+                "contrast(1.06) saturate(1.04) drop-shadow(-14px 8px 30px rgba(0,0,0,0.82))",
+            }}
+          />
+        </div>
+      )}
+
+      {/* Left Monumental 3-Tier Headline Stack + Sharp Ribbon + Optional Guest Name & Underline */}
+      <div
+        style={{
+          position: "absolute",
+          left: 56,
+          top: "54%",
+          transform: "translateY(-50%)",
+          maxWidth: 748,
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "flex-start",
+          zIndex: 10,
+        }}
+      >
+        {/* Tier 1: Bold White Uppercase Lead-In */}
+        <span
+          style={{
+            fontFamily,
+            fontSize: topSize,
+            fontWeight: 900,
+            color: "#ffffff",
+            textTransform: "uppercase",
+            letterSpacing: "-0.02em",
+            lineHeight: 0.96,
+            whiteSpace: "nowrap",
+            textShadow: "0 6px 24px rgba(0,0,0,0.92), 0 2px 6px rgba(0,0,0,0.95)",
+          }}
+        >
+          {topClean}
+        </span>
+
+        {/* Tier 2: MASSIVE Punchline Words */}
+        <span
+          style={{
+            fontFamily,
+            fontSize: mainSize,
+            fontWeight: 900,
+            color: "#ffffff",
+            textTransform: "uppercase",
+            letterSpacing: "-0.025em",
+            lineHeight: 0.92,
+            marginTop: 4,
+            whiteSpace: "nowrap",
+            textShadow: "0 8px 28px rgba(0,0,0,0.94), 0 2px 6px rgba(0,0,0,0.96)",
+          }}
+        >
+          {mainClean}
+        </span>
+
+        {/* Tier 3: Razor-Sharp Solid Color Ribbon (ZERO pill rounding!) */}
+        <div
+          style={{
+            marginTop: 10,
+            marginLeft: -8,
+            background: accentColor,
+            padding: "8px 22px 10px 18px",
+            borderRadius: 0,
+            boxShadow: "0 10px 28px rgba(0,0,0,0.72)",
+            display: "inline-flex",
+            alignItems: "center",
+          }}
+        >
+          <span
+            style={{
+              fontFamily,
+              fontSize: ribbonSize,
+              fontWeight: 900,
+              color: "#ffffff",
+              textTransform: "uppercase",
+              letterSpacing: "-0.015em",
+              lineHeight: 0.98,
+              whiteSpace: "nowrap",
+            }}
+          >
+            {ribbonClean}
+          </span>
+        </div>
+
+        {/* Optional Guest Name + Signature Thin Luminous Accent Underline */}
+        {speakerName && speakerName.trim() && (
+          <div
+            style={{
+              marginTop: 26,
+              display: "inline-flex",
+              flexDirection: "column",
+              alignItems: "flex-start",
+            }}
+          >
+            <span
+              style={{
+                fontFamily,
+                fontSize: 44,
+                fontWeight: 700,
+                color: "#ffffff",
+                letterSpacing: "-0.015em",
+                lineHeight: 1.08,
+                whiteSpace: "nowrap",
+                textShadow: "0 5px 18px rgba(0,0,0,0.95)",
+              }}
+            >
+              {speakerName.trim()}
+            </span>
+            <div
+              style={{
+                marginTop: 7,
+                width: "100%",
+                height: 8,
+                borderRadius: 4,
+                background: underlineColor,
+                boxShadow: "0 3px 14px rgba(0,0,0,0.72)",
+              }}
+            />
+          </div>
+        )}
+      </div>
+
+      {/* Optional Minimalist Top-Right Channel Mark */}
+      {logoImage && (
+        <div
+          style={{
+            position: "absolute",
+            top: 42,
+            right: 52,
+            zIndex: 11,
+            display: "flex",
+            alignItems: "center",
+          }}
+        >
+          <Img
+            src={logoImage}
+            style={{
+              height: 58,
+              width: "auto",
+              maxWidth: 104,
+              objectFit: "contain",
+              filter: invertLogoToWhite
+                ? "brightness(0) invert(1) drop-shadow(0 4px 14px rgba(0,0,0,0.75))"
+                : "drop-shadow(0 4px 14px rgba(0,0,0,0.75))",
+            }}
+          />
+        </div>
+      )}
+
+      {/* Optional Signature Crisp 4px Outer Accent Border */}
+      {showFrameBorder && (
+        <AbsoluteFill
+          data-layout-ignore="true"
+          style={{
+            zIndex: 12,
+            pointerEvents: "none",
+            border: `4px solid ${underlineColor}`,
+            boxSizing: "border-box",
+          }}
+        />
+      )}
+
+      <FilmGrainOverlay opacity={0.04} />
+    </AbsoluteFill>
+  );
+};
