@@ -50,7 +50,8 @@ export type DesignTemplateId =
   | "dual_world_empire_hook"
   | "brand_liquid_emblem"
   | "editorial_duotone_live"
-  | "ensemble_ceo_lineup";
+  | "ensemble_ceo_lineup"
+  | "editorial_split_question";
 
 export interface DesignAssetInput {
   url?: string;
@@ -336,6 +337,13 @@ export const DESIGN_TEMPLATES_CATALOG = [
     bestFor: "Videos de liderazgo, rankings, hábitos de CEOs, equipos directivos, industrias, mesas redondas o análisis de varios protagonistas: pirámide cinematográfica en 3 planos de profundidad (1 protagonista central en primer plano + 2 figuras medias + 2 figuras exteriores opcionales) sobre rascacielos/ciudad oscura con neblina + logo minimalista opcional arriba izquierda + titular limpio en oración abajo izquierda",
     requiredFields: ["headline", "subject", "leftSubject", "rightSubject", "background"],
     optionalFields: ["farLeftSubject", "farRightSubject", "topLine", "bottomHook", "highlightWord", "logo", "invertLogoToWhite", "accentColor", "subjectScale", "backgroundBrightness"],
+  },
+  {
+    id: "editorial_split_question",
+    label: "Split 50/50 Editorial con Narrador al Centro + Pregunta Inferior (Estilo '¿Nuevo orden mundial?')",
+    bestFor: "Análisis de geopolítica, economía, elecciones, dilemas sociales, ciencia o documentales periodísticos con presentador: 2 escenas contrastantes divididas 50/50 con línea vertical blanca detrás del narrador centrado + logo minimalista opcional arriba izquierda + titular limpio en oración de 1 sola línea abajo",
+    requiredFields: ["headline", "subject", "background", "rightBackground"],
+    optionalFields: ["highlightWord", "logo", "invertLogoToWhite", "accentColor", "subjectScale", "backgroundBrightness"],
   },
 ] as const;
 
@@ -1160,6 +1168,26 @@ function buildArchetypeJsx(params: {
     };
   }
 
+  if (template === "editorial_split_question") {
+    const hlWord = (recipe.highlightWord || "").trim();
+    const rightWorld = resolvedRightBg || resolvedArchivePhoto || "";
+    return {
+      imports: ["EditorialSplitQuestion"],
+      jsx: `<EditorialSplitQuestion
+        headline=${escapeJsStr(recipe.headline || "¿Nuevo orden mundial?")}
+        ${hlWord ? `highlightWord=${escapeJsStr(hlWord)}` : ""}
+        backgroundImage=${escapeJsStr(resolvedBg || "")}
+        ${rightWorld ? `rightBackgroundImage=${escapeJsStr(rightWorld)}` : ""}
+        subjectImage=${escapeJsStr(resolvedSubject || resolvedLeft || "")}
+        ${resolvedLogo ? `logoImage=${escapeJsStr(resolvedLogo)}` : ""}
+        ${recipe.invertLogoToWhite !== undefined ? `invertLogoToWhite={${Boolean(recipe.invertLogoToWhite)}}` : ""}
+        accentColor=${escapeJsStr(effectiveAccent)}
+        subjectScale={${singleSubjectScale}}
+        backgroundBrightness={${bgBrightNum}}${fontProp}
+      />`,
+    };
+  }
+
   if (template === "podcast_hero_quote") {
     const tint =
       recipe.tintColor !== undefined
@@ -1382,6 +1410,7 @@ export async function composeDesign(params: {
     brand_liquid_emblem: "minimal_clean",
     editorial_duotone_live: "finance_market",
     ensemble_ceo_lineup: "dark_drama",
+    editorial_split_question: "dark_drama",
   };
 
   const buildingObj = normalizeAssetObj(recipe.buildingImage);

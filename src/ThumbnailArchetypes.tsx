@@ -2398,6 +2398,7 @@ export {
   BrandLiquidEmblem,
   EditorialDuotoneLive,
   EnsembleCeoLineup,
+  EditorialSplitQuestion,
   type WhiteboardCluster,
 } from "./ViralThumbnailTemplates";
 

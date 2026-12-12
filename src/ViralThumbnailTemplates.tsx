@@ -4790,3 +4790,258 @@ export const EnsembleCeoLineup: React.FC<{
     </AbsoluteFill>
   );
 };
+
+// ============================================================================
+// 25. EDITORIAL SPLIT QUESTION — Ref #25 ("¿Nuevo orden mundial?" · Crisp 50/50 Vertical White-Divider Split Backdrop + Centered Expressive Presenter + Minimalist Top-Left Mark + Single-Line Sentence-Case Bottom Headline)
+// ============================================================================
+
+export const EditorialSplitQuestion: React.FC<{
+  headline: string; // e.g. "¿Nuevo orden mundial?" (single crisp horizontal sentence-case line across lower third!)
+  highlightWord?: string; // Optional accent word tint (defaults to pure crisp white like the reference)
+  backgroundImage: string; // Left half scene (0%..50%, cool/dramatic crisis or thesis world)
+  rightBackgroundImage?: string; // Right half scene (50%..100%, contrasting/warm real-world or antithesis scene)
+  subjectImage: string; // Centered narrator/presenter bridging the exact 50/50 split seam
+  logoImage?: string; // Optional minimalist top-left brand emblem
+  invertLogoToWhite?: boolean; // Default false so logos keep internal contrast; set true for monochrome dark icons
+  dividerColor?: string; // Crisp vertical center divider behind the presenter (default pure editorial white "#f5f7fa")
+  accentColor?: string; // Optional highlightWord color
+  subjectScale?: number; // Default 1 (0.78..1.20)
+  backgroundBrightness?: number; // Default 1
+  font?: VideoFontName; // Default "Montserrat"
+}> = ({
+  headline = "¿Nuevo orden mundial?",
+  highlightWord,
+  backgroundImage,
+  rightBackgroundImage,
+  subjectImage,
+  logoImage,
+  invertLogoToWhite = false,
+  dividerColor = "#f5f7fa",
+  accentColor = "#facc15",
+  subjectScale = 1,
+  backgroundBrightness = 1,
+  font = "Montserrat",
+}) => {
+  const fontFamily = loadVideoFont(font);
+  const safeScale = Math.max(0.78, Math.min(1.2, subjectScale));
+  const leftBright = Math.max(0.55, Math.min(1.3, 0.92 * backgroundBrightness));
+  const rightBright = Math.max(0.55, Math.min(1.3, 0.88 * backgroundBrightness));
+  const subjH = Math.round(672 * safeScale);
+
+  const cleanHead = (headline || "¿Nuevo orden mundial?").replace(/\n+/g, " ").trim();
+  const titleSize = fitSingleLineFontSize(cleanHead, fontFamily, 1020, 56, 86, 800);
+  const targetNorm = (highlightWord || "").trim().toLowerCase();
+  const words = cleanHead.split(/\s+/).filter(Boolean);
+
+  return (
+    <AbsoluteFill style={{ background: "#080b10", overflow: "hidden", fontFamily }}>
+      {/* Crisp 50/50 Split Dual-Scene Background */}
+      <AbsoluteFill data-layout-role="background" style={{ zIndex: 1 }}>
+        {/* Left World (0% .. 50%) — Cool editorial documentary grade */}
+        <div
+          style={{
+            position: "absolute",
+            left: 0,
+            top: 0,
+            width: rightBackgroundImage ? "50%" : "100%",
+            height: "100%",
+            overflow: "hidden",
+          }}
+        >
+          {backgroundImage && (
+            <Img
+              src={backgroundImage}
+              style={{
+                width: "100%",
+                height: "100%",
+                objectFit: "cover",
+                objectPosition: "center center",
+                filter: `contrast(1.10) saturate(0.76) brightness(${leftBright.toFixed(2)})`,
+              }}
+            />
+          )}
+          <AbsoluteFill
+            data-layout-ignore="true"
+            style={{
+              background:
+                "linear-gradient(180deg, rgba(16,38,54,0.18) 0%, rgba(8,20,30,0.26) 100%)",
+            }}
+          />
+        </div>
+
+        {/* Right World (50% .. 100%) — Warm contrasting real-world documentary grade */}
+        {rightBackgroundImage && (
+          <div
+            style={{
+              position: "absolute",
+              right: 0,
+              top: 0,
+              width: "50%",
+              height: "100%",
+              overflow: "hidden",
+            }}
+          >
+            <Img
+              src={rightBackgroundImage}
+              style={{
+                width: "100%",
+                height: "100%",
+                objectFit: "cover",
+                objectPosition: "center center",
+                filter: `contrast(1.08) saturate(1.06) brightness(${rightBright.toFixed(2)})`,
+              }}
+            />
+            <AbsoluteFill
+              data-layout-ignore="true"
+              style={{
+                background:
+                  "linear-gradient(180deg, rgba(14,10,6,0.24) 0%, rgba(10,8,6,0.14) 55%, rgba(6,8,12,0.34) 100%)",
+              }}
+            />
+          </div>
+        )}
+      </AbsoluteFill>
+
+      {/* Signature Crisp Vertical White Split Divider (sits BEHIND centered presenter!) */}
+      {rightBackgroundImage && (
+        <div
+          data-layout-ignore="true"
+          style={{
+            position: "absolute",
+            left: "50%",
+            top: 0,
+            bottom: 0,
+            width: 14,
+            transform: "translateX(-50%)",
+            background: dividerColor,
+            boxShadow: "0 0 18px rgba(0,0,0,0.45)",
+            zIndex: 3,
+            pointerEvents: "none",
+          }}
+        />
+      )}
+
+      {/* Subtle Outer Cinema Vignette keeping edges refined */}
+      <AbsoluteFill
+        data-layout-ignore="true"
+        style={{
+          zIndex: 4,
+          pointerEvents: "none",
+          background:
+            "radial-gradient(ellipse 84% 82% at 50% 48%, transparent 56%, rgba(4,6,10,0.48) 100%)",
+        }}
+      />
+
+      {/* Centered Expressive Narrator / Presenter Bridging Both Halves */}
+      {subjectImage && (
+        <div
+          data-layout-role="subject"
+          style={{
+            position: "absolute",
+            left: 640 - 420,
+            bottom: -14,
+            width: 840,
+            height: subjH,
+            display: "flex",
+            justifyContent: "center",
+            alignItems: "flex-end",
+            zIndex: 6,
+            pointerEvents: "none",
+          }}
+        >
+          <Img
+            src={subjectImage}
+            style={{
+              height: "100%",
+              width: "auto",
+              maxWidth: "none",
+              objectFit: "contain",
+              objectPosition: "bottom center",
+              filter:
+                "contrast(1.05) saturate(1.04) drop-shadow(0 16px 36px rgba(0,0,0,0.72))",
+            }}
+          />
+        </div>
+      )}
+
+      {/* Focused Bottom Editorial Readability Scrim (keeps faces & scenes bright while making single-line title pop!) */}
+      <AbsoluteFill
+        data-layout-ignore="true"
+        style={{
+          zIndex: 8,
+          pointerEvents: "none",
+          background:
+            "linear-gradient(to top, rgba(4,6,10,0.84) 0%, rgba(4,6,10,0.46) 17%, rgba(4,6,10,0.12) 28%, transparent 40%)",
+        }}
+      />
+
+      {/* Optional Minimalist Top-Left Brand Emblem */}
+      {logoImage && (
+        <div
+          style={{
+            position: "absolute",
+            top: 44,
+            left: 76,
+            zIndex: 10,
+            display: "flex",
+            alignItems: "center",
+          }}
+        >
+          <Img
+            src={logoImage}
+            style={{
+              height: 60,
+              width: "auto",
+              maxWidth: 112,
+              objectFit: "contain",
+              filter: invertLogoToWhite
+                ? "brightness(0) invert(1) drop-shadow(0 4px 14px rgba(0,0,0,0.58))"
+                : "drop-shadow(0 4px 14px rgba(0,0,0,0.58))",
+            }}
+          />
+        </div>
+      )}
+
+      {/* Clean Single-Line Editorial Sentence-Case Question / Statement Across Lower Third */}
+      <div
+        style={{
+          position: "absolute",
+          left: 72,
+          bottom: 50,
+          maxWidth: 1040,
+          display: "flex",
+          alignItems: "center",
+          zIndex: 10,
+        }}
+      >
+        <span
+          style={{
+            fontFamily,
+            fontSize: titleSize,
+            fontWeight: 800,
+            color: "#ffffff",
+            lineHeight: 1.04,
+            letterSpacing: "-0.025em",
+            whiteSpace: "nowrap",
+            textShadow: "0 6px 26px rgba(0,0,0,0.92), 0 2px 6px rgba(0,0,0,0.95)",
+          }}
+        >
+          {words.map((w, idx) => {
+            const cleanToken = w.replace(/[¿?¡!.,;:]/g, "").toLowerCase();
+            const isMatch =
+              Boolean(targetNorm) &&
+              (cleanToken === targetNorm || targetNorm.split(/\s+/).includes(cleanToken));
+            return (
+              <React.Fragment key={idx}>
+                <span style={{ color: isMatch ? accentColor : "#ffffff" }}>{w}</span>
+                {idx < words.length - 1 ? " " : ""}
+              </React.Fragment>
+            );
+          })}
+        </span>
+      </div>
+
+      <FilmGrainOverlay opacity={0.04} />
+    </AbsoluteFill>
+  );
+};
