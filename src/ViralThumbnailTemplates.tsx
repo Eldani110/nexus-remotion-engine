@@ -5725,3 +5725,165 @@ export const KeynoteStageGold: React.FC<{
     </AbsoluteFill>
   );
 };
+
+// ============================================================================
+// 29. SPEAKER YELLOW BOX — Ref #29 ("KILLER / INTROS" · Dark Auditorium Stage Bokeh + Diagonal Spotlight + Warm Amber Speaker Halo + Massive 2-Word Left Lockup [White + Sharp Electric Yellow Block with Black Ink] + Right Speaker)
+// ============================================================================
+
+export const SpeakerYellowBox: React.FC<{
+  topLine: string; // e.g. "KILLER" (MASSIVE bold uppercase white)
+  highlightBox: string; // e.g. "INTROS" (MASSIVE bold black uppercase inside sharp square electric yellow block!)
+  subjectImage: string; // Expressive speaker portrait on right 42% backlit by warm amber stage glow
+  backgroundImage?: string; // Optional dark auditorium / crowd bokeh / studio stage photo
+  accentColor?: string; // Solid sharp-cornered highlight block fill (default electric yellow "#f5df0a")
+  haloColor?: string; // Warm stage backlight glow behind speaker (default golden amber "rgba(245,176,38,0.44)")
+  subjectScale?: number; // Default 1 (0.78..1.20)
+  font?: VideoFontName; // Default "Montserrat"
+}> = ({
+  topLine = "KILLER",
+  highlightBox = "INTROS",
+  subjectImage,
+  backgroundImage,
+  accentColor = "#f5df0a",
+  haloColor = "rgba(245, 176, 38, 0.44)",
+  subjectScale = 1,
+  font = "Montserrat",
+}) => {
+  const fontFamily = loadVideoFont(font);
+  const safeScale = Math.max(0.78, Math.min(1.2, subjectScale));
+  const subjH = Math.round(702 * safeScale);
+
+  const topClean = (topLine || "KILLER").trim().toUpperCase();
+  const boxClean = (highlightBox || "INTROS").trim().toUpperCase();
+
+  const topSize = fitSingleLineFontSize(topClean, fontFamily, 620, 88, 154, 900);
+  const boxSize = fitSingleLineFontSize(boxClean, fontFamily, 580, 82, 142, 900);
+
+  return (
+    <AbsoluteFill style={{ background: "#07080b", overflow: "hidden", fontFamily }}>
+      {/* Dark Auditorium / Stage Bokeh Photographic Backdrop */}
+      {backgroundImage && (
+        <AbsoluteFill data-layout-role="background" style={{ zIndex: 1 }}>
+          <Img
+            src={backgroundImage}
+            style={{
+              width: "100%",
+              height: "100%",
+              objectFit: "cover",
+              objectPosition: "center bottom",
+              filter: "contrast(1.16) brightness(0.54) saturate(1.14) blur(2px)",
+            }}
+          />
+        </AbsoluteFill>
+      )}
+
+      {/* Upper-Left Dark Contrast Cushion + Diagonal Cool Stage Beam + Warm Golden-Amber Halo Behind Speaker */}
+      <AbsoluteFill
+        data-layout-ignore="true"
+        style={{
+          zIndex: 2,
+          pointerEvents: "none",
+          background: [
+            `radial-gradient(ellipse 36% 48% at 76% 42%, ${haloColor} 0%, rgba(196,114,16,0.20) 48%, transparent 76%)`,
+            "linear-gradient(126deg, transparent 16%, rgba(116,168,255,0.16) 24%, rgba(116,168,255,0.05) 33%, transparent 45%)",
+            "radial-gradient(ellipse 64% 62% at 24% 34%, rgba(4,6,10,0.82) 0%, rgba(4,6,10,0.46) 56%, transparent 100%)",
+          ].join(", "),
+        }}
+      />
+
+      {/* Massive 2-Word Left Lockup (Upper-Mid Left so glowing crowd/bokeh breathes cleanly below!) */}
+      <div
+        style={{
+          position: "absolute",
+          left: 48,
+          top: 86,
+          width: 650,
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "flex-start",
+          zIndex: 5,
+        }}
+      >
+        <span
+          style={{
+            fontFamily,
+            fontSize: topSize,
+            fontWeight: 900,
+            color: "#ffffff",
+            textTransform: "uppercase",
+            letterSpacing: "-0.03em",
+            lineHeight: 0.9,
+            marginLeft: 14,
+            whiteSpace: "nowrap",
+            textShadow: "0 8px 28px rgba(0,0,0,0.88), 0 2px 6px rgba(0,0,0,0.92)",
+          }}
+        >
+          {topClean}
+        </span>
+
+        {/* Razor-Sharp Square-Cornered Electric Yellow Solid Block with Bold Black Ink */}
+        <div
+          style={{
+            marginTop: 14,
+            background: accentColor,
+            padding: "10px 26px 12px 26px",
+            borderRadius: 0,
+            boxShadow: "0 14px 36px rgba(0,0,0,0.78)",
+            display: "inline-flex",
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+        >
+          <span
+            style={{
+              fontFamily,
+              fontSize: boxSize,
+              fontWeight: 900,
+              color: "#08090c",
+              textTransform: "uppercase",
+              letterSpacing: "-0.03em",
+              lineHeight: 0.92,
+              whiteSpace: "nowrap",
+            }}
+          >
+            {boxClean}
+          </span>
+        </div>
+      </div>
+
+      {/* Right-Side Expressive Speaker Portrait Backlit by Warm Golden Stage Glow */}
+      {subjectImage && (
+        <div
+          data-layout-role="subject"
+          style={{
+            position: "absolute",
+            left: 985 - 370,
+            bottom: -14,
+            width: 740,
+            height: subjH,
+            display: "flex",
+            justifyContent: "center",
+            alignItems: "flex-end",
+            zIndex: 6,
+            pointerEvents: "none",
+          }}
+        >
+          <Img
+            src={subjectImage}
+            style={{
+              height: "100%",
+              width: "auto",
+              maxWidth: "none",
+              objectFit: "contain",
+              objectPosition: "bottom center",
+              filter:
+                "contrast(1.06) saturate(1.06) drop-shadow(-14px 10px 30px rgba(0,0,0,0.82))",
+            }}
+          />
+        </div>
+      )}
+
+      <FilmGrainOverlay opacity={0.04} />
+    </AbsoluteFill>
+  );
+};

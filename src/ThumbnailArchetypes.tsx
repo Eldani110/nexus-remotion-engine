@@ -2402,6 +2402,7 @@ export {
   PodcastGuestTruth,
   CreatorWhiteProps,
   KeynoteStageGold,
+  SpeakerYellowBox,
   type WhiteboardCluster,
 } from "./ViralThumbnailTemplates";
 

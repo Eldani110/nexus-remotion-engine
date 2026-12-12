@@ -54,7 +54,8 @@ export type DesignTemplateId =
   | "editorial_split_question"
   | "podcast_guest_truth"
   | "creator_white_props"
-  | "keynote_stage_gold";
+  | "keynote_stage_gold"
+  | "speaker_yellow_box";
 
 export interface DesignAssetInput {
   url?: string;
@@ -369,6 +370,13 @@ export const DESIGN_TEMPLATES_CATALOG = [
     bestFor: "Charlas magistrales, conferencias, oratoria, storytelling, negocios, comunicación o liderazgo minimalista: escenario negro puro con sutil luz cálida a la izquierda + bloque tipográfico centrado en 3 niveles (palabra gigante blanca + puente blanco medio + tema en amarillo dorado vibrante) + ponente iluminado en escenario a la derecha",
     requiredFields: ["topLine", "highlightPill", "subject"],
     optionalFields: ["mainStat", "background", "accentColor", "subjectScale"],
+  },
+  {
+    id: "speaker_yellow_box",
+    label: "Ponente en Escenario + 2 Palabras Gigantes en Caja Amarilla (Estilo 'KILLER / INTROS')",
+    bestFor: "Videos rápidos de alto CTR sobre comunicación, ventas, guiones, marketing, ganchos, oratoria o eventos en vivo: auditorio/escenario con bokeh cálido + halo ámbar detrás del ponente a la derecha + titular masivo de 2 palabras a la izquierda (palabra blanca gigante arriba + bloque rectangular amarillo eléctrico sólido con letras negras abajo)",
+    requiredFields: ["topLine", "highlightPill", "subject"],
+    optionalFields: ["background", "accentColor", "subjectScale"],
   },
 ] as const;
 
@@ -1291,6 +1299,26 @@ function buildArchetypeJsx(params: {
     };
   }
 
+  if (template === "speaker_yellow_box") {
+    const tLine = (recipe.topLine || recipe.prefixText || "KILLER").trim();
+    const boxWord = (recipe.highlightPill || recipe.mainWord || recipe.mainStat || recipe.headline || "INTROS").trim();
+    const yellowColor =
+      recipe.accentColor && recipe.accentColor !== "auto"
+        ? effectiveAccent
+        : "#f5df0a";
+    return {
+      imports: ["SpeakerYellowBox"],
+      jsx: `<SpeakerYellowBox
+        topLine=${escapeJsStr(tLine)}
+        highlightBox=${escapeJsStr(boxWord)}
+        subjectImage=${escapeJsStr(resolvedSubject || resolvedRight || resolvedLeft || "")}
+        ${resolvedBg ? `backgroundImage=${escapeJsStr(resolvedBg)}` : ""}
+        accentColor=${escapeJsStr(yellowColor)}
+        subjectScale={${singleSubjectScale}}${fontProp}
+      />`,
+    };
+  }
+
   if (template === "podcast_hero_quote") {
     const tint =
       recipe.tintColor !== undefined
@@ -1517,6 +1545,7 @@ export async function composeDesign(params: {
     podcast_guest_truth: "dark_drama",
     creator_white_props: "minimal_clean",
     keynote_stage_gold: "dark_drama",
+    speaker_yellow_box: "studio_spotlight",
   };
 
   const buildingObj = normalizeAssetObj(recipe.buildingImage);
