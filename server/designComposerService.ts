@@ -1693,6 +1693,18 @@ export async function composeDesign(params: {
       "luxury_product_split",
     ].includes(template);
 
+  // ANTI-BLIND-BACKGROUND GATE:
+  // Forbid passing blind shortcuts ("ai:editorial_office") or omitting background on templates that need a real photo!
+  const rawBgStr = typeof recipe.background === "string" ? recipe.background.trim() : "";
+  if (rawBgStr.toLowerCase().startsWith("ai:") || (needsAutoBg && !recipe.background)) {
+    throw new Error(
+      `⛔ PROHIBIDO ELEGIR FONDO A CIEGAS (BLIND_BACKGROUND_FORBIDDEN) en '${template}'. ` +
+        `No uses '${rawBgStr || "background vacío"}' para agarrar automáticamente el #1 del banco sin verlo. ` +
+        `Llama PRIMERO a 'search_ai_backgrounds' (category: "${defaultAiCatByTemplate[template]}", q: "DESCRIPCION_TEMATICA_EN_INGLES", limit: 12), ` +
+        `inspecciona visualmente las 12 opciones (#01..#12), descarga la mejor con 'select_ai_background' (pasando su 'url' exacta) y pasa esa URL en 'background'.`,
+    );
+  }
+
   const resolvedBg = await resolveBackgroundOrAiBank(
     recipe.background,
     recipe.aiBackgroundCategory || (needsAutoBg ? defaultAiCatByTemplate[template] : undefined),

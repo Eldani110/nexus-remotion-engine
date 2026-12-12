@@ -647,13 +647,13 @@ async function buildAiBackgroundContactSheet(params: {
   outPath: string;
   mediaDir: string;
 }): Promise<{ base64: string; width: number; height: number } | undefined> {
-  const slice = params.candidates.slice(0, 9);
+  const slice = params.candidates.slice(0, 12);
   if (slice.length === 0) return undefined;
 
-  const cols = 3;
+  const cols = slice.length > 9 ? 4 : 3;
   const rows = Math.ceil(slice.length / cols);
-  const cellW = 360;
-  const cellH = 202;
+  const cellW = cols === 4 ? 320 : 360;
+  const cellH = cols === 4 ? 180 : 202;
   const pad = 16;
   const headerH = 44;
   const sheetW = cols * cellW + (cols + 1) * pad;
@@ -753,7 +753,7 @@ export async function searchAiBackgroundBank(params: {
 }) {
   const category = normalizeAiCategory(params.category || params.query);
   const source = params.source || "all";
-  const limit = Math.max(3, Math.min(18, params.limit || 9));
+  const limit = Math.max(3, Math.min(18, params.limit || 12));
   const aiBgDir = getAiBackgroundsDir(params.mediaDir);
   const queryTokens = extractQueryTokens(params.query);
 

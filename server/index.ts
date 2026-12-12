@@ -2517,7 +2517,7 @@ apiRouter.get("/ai-backgrounds/search", async (req, res) => {
       sourceRaw === "editorial_photo" || sourceRaw === "local_vault" || sourceRaw === "pixabay_ai" || sourceRaw === "wallhaven_ai"
         ? sourceRaw
         : "all";
-    const limit = req.query.limit !== undefined ? Number(req.query.limit) : 9;
+    const limit = req.query.limit !== undefined ? Number(req.query.limit) : 12;
     const result = await searchAiBackgroundBank({
       category,
       query,
@@ -2536,6 +2536,14 @@ apiRouter.get("/ai-backgrounds/search", async (req, res) => {
 apiRouter.post("/ai-backgrounds/select", async (req, res) => {
   try {
     const body = req.body || {};
+    const explicitUrl = typeof body.url === "string" ? body.url.trim() : "";
+    if (!explicitUrl && body.allowBlindPick !== true) {
+      res.status(400).json({
+        error: "⛔ PROHIBIDO ELEGIR FONDO A CIEGAS (BLIND_BACKGROUND_SELECTION_FORBIDDEN) — No puedes llamar a 'select_ai_background' sin pasar la 'url' exacta que viste en la Hoja Visual.",
+        fix: "Llama PRIMERO a 'search_ai_backgrounds' con 'category' y 'q' temático (devuelve 12 opciones #01..#12 con Hoja Visual), evalúa visualmente cuál fondo encaja mejor con el tema (o haz una 2ª búsqueda con otra 'q' si ninguno supera 8/10), y luego llama a 'select_ai_background' pasando la 'url' exacta del ganador.",
+      });
+      return;
+    }
     const sourceRaw = String(body.source || "all").toLowerCase();
     const source: "all" | "editorial_photo" | "local_vault" | "pixabay_ai" | "wallhaven_ai" =
       sourceRaw === "editorial_photo" || sourceRaw === "local_vault" || sourceRaw === "pixabay_ai" || sourceRaw === "wallhaven_ai"
@@ -2544,7 +2552,7 @@ apiRouter.post("/ai-backgrounds/select", async (req, res) => {
     const result = await selectAiBackground({
       category: typeof body.category === "string" ? body.category : undefined,
       query: typeof body.query === "string" ? body.query : typeof body.q === "string" ? body.q : undefined,
-      url: typeof body.url === "string" ? body.url : undefined,
+      url: explicitUrl || undefined,
       source,
       pickIndex: body.pickIndex !== undefined ? Number(body.pickIndex) : body.index !== undefined ? Number(body.index) : 1,
       mediaDir: MEDIA_DIR,
@@ -3704,7 +3712,7 @@ apiRouter.get("/web-images/search", async (req, res) => {
         ? rawOrient
         : "any";
     const minWidth = Number(req.query.minWidth) || 550;
-    const limit = Number(req.query.limit) || 10;
+    const limit = Number(req.query.limit) || 12;
 
     const result = await searchInternetImages({
       query: q,
@@ -3717,12 +3725,16 @@ apiRouter.get("/web-images/search", async (req, res) => {
     const returnBase64 = String(req.query.returnBase64 || "true").toLowerCase() !== "false";
     let stills: unknown[] = [];
     if (returnVisualSheet && Array.isArray(result.results) && result.results.length > 0) {
-      const previewInputs: VisualAssetPreviewInput[] = result.results.slice(0, 12).map((item: any, idx: number) => ({
-        index: idx + 1,
-        label: item.title || item.source || q,
-        mediaType: "image",
-        previewUrl: item.thumbnailUrl || item.url,
-      }));
+      const previewInputs: VisualAssetPreviewInput[] = result.results.slice(0, 12).map((item: any, idx: number) => {
+        const dims = item.width && item.height ? `${item.width}x${item.height} · ` : "";
+        const srcTag = item.source ? `${item.source} · ` : "";
+        return {
+          index: idx + 1,
+          label: `${dims}${srcTag}${item.title || q}`.slice(0, 56),
+          mediaType: "image",
+          previewUrl: item.thumbnailUrl || item.url,
+        };
+      });
       stills = await buildAssetVisualContactSheet({
         items: previewInputs,
         stillsDir: STILLS_DIR,
@@ -3859,12 +3871,21 @@ apiRouter.post("/web-images/download", async (req, res) => {
       return;
     }
 
-    // Single URL or query download
+    // Single URL download (blind query-only downloads are blocked so agents MUST visually compare #01..#12 first!)
+    const singleUrl = body.url || body.imageUrl ? String(body.url || body.imageUrl).trim() : undefined;
+    const singleQuery = body.query || body.q ? String(body.query || body.q).trim() : undefined;
+    if (!singleUrl && singleQuery && body.allowBlindPick !== true) {
+      res.status(400).json({
+        error: `⛔ PROHIBIDO DESCARGAR A CIEGAS POR QUERY ("${singleQuery}") — BLIND_IMAGE_DOWNLOAD_FORBIDDEN.`,
+        fix: "Llama PRIMERO a 'search_web_images' (devuelve 12 opciones #01..#12 en Hoja Visual), compara visualmente todas las opciones (hombros completos, sin micrófonos ni marcas de agua, expresión e iluminación de estudio; o haz una 2ª búsqueda con otra query en inglés si ninguna supera 8/10) y luego llama a 'download_web_image' pasando la 'url' exacta de la opción elegida.",
+      });
+      return;
+    }
     const fetched = await fetchAndCacheWebImages({
       mediaDir: MEDIA_DIR,
       baseUrl,
-      url: body.url || body.imageUrl ? String(body.url || body.imageUrl).trim() : undefined,
-      query: body.query || body.q ? String(body.query || body.q).trim() : undefined,
+      url: singleUrl,
+      query: singleQuery,
       source: (body.source || "all") as WebImageSourceFilter,
       orientation: (body.orientation || "any") as WebImageOrientation,
       minWidth: body.minWidth !== undefined ? Number(body.minWidth) : undefined,
