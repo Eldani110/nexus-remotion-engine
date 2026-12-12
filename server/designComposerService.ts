@@ -1712,8 +1712,7 @@ export async function composeDesign(params: {
     : undefined;
   const resolvedProduct = productObj
     ? template === "luxury_product_split"
-      ? (await prepareLogoAsset({ asset: recipe.productImage, mediaDir, cutoutsDir, baseUrl })) ||
-        (await importRawImageIfBase64({ asset: productObj, label: `${id}_product`, mediaDir, baseUrl }))
+      ? await prepareLogoAsset({ asset: recipe.productImage, mediaDir, cutoutsDir, baseUrl })
       : await importRawImageIfBase64({ asset: productObj, label: `${id}_product`, mediaDir, baseUrl })
     : undefined;
   const resolvedProp = propObj
