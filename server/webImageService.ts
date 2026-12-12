@@ -411,65 +411,222 @@ async function searchWikipediaLeadImages(params: {
 /**
  * 3. Open Web Image Search via DuckDuckGo i.js (with Bing Images fallback) — finds ANY real photo across the open web!
  */
+let lastOpenWebReqAt = 0;
+async function paceOpenWebRequest(minGapMs = 650): Promise<void> {
+  const now = Date.now();
+  const waitMs = lastOpenWebReqAt + minGapMs - now;
+  lastOpenWebReqAt = Math.max(now, lastOpenWebReqAt + minGapMs);
+  if (waitMs > 0) {
+    await new Promise((resolve) => setTimeout(resolve, Math.min(waitMs, 2500)));
+  }
+}
+
 async function searchDuckDuckGoImages(params: {
   query: string;
   limit: number;
   minWidth: number;
 }): Promise<WebImageItem[]> {
-  try {
-    // Step A: acquire vqd token
-    const tokenResp = await fetch(
-      `https://duckduckgo.com/?q=${encodeURIComponent(params.query)}&iax=images&ia=images`,
-      {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      await paceOpenWebRequest(attempt === 0 ? 500 : 1200);
+      // Step A: acquire vqd token
+      const tokenResp = await fetch(
+        `https://duckduckgo.com/?q=${encodeURIComponent(params.query)}&iax=images&ia=images`,
+        {
+          headers: {
+            "User-Agent": BROWSER_UA,
+            Accept: "text/html,application/xhtml+xml",
+            "Accept-Language": "en-US,en;q=0.9,es;q=0.8",
+          },
+          signal: AbortSignal.timeout(9_000),
+        },
+      );
+      if (!tokenResp.ok) {
+        if (attempt === 0) continue;
+        return [];
+      }
+      const html = await tokenResp.text();
+      const vqdMatch =
+        html.match(/vqd=["']?([0-9-]+)["']?/i) ||
+        html.match(/vqd%3D([0-9-]+)/i);
+      if (!vqdMatch?.[1]) {
+        if (attempt === 0) continue;
+        return [];
+      }
+      const vqd = vqdMatch[1];
+
+      // Step B: fetch JSON image results
+      const u = new URL("https://duckduckgo.com/i.js");
+      u.searchParams.set("l", "wt-wt");
+      u.searchParams.set("o", "json");
+      u.searchParams.set("q", params.query);
+      u.searchParams.set("vqd", vqd);
+      u.searchParams.set("f", ",,,");
+      u.searchParams.set("p", "1"); // moderate safe search
+
+      const imgResp = await fetch(u.toString(), {
+        headers: {
+          "User-Agent": BROWSER_UA,
+          Accept: "application/json, text/javascript, */*; q=0.01",
+          Referer: "https://duckduckgo.com/",
+        },
+        signal: AbortSignal.timeout(9_000),
+      });
+      if (!imgResp.ok) {
+        if (attempt === 0) continue;
+        return [];
+      }
+      const data: any = await imgResp.json();
+      const results = Array.isArray(data?.results) ? data.results : [];
+
+      const out: WebImageItem[] = [];
+      for (const r of results) {
+        const imgUrl = String(r?.image || "").trim();
+        if (!imgUrl || !/^https?:\/\//i.test(imgUrl)) continue;
+        if (isWatermarkedDomain(imgUrl)) continue;
+        const w = Number(r.width) || 0;
+        const h = Number(r.height) || 0;
+        if ((w > 0 && w < params.minWidth) && (h > 0 && h < params.minWidth)) continue;
+
+        const hash = crypto.createHash("sha1").update(imgUrl).digest("hex").slice(0, 10);
+        out.push({
+          id: `ddg_${hash}`,
+          source: "duckduckgo",
+          title: String(r.title || params.query).trim(),
+          query: params.query,
+          width: w || undefined,
+          height: h || undefined,
+          orientation: inferOrientation(w, h),
+          domain: extractDomain(imgUrl),
+          license: "Web Pública (revisar derechos editoriales/fair use)",
+          sourcePageUrl: r.url ? String(r.url) : undefined,
+          thumbnailUrl: r.thumbnail ? String(r.thumbnail) : imgUrl,
+          remoteUrl: imgUrl,
+          cachedLocally: false,
+        });
+        if (out.length >= params.limit) break;
+      }
+      if (out.length > 0 || attempt === 1) return out;
+    } catch (err) {
+      if (attempt === 1) {
+        console.warn("[webImageService] DuckDuckGo images error:", err instanceof Error ? err.message : err);
+        return [];
+      }
+    }
+  }
+  return [];
+}
+
+/**
+ * 3b. Open Web Image Search Fallback via Bing Images metadata extraction (with retry on rate-limit)
+ */
+async function searchBingImages(params: {
+  query: string;
+  limit: number;
+  minWidth: number;
+}): Promise<WebImageItem[]> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      await paceOpenWebRequest(attempt === 0 ? 500 : 1200);
+      const u = new URL("https://www.bing.com/images/search");
+      u.searchParams.set("q", params.query);
+      u.searchParams.set("form", "HDRSC3");
+      u.searchParams.set("first", "1");
+
+      const resp = await fetch(u.toString(), {
         headers: {
           "User-Agent": BROWSER_UA,
           Accept: "text/html,application/xhtml+xml",
           "Accept-Language": "en-US,en;q=0.9,es;q=0.8",
         },
-        signal: AbortSignal.timeout(8_000),
-      },
-    );
-    if (!tokenResp.ok) return [];
-    const html = await tokenResp.text();
-    const vqdMatch =
-      html.match(/vqd=["']?([0-9-]+)["']?/i) ||
-      html.match(/vqd%3D([0-9-]+)/i);
-    if (!vqdMatch?.[1]) return [];
-    const vqd = vqdMatch[1];
+        signal: AbortSignal.timeout(9_000),
+      });
+      if (!resp.ok) {
+        if (attempt === 0) continue;
+        return [];
+      }
+      const html = await resp.text();
 
-    // Step B: fetch JSON image results
-    const u = new URL("https://duckduckgo.com/i.js");
-    u.searchParams.set("l", "wt-wt");
-    u.searchParams.set("o", "json");
-    u.searchParams.set("q", params.query);
-    u.searchParams.set("vqd", vqd);
-    u.searchParams.set("f", ",,,");
-    u.searchParams.set("p", "1"); // moderate safe search
+      // Bing embeds clean JSON metadata inside m="{&quot;murl&quot;:...}" attributes on each tile
+      const out: WebImageItem[] = [];
+      const seen = new Set<string>();
+      const attrRegex = /m="(\{&quot;[^"]+&quot;\})"/g;
+      let match: RegExpExecArray | null;
+      while ((match = attrRegex.exec(html)) !== null) {
+        try {
+          const decoded = match[1]
+            .replace(/&quot;/g, '"')
+            .replace(/&amp;/g, "&")
+            .replace(/&#39;/g, "'")
+            .replace(/&lt;/g, "<")
+            .replace(/&gt;/g, ">");
+          const meta = JSON.parse(decoded);
+          const imgUrl = String(meta?.murl || "").trim();
+          if (!imgUrl || !/^https?:\/\//i.test(imgUrl) || seen.has(imgUrl)) continue;
+          if (isWatermarkedDomain(imgUrl)) continue;
+          seen.add(imgUrl);
 
-    const imgResp = await fetch(u.toString(), {
-      headers: {
-        "User-Agent": BROWSER_UA,
-        Accept: "application/json, text/javascript, */*; q=0.01",
-        Referer: "https://duckduckgo.com/",
-      },
-      signal: AbortSignal.timeout(9_000),
+          const hash = crypto.createHash("sha1").update(imgUrl).digest("hex").slice(0, 10);
+          out.push({
+            id: `bing_${hash}`,
+            source: "bing",
+            title: String(meta?.t || params.query).trim(),
+            query: params.query,
+            domain: extractDomain(imgUrl),
+            license: "Web Pública (revisar derechos editoriales/fair use)",
+            sourcePageUrl: meta?.purl ? String(meta.purl) : undefined,
+            thumbnailUrl: meta?.turl ? String(meta.turl) : imgUrl,
+            remoteUrl: imgUrl,
+            cachedLocally: false,
+          });
+          if (out.length >= params.limit) break;
+        } catch {
+          // skip malformed tile
+        }
+      }
+      if (out.length > 0 || attempt === 1) return out;
+    } catch (err) {
+      if (attempt === 1) {
+        console.warn("[webImageService] Bing images error:", err instanceof Error ? err.message : err);
+        return [];
+      }
+    }
+  }
+  return [];
+}
+
+/**
+ * 3c. Open Web Public API Fallback via Openverse (used when both DDG and Bing rate-limit)
+ */
+async function searchOpenverseImages(params: {
+  query: string;
+  limit: number;
+  minWidth: number;
+}): Promise<WebImageItem[]> {
+  try {
+    const cleanQ = params.query.replace(/\b(?:png|transparent|sin fondo|no watermark|free download)\b/gi, " ").replace(/\s+/g, " ").trim() || params.query;
+    const u = new URL("https://api.openverse.org/v1/images/");
+    u.searchParams.set("q", cleanQ);
+    u.searchParams.set("page_size", String(Math.max(8, params.limit * 2)));
+
+    const resp = await fetch(u.toString(), {
+      headers: { "User-Agent": "NexusRemotion/2.4", Accept: "application/json" },
+      signal: AbortSignal.timeout(8_000),
     });
-    if (!imgResp.ok) return [];
-    const data: any = await imgResp.json();
+    if (!resp.ok) return [];
+    const data: any = await resp.json();
     const results = Array.isArray(data?.results) ? data.results : [];
-
     const out: WebImageItem[] = [];
     for (const r of results) {
-      const imgUrl = String(r?.image || "").trim();
+      const imgUrl = String(r?.url || "").trim();
       if (!imgUrl || !/^https?:\/\//i.test(imgUrl)) continue;
       if (isWatermarkedDomain(imgUrl)) continue;
       const w = Number(r.width) || 0;
       const h = Number(r.height) || 0;
       if ((w > 0 && w < params.minWidth) && (h > 0 && h < params.minWidth)) continue;
-
       const hash = crypto.createHash("sha1").update(imgUrl).digest("hex").slice(0, 10);
       out.push({
-        id: `ddg_${hash}`,
+        id: `ov_${hash}`,
         source: "duckduckgo",
         title: String(r.title || params.query).trim(),
         query: params.query,
@@ -477,8 +634,8 @@ async function searchDuckDuckGoImages(params: {
         height: h || undefined,
         orientation: inferOrientation(w, h),
         domain: extractDomain(imgUrl),
-        license: "Web Pública (revisar derechos editoriales/fair use)",
-        sourcePageUrl: r.url ? String(r.url) : undefined,
+        license: r.license ? `Openverse (${String(r.license).toUpperCase()})` : "Openverse CC",
+        sourcePageUrl: r.foreign_landing_url ? String(r.foreign_landing_url) : undefined,
         thumbnailUrl: r.thumbnail ? String(r.thumbnail) : imgUrl,
         remoteUrl: imgUrl,
         cachedLocally: false,
@@ -487,76 +644,7 @@ async function searchDuckDuckGoImages(params: {
     }
     return out;
   } catch (err) {
-    console.warn("[webImageService] DuckDuckGo images error:", err instanceof Error ? err.message : err);
-    return [];
-  }
-}
-
-/**
- * 3b. Open Web Image Search Fallback via Bing Images metadata extraction
- */
-async function searchBingImages(params: {
-  query: string;
-  limit: number;
-  minWidth: number;
-}): Promise<WebImageItem[]> {
-  try {
-    const u = new URL("https://www.bing.com/images/search");
-    u.searchParams.set("q", params.query);
-    u.searchParams.set("form", "HDRSC3");
-    u.searchParams.set("first", "1");
-
-    const resp = await fetch(u.toString(), {
-      headers: {
-        "User-Agent": BROWSER_UA,
-        Accept: "text/html,application/xhtml+xml",
-        "Accept-Language": "en-US,en;q=0.9,es;q=0.8",
-      },
-      signal: AbortSignal.timeout(9_000),
-    });
-    if (!resp.ok) return [];
-    const html = await resp.text();
-
-    // Bing embeds clean JSON metadata inside m="{&quot;murl&quot;:...}" attributes on each tile
-    const out: WebImageItem[] = [];
-    const seen = new Set<string>();
-    const attrRegex = /m="(\{&quot;[^"]+&quot;\})"/g;
-    let match: RegExpExecArray | null;
-    while ((match = attrRegex.exec(html)) !== null) {
-      try {
-        const decoded = match[1]
-          .replace(/&quot;/g, '"')
-          .replace(/&amp;/g, "&")
-          .replace(/&#39;/g, "'")
-          .replace(/&lt;/g, "<")
-          .replace(/&gt;/g, ">");
-        const meta = JSON.parse(decoded);
-        const imgUrl = String(meta?.murl || "").trim();
-        if (!imgUrl || !/^https?:\/\//i.test(imgUrl) || seen.has(imgUrl)) continue;
-        if (isWatermarkedDomain(imgUrl)) continue;
-        seen.add(imgUrl);
-
-        const hash = crypto.createHash("sha1").update(imgUrl).digest("hex").slice(0, 10);
-        out.push({
-          id: `bing_${hash}`,
-          source: "bing",
-          title: String(meta?.t || params.query).trim(),
-          query: params.query,
-          domain: extractDomain(imgUrl),
-          license: "Web Pública (revisar derechos editoriales/fair use)",
-          sourcePageUrl: meta?.purl ? String(meta.purl) : undefined,
-          thumbnailUrl: meta?.turl ? String(meta.turl) : imgUrl,
-          remoteUrl: imgUrl,
-          cachedLocally: false,
-        });
-        if (out.length >= params.limit) break;
-      } catch {
-        // skip malformed tile
-      }
-    }
-    return out;
-  } catch (err) {
-    console.warn("[webImageService] Bing images error:", err instanceof Error ? err.message : err);
+    console.warn("[webImageService] Openverse images error:", err instanceof Error ? err.message : err);
     return [];
   }
 }
@@ -612,7 +700,10 @@ export async function searchInternetImages(params: {
     wantOpenWeb ? searchBingImages({ query, limit: perLimit, minWidth }) : Promise.resolve([]),
   ]);
 
-  const openWebItems = ddgItems.length > 0 ? ddgItems : bingItems;
+  let openWebItems = ddgItems.length > 0 ? ddgItems : bingItems;
+  if (wantOpenWeb && openWebItems.length === 0) {
+    openWebItems = await searchOpenverseImages({ query, limit: perLimit, minWidth });
+  }
 
   // Interleave Wikimedia + Open Web + Wikipedia for the richest, highest-accuracy documentary results
   const combined: WebImageItem[] = [];
