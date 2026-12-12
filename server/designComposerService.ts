@@ -321,10 +321,10 @@ export const DESIGN_TEMPLATES_CATALOG = [
   },
   {
     id: "editorial_duotone_live",
-    label: "Editorial Corporativo / Educativo Duotono (Estilo 'Platzi LIVE · Recesión económica')",
-    bestFor: "Clases en vivo, finanzas, economía, tecnología, análisis corporativos o webinars (con o sin persona): foto simbólica en duotono del color de marca a la derecha + marca y etiqueta 'LIVE' arriba izquierda + titular editorial en oración con 1 palabra resaltada en color vibrante sin caja",
+    label: "Editorial Corporativo / Educativo Duotono SIN Recorte (Estilo 'Platzi LIVE · Recesión económica')",
+    bestFor: "Clases en vivo, finanzas, economía, tecnología, análisis corporativos o webinars SIN persona encima: foto simbólica pura en duotono del color de marca a sangre completa + marca y etiqueta 'LIVE' arriba izquierda + titular editorial en oración con 1 palabra resaltada en color vibrante sin caja",
     requiredFields: ["headline", "background"],
-    optionalFields: ["highlightWord", "brandBadge", "subBadge", "subject", "accentColor", "highlightColor", "subjectScale"],
+    optionalFields: ["highlightWord", "brandBadge", "subBadge", "accentColor", "tintColor"],
   },
 ] as const;
 
@@ -1112,12 +1112,10 @@ function buildArchetypeJsx(params: {
         headline=${escapeJsStr(recipe.headline || "Cómo prepararte ante una recesión económica")}
         ${hlWord ? `highlightWord=${escapeJsStr(hlWord)}` : ""}
         backgroundImage=${escapeJsStr(resolvedBg || "")}
-        ${resolvedSubject ? `subjectImage=${escapeJsStr(resolvedSubject)}` : ""}
         ${recipe.brandBadge ? `brandBadge=${escapeJsStr(recipe.brandBadge)}` : ""}
         ${recipe.subBadge ? `tagText=${escapeJsStr(recipe.subBadge)}` : ""}
         baseColor=${escapeJsStr(baseC)}
-        accentColor=${escapeJsStr(accC)}
-        subjectScale={${singleSubjectScale}}${fontProp}
+        accentColor=${escapeJsStr(accC)}${fontProp}
       />`,
     };
   }

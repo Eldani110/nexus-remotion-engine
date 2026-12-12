@@ -4313,31 +4313,26 @@ export const BrandLiquidEmblem: React.FC<{
 export const EditorialDuotoneLive: React.FC<{
   headline: string; // e.g. "Cómo prepararte ante una recesión económica" (sentence-case editorial typography!)
   highlightWord?: string; // e.g. "recesión" (colored inline word — ZERO box!)
-  backgroundImage: string; // Symbolic photo rendered in crisp cohesive duotone on right
-  subjectImage?: string; // Optional crisp foreground cutout/object on the right third
+  backgroundImage: string; // Symbolic photo rendered in crisp cohesive duotone across the right (NO person overlay!)
   brandBadge?: string; // Optional channel/brand name above headline (e.g. "Platzi")
   tagText?: string; // Optional tight tag beside brandBadge (e.g. "LIVE")
   baseColor?: string; // Deep editorial duotone color (default Platzi forest-emerald "#13522b")
   accentColor?: string; // Vivid inline highlight word ink (default luminous acid-lime "#d9eb1e")
-  subjectScale?: number;
   font?: VideoFontName; // Default "Montserrat"
 }> = ({
   headline = "Cómo prepararte ante una recesión económica",
   highlightWord = "recesión",
   backgroundImage,
-  subjectImage,
   brandBadge,
   tagText,
   baseColor = "#13522b",
   accentColor = "#d9eb1e",
-  subjectScale = 1,
   font = "Montserrat",
 }) => {
   const fontFamily = loadVideoFont(font);
   const cleanHead = (headline || "").trim();
   const charLen = cleanHead.length;
   const fontSize = charLen <= 22 ? 84 : charLen <= 34 ? 76 : charLen <= 46 ? 68 : 60;
-  const safeScale = Math.max(0.75, Math.min(1.25, subjectScale));
 
   // Derive deep shadow and bright duotone tones from baseColor
   const hex = baseColor.replace("#", "");
@@ -4378,41 +4373,15 @@ export const EditorialDuotoneLive: React.FC<{
         />
       </AbsoluteFill>
 
-      {/* Smooth Left-to-Right Editorial Reading Zone Scrim (keeps left 58% ultra-clean & calm!) */}
+      {/* Smooth Left-to-Right Editorial Reading Zone Scrim (keeps left 54% ultra-clean while full duotone photo shines on right — ZERO person overlay!) */}
       <AbsoluteFill
         data-layout-ignore="true"
         style={{
           zIndex: 2,
           pointerEvents: "none",
-          background: `linear-gradient(90deg, ${deepBase} 0%, ${deepBase}f2 24%, ${deepBase}c8 44%, ${deepBase}38 66%, transparent 86%)`,
+          background: `linear-gradient(90deg, ${deepBase} 0%, ${deepBase}f2 24%, ${deepBase}c4 44%, ${deepBase}28 66%, transparent 86%)`,
         }}
       />
-
-      {/* Optional Crisp Foreground Cutout / Subject on Right Third (pops cleanly off the duotone print!) */}
-      {subjectImage && (
-        <div
-          style={{
-            position: "absolute",
-            right: -12,
-            bottom: -14,
-            height: Math.round(645 * safeScale),
-            display: "flex",
-            alignItems: "flex-end",
-            zIndex: 5,
-          }}
-        >
-          <Img
-            src={subjectImage}
-            style={{
-              height: "100%",
-              width: "auto",
-              maxWidth: "none",
-              display: "block",
-              filter: "contrast(1.06) saturate(1.04) drop-shadow(-18px 10px 30px rgba(0,0,0,0.62))",
-            }}
-          />
-        </div>
-      )}
 
       {/* Left-Aligned Vertically Centered Editorial Lockup (Optional Brand+Tag Mark + Clean Sentence-Case Headline) */}
       <div
