@@ -1912,12 +1912,62 @@ async function handlePatchCustomComposition(req: Request, res: Response) {
 
       const baseUrl = getBaseUrl(req);
       const studioLinks = buildStudioUrls(baseUrl, verified.id);
+
+      // Instant Live Visual Feedback for static graphic designs / thumbnails (durationInFrames <= 5):
+      // Render a fast preview JPEG immediately on patch_composition so the agent SEES its edit in the same turn
+      // and the user sees the live ● EN VIVO card without needing a separate preview/stills roundtrip!
+      let livePatchPreview: Record<string, unknown> = {};
+      if (verified.durationInFrames <= 5 && req.body?.autoPreview !== false) {
+        const tPrev = Date.now();
+        try {
+          if (!fs.existsSync(DESIGNS_DIR)) fs.mkdirSync(DESIGNS_DIR, { recursive: true });
+          const prevFile = `${verified.id}_patch_${tPrev}.jpg`;
+          const prevPath = path.join(DESIGNS_DIR, prevFile);
+          await renderStill({
+            composition: verified,
+            serveUrl: rebuiltServeUrl,
+            output: prevPath,
+            frame: 0,
+            inputProps: updatedMeta.defaultProps || {},
+            imageFormat: "jpeg",
+            jpegQuality: 88,
+            scale: 0.75,
+          });
+          const prevBuf = fs.readFileSync(prevPath);
+          const previewUrl = `${baseUrl}/media/designs/${encodeURIComponent(prevFile)}`;
+          const domWarnings: string[] = [];
+          const sunkMatch = codeCheck.code.match(/(?:SUBJ_BOTTOM|PORTRAIT_BOTTOM|bottom)\s*[:=]\s*(-\d+)/i);
+          if (sunkMatch && Number(sunkMatch[1]) <= -140) {
+            domWarnings.push(
+              `PORTRAIT_SUNK_BELOW_CANVAS: detectado ${sunkMatch[0]}px. Empujar el retrato tan abajo oculta los hombros debajo del lienzo; reduce su height (580–680px) y ancla bottom cerca de 0.`
+            );
+          }
+          if (/\bobjectFit\s*:\s*['"]fill['"]/i.test(codeCheck.code)) {
+            domWarnings.push("STRETCHED_IMAGE_FILL: cambia objectFit: 'fill' a 'contain' o 'cover'.");
+          }
+          livePatchPreview = {
+            kind: "graphic_design_patch_preview",
+            designId: verified.id,
+            compositionId: verified.id,
+            downloadUrl: previewUrl,
+            previewUrl,
+            imageFormat: "jpeg",
+            base64: `data:image/jpeg;base64,${prevBuf.toString("base64")}`,
+            renderElapsedMs: Date.now() - tPrev,
+            ...(domWarnings.length > 0 ? { domWarnings } : {}),
+          };
+        } catch (prevErr) {
+          console.warn(`[remotion-api] Live patch preview skipped for "${verified.id}":`, prevErr);
+        }
+      }
+
       res.json({
         status: "ready",
         patched: true,
         replacementsApplied: totalReplacements,
         message: `Composición "${compId}" parcheada quirúrgicamente (${totalReplacements} reemplazo(s)) y recompilada con éxito. Enlace en Remotion Studio: ${studioLinks.studioUrl}`,
         ...studioLinks,
+        ...livePatchPreview,
         composition: {
           id: verified.id,
           width: verified.width,

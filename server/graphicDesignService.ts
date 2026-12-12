@@ -314,6 +314,16 @@ export async function auditDesignImage(params: {
         fix: "Cambia objectFit a 'contain' (para recortes/logos) o 'cover' (para fondos fotográficos).",
       });
     }
+    const sunkBottomMatch = src.match(/(?:SUBJ_BOTTOM|PORTRAIT_BOTTOM|bottom)\s*[:=]\s*(-\d+)/i);
+    if (sunkBottomMatch && Number(sunkBottomMatch[1]) <= -140) {
+      score -= 15;
+      issues.push({
+        code: "PORTRAIT_SUNK_BELOW_CANVAS",
+        severity: "warning",
+        message: `Aviso CSS — Retrato hundido fuera del lienzo (${sunkBottomMatch[0]}px): empujar el retrato tan abajo oculta los hombros y el torso debajo de y=720, dejando solo una cabeza gigante sin hombros.`,
+        fix: "Reduce la altura del retrato (ej. height: 580–680px) y ancla bottom cerca de 0 (entre -40 y 0), o usa <SmartPortrait /> de '../DesignStudioKit' para encuadrar cabeza + hombros automáticamente.",
+      });
+    }
   }
 
   score = Math.max(0, Math.min(100, score));
