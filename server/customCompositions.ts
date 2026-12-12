@@ -415,12 +415,13 @@ export function writeCustomRegistryAndIndex(
       return tb - ta;
     });
     activeEntries = sorted.slice(0, MAX_ACTIVE_CUSTOM_COMPOSITIONS);
+    const activeFileNames = new Set(activeEntries.map((c) => c.fileName));
     const overflow = sorted.slice(MAX_ACTIVE_CUSTOM_COMPOSITIONS);
     const archiveDir = path.join(projectRoot, "src", "custom-archive");
     try {
       fs.mkdirSync(archiveDir, { recursive: true });
       for (const old of overflow) {
-        if (!old.fileName) continue;
+        if (!old.fileName || activeFileNames.has(old.fileName)) continue;
         const srcFile = path.join(customDir, old.fileName);
         const dstFile = path.join(archiveDir, old.fileName);
         if (fs.existsSync(srcFile)) {
@@ -431,6 +432,9 @@ export function writeCustomRegistryAndIndex(
       console.warn("[customCompositions] Auto-archive warning:", archErr);
     }
   }
+
+  // Guarantee index.tsx NEVER imports a missing .tsx file on disk
+  activeEntries = activeEntries.filter((c) => c.fileName && fs.existsSync(path.join(customDir, c.fileName)));
 
   fs.writeFileSync(getRegistryPath(projectRoot), JSON.stringify(activeEntries, null, 2) + "\n", "utf-8");
   fs.writeFileSync(getCustomIndexPath(projectRoot), generateCustomIndexSource(activeEntries), "utf-8");
