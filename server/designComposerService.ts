@@ -57,7 +57,8 @@ export type DesignTemplateId =
   | "keynote_stage_gold"
   | "speaker_yellow_box"
   | "creator_arc_workflow"
-  | "icon_swarm_banner";
+  | "icon_swarm_banner"
+  | "brand_crown_growth";
 
 export interface DesignAssetInput {
   url?: string;
@@ -393,6 +394,13 @@ export const DESIGN_TEMPLATES_CATALOG = [
     bestFor: "Casos de estudio icónicos de marcas, fundadores, marketing, presentaciones legendarias o liderazgo: escenario/auditorio dorado oscuro + barra amarilla eléctrica superior de ancho completo detrás de la cabeza del protagonista centrado + enjambre 3D de 6 logos flotando en profundidad de campo bokeh",
     requiredFields: ["headline", "subject", "logo"],
     optionalFields: ["background", "accentColor", "invertLogoToWhite", "subjectScale"],
+  },
+  {
+    id: "brand_crown_growth",
+    label: "Éxito de Marca con Corona Dorada + Flecha Verde Alcista (Estilo 'El Éxito de Discord')",
+    bestFor: "Historias de éxito, crecimiento viral, startups, apps y casos de negocio SIN rostro obligatorio: foto real oscura del producto/usuario en uso + flecha verde zig-zag alcista cruzando por detrás del logo gigante centrado con halo dorado + corona dorada inclinada + titular limpio en 1 línea abajo con barra vertical de acento",
+    requiredFields: ["headline", "logo", "background"],
+    optionalFields: ["accentColor", "highlightColor", "subjectScale"],
   },
 ] as const;
 
@@ -1379,6 +1387,23 @@ function buildArchetypeJsx(params: {
     };
   }
 
+  if (template === "brand_crown_growth") {
+    const barColor =
+      recipe.accentColor && recipe.accentColor !== "auto" && recipe.accentColor.toLowerCase() !== "#facc15"
+        ? effectiveAccent
+        : "#2563eb";
+    return {
+      imports: ["BrandCrownGrowth"],
+      jsx: `<BrandCrownGrowth
+        headline=${escapeJsStr(recipe.headline || (recipe.brandName ? `El Éxito de ${recipe.brandName}` : "El Éxito de Discord"))}
+        logoImage=${escapeJsStr(resolvedLogo || "")}
+        backgroundImage=${escapeJsStr(resolvedBg || "")}
+        accentColor=${escapeJsStr(barColor)}
+        logoScale={${singleSubjectScale}}${fontProp}
+      />`,
+    };
+  }
+
   if (template === "podcast_hero_quote") {
     const tint =
       recipe.tintColor !== undefined
@@ -1608,6 +1633,7 @@ export async function composeDesign(params: {
     speaker_yellow_box: "studio_spotlight",
     creator_arc_workflow: "tech_cyber",
     icon_swarm_banner: "studio_spotlight",
+    brand_crown_growth: "editorial_office",
   };
 
   const buildingObj = normalizeAssetObj(recipe.buildingImage);

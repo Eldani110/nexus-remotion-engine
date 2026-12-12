@@ -2405,6 +2405,7 @@ export {
   SpeakerYellowBox,
   CreatorArcWorkflow,
   IconSwarmBanner,
+  BrandCrownGrowth,
   type WhiteboardCluster,
 } from "./ViralThumbnailTemplates";
 

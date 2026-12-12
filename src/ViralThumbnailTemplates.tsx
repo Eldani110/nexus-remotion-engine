@@ -6417,3 +6417,229 @@ export const IconSwarmBanner: React.FC<{
     </AbsoluteFill>
   );
 };
+
+// ============================================================================
+// 32. BRAND CROWN GROWTH — Ref #32 ("El Éxito de Discord" · Dark Contextual Product/User Backdrop + Rising Zig-Zag Neon Green Stock Arrow Behind Giant Centered Brand Emblem with Golden Halo + Tilted Golden Crown + Bottom Single-Line Title with Vertical Accent Bar)
+// ============================================================================
+
+export const BrandCrownGrowth: React.FC<{
+  headline: string; // e.g. "El Éxito de Discord" (clean bold sentence-case white along bottom with left vertical bar!)
+  logoImage: string; // Giant centered brand emblem/logo glowing with warm golden halo
+  backgroundImage: string; // Dark moody real-world photo showing user/product/industry context
+  accentColor?: string; // Vertical accent bar beside headline (default electric brand blue "#2563eb")
+  trendColor?: string; // Rising zig-zag growth arrow color (default vibrant growth green "#16d416")
+  haloColor?: string; // Luminous golden halo around centered logo (default "#facc15")
+  showCrown?: boolean; // Default true — tilted golden 3D-shaded crown perched on upper-right rim of logo!
+  logoScale?: number; // Default 1 (0.75..1.25)
+  font?: VideoFontName; // Default "Montserrat"
+}> = ({
+  headline = "El Éxito de Discord",
+  logoImage,
+  backgroundImage,
+  accentColor = "#2563eb",
+  trendColor = "#16d416",
+  haloColor = "#facc15",
+  showCrown = true,
+  logoScale = 1,
+  font = "Montserrat",
+}) => {
+  const fontFamily = loadVideoFont(font);
+  const safeScale = Math.max(0.75, Math.min(1.25, logoScale));
+  const logoSize = Math.round(424 * safeScale);
+
+  const cleanHead = (headline || "El Éxito de Discord").replace(/\n+/g, " ").trim();
+  const titleSize = fitSingleLineFontSize(cleanHead, fontFamily, 1000, 56, 94, 800);
+
+  return (
+    <AbsoluteFill style={{ background: "#06080c", overflow: "hidden", fontFamily }}>
+      {/* Dark Moody Real-World Product / User Context Photo */}
+      {backgroundImage && (
+        <AbsoluteFill data-layout-role="background" style={{ zIndex: 1 }}>
+          <Img
+            src={backgroundImage}
+            style={{
+              width: "100%",
+              height: "100%",
+              objectFit: "cover",
+              objectPosition: "center center",
+              filter: "contrast(1.16) brightness(0.46) saturate(0.95) blur(1.6px)",
+            }}
+          />
+        </AbsoluteFill>
+      )}
+
+      {/* Cinema Vignette + Bottom Grounding Scrim for Razor-Sharp Headline */}
+      <AbsoluteFill
+        data-layout-ignore="true"
+        style={{
+          zIndex: 2,
+          pointerEvents: "none",
+          background: [
+            "radial-gradient(ellipse 84% 78% at 50% 44%, rgba(6,8,14,0.12) 0%, rgba(4,6,10,0.72) 100%)",
+            "linear-gradient(to top, rgba(4,6,10,0.92) 0%, rgba(4,6,10,0.58) 18%, rgba(4,6,10,0.14) 32%, transparent 46%)",
+          ].join(", "),
+        }}
+      />
+
+      {/* Rising Zig-Zag Growth Chart Arrow Cutting Behind the Centered Logo */}
+      <svg
+        data-layout-ignore="true"
+        width="1280"
+        height="720"
+        viewBox="0 0 1280 720"
+        style={{
+          position: "absolute",
+          inset: 0,
+          zIndex: 3,
+          pointerEvents: "none",
+          filter: `drop-shadow(0 0 18px ${trendColor}88) drop-shadow(0 6px 14px rgba(0,0,0,0.82))`,
+        }}
+      >
+        <polyline
+          points="-18,676 68,540 236,540 318,392 652,392 848,476 938,256 1082,138"
+          fill="none"
+          stroke={trendColor}
+          strokeWidth="20"
+          strokeLinecap="butt"
+          strokeLinejoin="miter"
+        />
+        {/* Crisp Solid Arrowhead Pointing Upper-Right */}
+        <polygon
+          points="1116,110 1036,126 1088,188"
+          fill={trendColor}
+        />
+      </svg>
+
+      {/* Luminous Golden Radial Aura Behind the Centered Brand Emblem */}
+      <AbsoluteFill
+        data-layout-ignore="true"
+        style={{
+          zIndex: 4,
+          pointerEvents: "none",
+          background: `radial-gradient(circle 285px at 50% 40%, ${haloColor}78 0%, ${haloColor}32 48%, transparent 78%)`,
+        }}
+      />
+
+      {/* Giant Centered Brand Emblem / Logo with Golden Rim Glow */}
+      {logoImage && (
+        <div
+          data-layout-role="logo"
+          style={{
+            position: "absolute",
+            left: "50%",
+            top: "40%",
+            transform: "translate(-50%, -50%)",
+            width: logoSize,
+            height: logoSize,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            zIndex: 5,
+            pointerEvents: "none",
+          }}
+        >
+          <Img
+            src={logoImage}
+            style={{
+              width: "100%",
+              height: "100%",
+              objectFit: "contain",
+              filter: `drop-shadow(0 0 22px ${haloColor}cc) drop-shadow(0 16px 36px rgba(0,0,0,0.88))`,
+            }}
+          />
+        </div>
+      )}
+
+      {/* Signature Tilted Golden 3D-Shaded Crown Perched on Upper-Right Edge of the Logo */}
+      {showCrown && (
+        <svg
+          data-layout-ignore="true"
+          width="230"
+          height="190"
+          viewBox="0 0 230 190"
+          style={{
+            position: "absolute",
+            left: `calc(50% + ${Math.round(logoSize * 0.06)}px)`,
+            top: Math.max(4, Math.round(288 - logoSize * 0.64)),
+            transform: "rotate(31deg)",
+            zIndex: 6,
+            pointerEvents: "none",
+            filter: "drop-shadow(0 10px 22px rgba(0,0,0,0.72))",
+          }}
+        >
+          <defs>
+            <linearGradient id="nexusCrownGoldLeft" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stopColor="#fef08a" />
+              <stop offset="55%" stopColor="#facc15" />
+              <stop offset="100%" stopColor="#eab308" />
+            </linearGradient>
+            <linearGradient id="nexusCrownGoldRight" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stopColor="#fbbf24" />
+              <stop offset="65%" stopColor="#f59e0b" />
+              <stop offset="100%" stopColor="#d97706" />
+            </linearGradient>
+          </defs>
+          {/* Main Crown Body — Left Bright Facet */}
+          <path
+            d="M 38 142 L 24 58 L 76 92 L 115 34 L 115 142 Z"
+            fill="url(#nexusCrownGoldLeft)"
+          />
+          {/* Main Crown Body — Right Deeper Amber Facet */}
+          <path
+            d="M 115 34 L 154 92 L 206 58 L 192 142 L 115 142 Z"
+            fill="url(#nexusCrownGoldRight)"
+          />
+          {/* Bottom Rich Amber Rim Band */}
+          <rect x="36" y="138" width="158" height="22" rx="6" fill="#ea8c0d" />
+          <rect x="36" y="138" width="79" height="22" rx="6" fill="#f5a616" />
+          {/* 3 Golden Tip Spheres */}
+          <circle cx="24" cy="52" r="14" fill="#fde047" />
+          <circle cx="115" cy="28" r="15" fill="#fef08a" />
+          <circle cx="206" cy="52" r="14" fill="#f59e0b" />
+        </svg>
+      )}
+
+      {/* Bottom Single-Line Editorial Title with Signature Vertical Brand-Color Accent Bar */}
+      <div
+        style={{
+          position: "absolute",
+          left: 96,
+          bottom: 34,
+          maxWidth: 1060,
+          display: "flex",
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 20,
+          zIndex: 10,
+        }}
+      >
+        <div
+          style={{
+            width: 18,
+            height: Math.round(titleSize * 1.02),
+            background: accentColor,
+            borderRadius: 2,
+            flexShrink: 0,
+            boxShadow: `0 6px 22px rgba(0,0,0,0.85), 0 0 14px ${accentColor}66`,
+          }}
+        />
+        <span
+          style={{
+            fontFamily,
+            fontSize: titleSize,
+            fontWeight: 800,
+            color: "#ffffff",
+            letterSpacing: "-0.025em",
+            lineHeight: 1.0,
+            whiteSpace: "nowrap",
+            textShadow: "0 8px 28px rgba(0,0,0,0.96), 0 2px 6px rgba(0,0,0,0.98)",
+          }}
+        >
+          {cleanHead}
+        </span>
+      </div>
+
+      <FilmGrainOverlay opacity={0.04} />
+    </AbsoluteFill>
+  );
+};
