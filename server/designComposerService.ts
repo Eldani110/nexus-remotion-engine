@@ -30,6 +30,7 @@ import type {
   ExtraDesignLayer,
   LayerTransformOverride,
 } from "../src/DesignLayerStage";
+import type { FreeCanvasLayer } from "../src/FreeCanvasStage";
 
 export type DesignTemplateId =
   | "podcast_hero_quote"
@@ -67,7 +68,8 @@ export type DesignTemplateId =
   | "creator_arc_workflow"
   | "icon_swarm_banner"
   | "brand_crown_growth"
-  | "luxury_product_split";
+  | "luxury_product_split"
+  | "free_canvas";
 
 export interface DesignAssetInput {
   url?: string;
@@ -166,6 +168,10 @@ export interface ComposeDesignRecipe {
   // Universal Spatial Layer Overrides & Extra Layers (powered by DesignLayerStage v2.2.0)
   layerOverrides?: Record<string, LayerTransformOverride>;
   extraLayers?: ExtraDesignLayer[];
+  // Mode 1: Free Canvas Declarative Layer Stack (template: "free_canvas" — 0% fixed template!)
+  layers?: FreeCanvasLayer[];
+  baseColor?: string;
+  filmGrain?: boolean;
 }
 
 export const DESIGN_TEMPLATES_CATALOG = [
@@ -420,6 +426,13 @@ export const DESIGN_TEMPLATES_CATALOG = [
     bestFor: "Historias de marcas de lujo, productos icónicos, diseño industrial, relojería, moda, autos o tecnología SIN rostro humano: fondo blanco-hielo limpio de estudio + logo oficial y nombre arriba izquierda + pregunta en 2 líneas negras abajo izquierda + producto icónico gigante recortado a la derecha",
     requiredFields: ["headline", "productImage"],
     optionalFields: ["logo", "brandName", "topLine", "bottomHook", "accentColor", "tintColor", "subjectScale"],
+  },
+  {
+    id: "free_canvas",
+    label: "Lienzo Libre por Capas desde Cero (Modo 1 — Sin Plantilla Fija)",
+    bestFor: "Diseño 100% desde cero sin plantilla cuando el usuario pide diseñar sin plantilla / por capas: tú defines cada capa libre (background, subject, headline, text, logo, product, image, shape, glow, scrim, arrow) con total libertad y conservas recorte ONNX, auto-busto, Rayos X de capas reales, edit_layers y rollback",
+    requiredFields: ["layers"],
+    optionalFields: ["width", "height", "baseColor", "filmGrain", "accentColor"],
   },
 ] as const;
 
@@ -745,6 +758,7 @@ function buildArchetypeJsx(params: {
   leftScale: number;
   rightScale: number;
   variantOverride?: number;
+  resolvedFreeLayers?: FreeCanvasLayer[];
 }): { imports: string[]; jsx: string } {
   const {
     template,
@@ -785,6 +799,21 @@ function buildArchetypeJsx(params: {
       ? Math.max(0, Math.min(12, recipe.backgroundBlur))
       : undefined;
   const singleSubjectScale = recipe.subjectScale ?? leftScale ?? 1;
+
+  if (template === "free_canvas") {
+    const w = recipe.width || 1280;
+    const h = recipe.height || 720;
+    return {
+      imports: ["FreeCanvasStage"],
+      jsx: `<FreeCanvasStage
+        width={${w}}
+        height={${h}}
+        baseColor=${escapeJsStr(recipe.baseColor || "#090d16")}
+        filmGrain={${recipe.filmGrain !== false}}
+        layers={${JSON.stringify(params.resolvedFreeLayers || [])}}
+      />`,
+    };
+  }
 
   if (template === "empire_origin") {
     return {
@@ -1678,6 +1707,7 @@ export async function composeDesign(params: {
     icon_swarm_banner: "studio_spotlight",
     brand_crown_growth: "editorial_office",
     luxury_product_split: "minimal_clean",
+    free_canvas: "editorial_office",
   };
 
   const buildingObj = normalizeAssetObj(recipe.buildingImage);
@@ -1702,6 +1732,7 @@ export async function composeDesign(params: {
       "keynote_stage_gold",
       "creator_arc_workflow",
       "luxury_product_split",
+      "free_canvas",
     ].includes(template);
 
   // ANTI-BLIND-BACKGROUND GATE:
@@ -1860,7 +1891,102 @@ export async function composeDesign(params: {
     }
   }
 
-  // 5b. Normalize optional extraLayers (resolve base64/remote image srcs cleanly into mediaDir!)
+  // 5b. Resolve Mode 1 Free Canvas layers (`template === "free_canvas"`) with full ONNX cutout,
+  // auto-bust framing, Clarity, Rim-Light, Color Match, and anti-blind background protection!
+  let resolvedFreeLayers: FreeCanvasLayer[] | undefined;
+  if (template === "free_canvas") {
+    const rawLayers = Array.isArray(recipe.layers) ? recipe.layers : [];
+    if (rawLayers.length === 0) {
+      throw new Error(
+        `En 'template: "free_canvas"' (Modo 1 — Lienzo Libre por Capas desde Cero) debes pasar un arreglo 'layers: [...]' con tus capas (ej. background, subject, headline, logo, glow, arrow).`,
+      );
+    }
+
+    // First pass: resolve background layer(s) so subjects can color-match against the real backdrop!
+    let freeCanvasBgUrl: string | undefined = resolvedBg;
+    const pass1: FreeCanvasLayer[] = [];
+    for (let i = 0; i < rawLayers.length; i++) {
+      const raw = rawLayers[i] as any;
+      if (!raw || typeof raw !== "object" || !raw.type) continue;
+      const layerId = String(raw.id || `${raw.type}_${i + 1}`).trim();
+      if (raw.type === "background") {
+        const rawSrc = raw.base64 || raw.src || raw.url;
+        if (typeof rawSrc === "string" && rawSrc.trim().toLowerCase().startsWith("ai:")) {
+          throw new Error(
+            `⛔ PROHIBIDO ELEGIR FONDO A CIEGAS (BLIND_BACKGROUND_FORBIDDEN) en capa '${layerId}' de 'free_canvas'. ` +
+              `Usa 'search_ai_backgrounds' (limit: 12) -> 'select_ai_background' con la URL exacta elegida.`,
+          );
+        }
+        const obj = normalizeAssetObj(rawSrc);
+        const bgUrl = obj
+          ? await importRawImageIfBase64({ asset: obj, label: `${id}_fc_bg_${i + 1}`, mediaDir, baseUrl })
+          : undefined;
+        if (bgUrl && !freeCanvasBgUrl) freeCanvasBgUrl = bgUrl;
+        const { base64: _b, url: _u, removeBg: _r, framing: _f, tone: _t, rimColor: _rc, rimSide: _rs, rimStrength: _rst, ...rest } = raw;
+        pass1.push({ ...rest, id: layerId, ...(bgUrl ? { src: bgUrl } : {}) });
+      } else {
+        pass1.push({ ...raw, id: layerId });
+      }
+    }
+
+    // Second pass: auto-process subject/logo/product/image layers
+    resolvedFreeLayers = [];
+    for (let i = 0; i < pass1.length; i++) {
+      const raw = pass1[i] as any;
+      const layerId = raw.id;
+      if (raw.type === "background") {
+        resolvedFreeLayers.push(raw);
+        continue;
+      }
+      if (raw.type === "subject") {
+        const rawSrc = raw.base64 || raw.src || raw.url;
+        const obj = normalizeAssetObj(rawSrc);
+        let finalSrc = raw.src;
+        if (obj) {
+          if (raw.removeBg === false) {
+            finalSrc = await importRawImageIfBase64({ asset: obj, label: `${id}_fc_subj_${i + 1}`, mediaDir, baseUrl });
+          } else {
+            const enhanced = await enhanceSubjectPhoto({
+              ...obj,
+              fileName: `${id}_fc_${layerId}`,
+              removeBg: true,
+              framing: raw.framing || "bust",
+              clarity: 0.65,
+              tone: raw.tone || recipe.tone || "natural",
+              matchBackgroundUrl: freeCanvasBgUrl,
+              rimColor: raw.rimColor || accentColor || "auto",
+              rimSide: raw.rimSide || "both",
+              rimStrength: typeof raw.rimStrength === "number" ? raw.rimStrength : 0.38,
+              mediaDir,
+              cutoutsDir,
+              baseUrl,
+            });
+            finalSrc = enhanced.url;
+          }
+        }
+        const { base64: _b, url: _u, removeBg: _r, framing: _f, tone: _t, rimColor: _rc, rimSide: _rs, rimStrength: _rst, ...clean } = raw;
+        resolvedFreeLayers.push({ ...clean, id: layerId, src: finalSrc });
+        continue;
+      }
+      if (raw.type === "logo" || raw.type === "product" || raw.type === "image") {
+        const rawSrc = raw.base64 || raw.src || raw.url;
+        const obj = normalizeAssetObj(rawSrc);
+        let finalSrc = raw.src;
+        if (obj) {
+          const wantsBgStrip = raw.type === "logo" ? raw.removeBg !== false : raw.removeBg === true;
+          finalSrc = wantsBgStrip
+            ? await prepareLogoAsset({ asset: obj, mediaDir, cutoutsDir, baseUrl })
+            : await importRawImageIfBase64({ asset: obj, label: `${id}_fc_img_${i + 1}`, mediaDir, baseUrl });
+        }
+        const { base64: _b, url: _u, removeBg: _r, ...clean } = raw;
+        resolvedFreeLayers.push({ ...clean, id: layerId, src: finalSrc });
+        continue;
+      }
+      resolvedFreeLayers.push(raw);
+    }
+  }
+
+  // 5c. Normalize optional extraLayers (resolve base64/remote image srcs cleanly into mediaDir!)
   const normalizedExtraLayers: ExtraDesignLayer[] = [];
   if (Array.isArray(recipe.extraLayers)) {
     for (let i = 0; i < recipe.extraLayers.length; i++) {
@@ -1923,6 +2049,7 @@ export async function composeDesign(params: {
     highlightColor,
     leftScale,
     rightScale,
+    resolvedFreeLayers,
   });
 
   let tsxCode = "";
@@ -2063,6 +2190,7 @@ export default ${id};
     archivePhoto: resolvedArchivePhoto ?? recipe.archivePhoto,
     layerOverrides: normalizedOverrides,
     extraLayers: normalizedExtraLayers.length > 0 ? normalizedExtraLayers : undefined,
+    layers: resolvedFreeLayers ?? recipe.layers,
   };
   const recipePath = path.join(designsDir, `${id}.design.json`);
   fs.writeFileSync(recipePath, JSON.stringify(persistedRecipe, null, 2), "utf8");

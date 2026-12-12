@@ -2417,4 +2417,11 @@ export {
   type DesignLayerStageProps,
 } from "./DesignLayerStage";
 
+export {
+  FreeCanvasStage,
+  type FreeCanvasLayer,
+  type FreeCanvasLayerType,
+  type FreeCanvasStageProps,
+} from "./FreeCanvasStage";
+
 

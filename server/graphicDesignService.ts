@@ -226,8 +226,9 @@ export async function auditDesignImage(params: {
   imagePath: string;
   tsxSourcePath?: string;
   isThumbnail?: boolean;
+  allowFreeCanvas?: boolean;
 }): Promise<DesignAuditReport> {
-  const { imagePath, tsxSourcePath, isThumbnail = false } = params;
+  const { imagePath, tsxSourcePath, isThumbnail = false, allowFreeCanvas = false } = params;
   const origMeta = await sharp(imagePath).metadata();
   const sampleW = 320;
   const sampleH = Math.max(120, Math.round(sampleW * ((origMeta.height || 720) / Math.max(1, origMeta.width || 1280))));
@@ -374,13 +375,11 @@ export async function auditDesignImage(params: {
   let portraitBalanceRatio: number | undefined;
   if (tsxSourcePath && fs.existsSync(tsxSourcePath)) {
     const src = fs.readFileSync(tsxSourcePath, "utf8");
-    const usesCalibratedThumbnailTemplate = /<(?:BrandHistoryBanner|RivalryDualPortrait|PodcastHeroQuote|EditorialCollage|SplitCompare|EmpireOriginDocumentary|ConceptDiagramBehind|CurveStoryGrid|MonochromeBrandDrama|DownfallArrowLogo|PodcastFaceoffBold|OriginProductVintage|DarkStudioPodcast|BeforeAfterClean|IntimateGlowPortrait|EditorialBwHighlight|MentorKeynoteWaves|GeopoliticsNewsSplit|DebateHeroColumn|PodcastStackedBars|NarratorBioSepia|FounderTragedyStone|DocumentaryEpicCenter|DualWorldEmpireHook|BrandLiquidEmblem|EditorialDuotoneLive|EnsembleCeoLineup|EditorialSplitQuestion|PodcastGuestTruth|CreatorWhiteProps|KeynoteStageGold|SpeakerYellowBox|CreatorArcWorkflow|IconSwarmBanner|BrandCrownGrowth|LuxuryProductSplit)\b/.test(src);
+    const usesCalibratedThumbnailTemplate = /<(?:FreeCanvasStage|BrandHistoryBanner|RivalryDualPortrait|PodcastHeroQuote|EditorialCollage|SplitCompare|EmpireOriginDocumentary|ConceptDiagramBehind|CurveStoryGrid|MonochromeBrandDrama|DownfallArrowLogo|PodcastFaceoffBold|OriginProductVintage|DarkStudioPodcast|BeforeAfterClean|IntimateGlowPortrait|EditorialBwHighlight|MentorKeynoteWaves|GeopoliticsNewsSplit|DebateHeroColumn|PodcastStackedBars|NarratorBioSepia|FounderTragedyStone|DocumentaryEpicCenter|DualWorldEmpireHook|BrandLiquidEmblem|EditorialDuotoneLive|EnsembleCeoLineup|EditorialSplitQuestion|PodcastGuestTruth|CreatorWhiteProps|KeynoteStageGold|SpeakerYellowBox|CreatorArcWorkflow|IconSwarmBanner|BrandCrownGrowth|LuxuryProductSplit)\b/.test(src);
     const usesStudioKit = usesCalibratedThumbnailTemplate || /(?:PhotoBackdrop|MultiColumnBackdrop|StudioStageBackdrop|MultiSubjectRow|GrungeBrushBanner|AutoFitText|CutoutSubject|TornPaperPhoto|ImpactText|HighlighterText|FramedPhoto|EditorialHighlightCard|DocumentStampCard|HeroMetricCard|ProcessFlowStrip|SplitCompareStage|CalloutStage|EditorialPhotoPin|VectorShowcase|SafeCanvas|FitText|SmartPortrait|StudioAtmosphere|BalancedHeadline|useDesignGrid)/.test(src);
 
-    // HARD LOCK FOR YOUTUBE THUMBNAILS:
-    // Hand-coded TSX thumbnails without one of the 20 studio-calibrated viral templates consistently degrade into flat PowerPoint/banner slides.
-    // Free TSX remains 100% unlocked for infographics, carousels, posts, flyers and fine patches ON TOP of a calibrated template!
-    if (isThumbnail && !usesCalibratedThumbnailTemplate) {
+    // HARD LOCK FOR YOUTUBE THUMBNAILS (active by default UNLESS user explicitly requested Mode 2 TSX Free via allowFreeCanvas: true!):
+    if (isThumbnail && !usesCalibratedThumbnailTemplate && !allowFreeCanvas) {
       score -= 45;
       issues.push({
         code: "THUMBNAIL_MUST_USE_CALIBRATED_TEMPLATE",
@@ -747,6 +746,7 @@ export async function renderGraphicDesign(params: {
   returnBase64?: boolean;
   runDomAudit?: boolean;
   includeXRaySheet?: boolean;
+  allowFreeCanvas?: boolean;
   designsDir: string;
   baseUrl: string;
 }) {
@@ -832,6 +832,7 @@ export async function renderGraphicDesign(params: {
     imagePath: outputPath,
     tsxSourcePath: params.tsxSourcePath,
     isThumbnail: isThumb,
+    allowFreeCanvas: params.allowFreeCanvas,
   });
 
   // Real Chromium 1:1 DOM Geometry Audit for free TSX graphic designs, thumbnails & infographics!
