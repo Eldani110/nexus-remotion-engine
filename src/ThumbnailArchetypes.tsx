@@ -2404,6 +2404,7 @@ export {
   KeynoteStageGold,
   SpeakerYellowBox,
   CreatorArcWorkflow,
+  IconSwarmBanner,
   type WhiteboardCluster,
 } from "./ViralThumbnailTemplates";
 

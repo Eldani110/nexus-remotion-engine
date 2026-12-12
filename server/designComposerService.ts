@@ -56,7 +56,8 @@ export type DesignTemplateId =
   | "creator_white_props"
   | "keynote_stage_gold"
   | "speaker_yellow_box"
-  | "creator_arc_workflow";
+  | "creator_arc_workflow"
+  | "icon_swarm_banner";
 
 export interface DesignAssetInput {
   url?: string;
@@ -385,6 +386,13 @@ export const DESIGN_TEMPLATES_CATALOG = [
     bestFor: "Frameworks paso a paso, métodos de 4 pilares, storytelling, sistemas, procesos de negocio o tutoriales estratégicos: cuadrícula oscura azul-petróleo con halo cian + creador centrado + arco de 4 fichas blancas 3D conectadas con flechas punteadas pasando detrás de la cabeza + titular blanco en pincelada azul vibrante abajo",
     requiredFields: ["headline", "subject"],
     optionalFields: ["propImages", "background", "accentColor", "subjectScale"],
+  },
+  {
+    id: "icon_swarm_banner",
+    label: "Banner Amarillo Superior + Lluvia 3D de Logos Bokeh + Fundador Centrado (Estilo 'STORYTELLING · Steve Jobs')",
+    bestFor: "Casos de estudio icónicos de marcas, fundadores, marketing, presentaciones legendarias o liderazgo: escenario/auditorio dorado oscuro + barra amarilla eléctrica superior de ancho completo detrás de la cabeza del protagonista centrado + enjambre 3D de 6 logos flotando en profundidad de campo bokeh",
+    requiredFields: ["headline", "subject", "logo"],
+    optionalFields: ["background", "accentColor", "invertLogoToWhite", "subjectScale"],
   },
 ] as const;
 
@@ -1352,6 +1360,25 @@ function buildArchetypeJsx(params: {
     };
   }
 
+  if (template === "icon_swarm_banner") {
+    const bannerColor =
+      recipe.accentColor && recipe.accentColor !== "auto"
+        ? effectiveAccent
+        : "#f7e80c";
+    return {
+      imports: ["IconSwarmBanner"],
+      jsx: `<IconSwarmBanner
+        headline=${escapeJsStr(recipe.headline || recipe.mainWord || recipe.brandName || "STORYTELLING")}
+        subjectImage=${escapeJsStr(resolvedSubject || resolvedLeft || resolvedRight || "")}
+        logoImage=${escapeJsStr(resolvedLogo || "")}
+        ${resolvedBg ? `backgroundImage=${escapeJsStr(resolvedBg)}` : ""}
+        accentColor=${escapeJsStr(bannerColor)}
+        ${recipe.invertLogoToWhite !== undefined ? `invertLogoToWhite={${Boolean(recipe.invertLogoToWhite)}}` : ""}
+        subjectScale={${singleSubjectScale}}${fontProp}
+      />`,
+    };
+  }
+
   if (template === "podcast_hero_quote") {
     const tint =
       recipe.tintColor !== undefined
@@ -1580,6 +1607,7 @@ export async function composeDesign(params: {
     keynote_stage_gold: "dark_drama",
     speaker_yellow_box: "studio_spotlight",
     creator_arc_workflow: "tech_cyber",
+    icon_swarm_banner: "studio_spotlight",
   };
 
   const buildingObj = normalizeAssetObj(recipe.buildingImage);

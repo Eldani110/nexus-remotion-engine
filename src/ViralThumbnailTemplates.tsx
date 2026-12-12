@@ -6169,3 +6169,251 @@ export const CreatorArcWorkflow: React.FC<{
     </AbsoluteFill>
   );
 };
+
+// ============================================================================
+// 31. ICON SWARM BANNER — Ref #31 ("STORYTELLING · Steve Jobs" · Dark Gold Auditorium Stage + Full-Width Electric Yellow Top Banner Behind Founder's Crown + 3-Plane 3D Bokeh Floating Logo Swarm + Centered Iconic Portrait)
+// ============================================================================
+
+export const IconSwarmBanner: React.FC<{
+  headline: string; // e.g. "STORYTELLING" (MASSIVE bold black uppercase inside full-width yellow banner behind head!)
+  subjectImage: string; // Centered iconic founder/creator portrait overlapping lower edge of the yellow banner
+  logoImage: string; // Brand logo/icon replicated across 3 cinematic depth-of-field bokeh planes (6 floating icons!)
+  backgroundImage?: string; // Optional auditorium / crowd / stage scene graded dark warm gold
+  accentColor?: string; // Full-width top banner fill + golden aura (default electric yellow "#f7e80c")
+  invertLogoToWhite?: boolean; // Default true for crisp white bokeh icons (set false to preserve original logo colors!)
+  subjectScale?: number; // Default 1 (0.78..1.20)
+  font?: VideoFontName; // Default "Montserrat"
+}> = ({
+  headline = "STORYTELLING",
+  subjectImage,
+  logoImage,
+  backgroundImage,
+  accentColor = "#f7e80c",
+  invertLogoToWhite = true,
+  subjectScale = 1,
+  font = "Montserrat",
+}) => {
+  const fontFamily = loadVideoFont(font);
+  const safeScale = Math.max(0.78, Math.min(1.2, subjectScale));
+  const subjH = Math.round(668 * safeScale);
+
+  const cleanHead = (headline || "STORYTELLING").trim().toUpperCase();
+  const titleSize = fitSingleLineFontSize(cleanHead, fontFamily, 1080, 74, 128, 900);
+
+  const whiteIconFilter = (blurPx: number) =>
+    invertLogoToWhite
+      ? `brightness(0) invert(1) blur(${blurPx}px) drop-shadow(0 12px 24px rgba(0,0,0,0.72))`
+      : `blur(${blurPx}px) drop-shadow(0 12px 24px rgba(0,0,0,0.72))`;
+
+  const deepGoldIconFilter = invertLogoToWhite
+    ? "brightness(0) invert(1) sepia(1) saturate(3.4) hue-rotate(12deg) brightness(0.68) blur(0.8px)"
+    : "sepia(0.6) brightness(0.68) blur(0.8px)";
+
+  return (
+    <AbsoluteFill style={{ background: "#050504", overflow: "hidden", fontFamily }}>
+      {/* Dark Golden-Graded Auditorium / Stage Backdrop */}
+      {backgroundImage && (
+        <AbsoluteFill data-layout-role="background" style={{ zIndex: 1 }}>
+          <Img
+            src={backgroundImage}
+            style={{
+              width: "100%",
+              height: "100%",
+              objectFit: "cover",
+              objectPosition: "center center",
+              filter: "grayscale(0.68) sepia(0.38) contrast(1.24) brightness(0.42)",
+            }}
+          />
+        </AbsoluteFill>
+      )}
+
+      {/* Golden Center Stage Backlight + Deep Theater Vignette */}
+      <AbsoluteFill
+        data-layout-ignore="true"
+        style={{
+          zIndex: 2,
+          pointerEvents: "none",
+          background: [
+            `radial-gradient(ellipse 42% 58% at 50% 62%, ${accentColor}48 0%, rgba(168,134,14,0.16) 46%, transparent 76%)`,
+            "radial-gradient(ellipse 84% 82% at 50% 48%, transparent 44%, rgba(3,3,2,0.88) 100%)",
+          ].join(", "),
+        }}
+      />
+
+      {/* Full-Width Electric Yellow Top Banner with Heavy Black Uppercase Title (zIndex: 3, BEHIND centered crown!) */}
+      <div
+        style={{
+          position: "absolute",
+          top: 22,
+          left: 64,
+          right: 64,
+          background: accentColor,
+          padding: "6px 24px 8px 24px",
+          borderRadius: 0,
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          boxShadow: "0 14px 36px rgba(0,0,0,0.78)",
+          zIndex: 3,
+        }}
+      >
+        <span
+          style={{
+            fontFamily,
+            fontSize: titleSize,
+            fontWeight: 900,
+            color: "#07080a",
+            textTransform: "uppercase",
+            letterSpacing: "-0.025em",
+            lineHeight: 0.94,
+            whiteSpace: "nowrap",
+          }}
+        >
+          {cleanHead}
+        </span>
+      </div>
+
+      {/* 3-Plane 3D Depth-of-Field Floating Logo Swarm */}
+      {logoImage && (
+        <>
+          {/* Depth Plane 1 (Far Back — 2 small warm-gold icons tucked behind shoulders) */}
+          <Img
+            src={logoImage}
+            style={{
+              position: "absolute",
+              left: 232,
+              top: 204,
+              width: 78,
+              height: 78,
+              objectFit: "contain",
+              opacity: 0.68,
+              filter: deepGoldIconFilter,
+              zIndex: 3,
+              pointerEvents: "none",
+            }}
+          />
+          <Img
+            src={logoImage}
+            style={{
+              position: "absolute",
+              right: 232,
+              top: 204,
+              width: 78,
+              height: 78,
+              objectFit: "contain",
+              opacity: 0.68,
+              filter: deepGoldIconFilter,
+              zIndex: 3,
+              pointerEvents: "none",
+            }}
+          />
+
+          {/* Depth Plane 2 (Mid-Field — 2 medium soft-blurred white icons) */}
+          <Img
+            src={logoImage}
+            style={{
+              position: "absolute",
+              left: 74,
+              top: 184,
+              width: 132,
+              height: 132,
+              objectFit: "contain",
+              opacity: 0.9,
+              transform: "rotate(-8deg)",
+              filter: whiteIconFilter(2.5),
+              zIndex: 4,
+              pointerEvents: "none",
+            }}
+          />
+          <Img
+            src={logoImage}
+            style={{
+              position: "absolute",
+              right: 72,
+              top: 180,
+              width: 132,
+              height: 132,
+              objectFit: "contain",
+              opacity: 0.9,
+              transform: "rotate(8deg)",
+              filter: whiteIconFilter(2.5),
+              zIndex: 4,
+              pointerEvents: "none",
+            }}
+          />
+        </>
+      )}
+
+      {/* Centered Iconic Founder / Creator Portrait (zIndex: 5 — crown overlaps lower edge of yellow banner!) */}
+      {subjectImage && (
+        <div
+          data-layout-role="subject"
+          style={{
+            position: "absolute",
+            left: 640 - 380,
+            bottom: -14,
+            width: 760,
+            height: subjH,
+            display: "flex",
+            justifyContent: "center",
+            alignItems: "flex-end",
+            zIndex: 5,
+            pointerEvents: "none",
+          }}
+        >
+          <Img
+            src={subjectImage}
+            style={{
+              height: "100%",
+              width: "auto",
+              maxWidth: "none",
+              objectFit: "contain",
+              objectPosition: "bottom center",
+              filter: `contrast(1.08) saturate(1.02) drop-shadow(0 0 24px ${accentColor}44) drop-shadow(0 18px 36px rgba(0,0,0,0.92))`,
+            }}
+          />
+        </div>
+      )}
+
+      {/* Depth Plane 3 (Foreground Macro — 2 large soft-bokeh icons flying forward in lower outer corners) */}
+      {logoImage && (
+        <>
+          <Img
+            src={logoImage}
+            style={{
+              position: "absolute",
+              left: 28,
+              bottom: 72,
+              width: 214,
+              height: 214,
+              objectFit: "contain",
+              opacity: 0.96,
+              transform: "rotate(-11deg)",
+              filter: whiteIconFilter(4.2),
+              zIndex: 7,
+              pointerEvents: "none",
+            }}
+          />
+          <Img
+            src={logoImage}
+            style={{
+              position: "absolute",
+              right: 8,
+              bottom: 78,
+              width: 222,
+              height: 222,
+              objectFit: "contain",
+              opacity: 0.96,
+              transform: "rotate(10deg)",
+              filter: whiteIconFilter(4.2),
+              zIndex: 7,
+              pointerEvents: "none",
+            }}
+          />
+        </>
+      )}
+
+      <FilmGrainOverlay opacity={0.045} />
+    </AbsoluteFill>
+  );
+};
