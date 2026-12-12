@@ -2035,7 +2035,7 @@ async function handlePatchCustomComposition(req: Request, res: Response) {
               baseUrl,
               defaultProps: updatedMeta.defaultProps,
               tsxCode: codeCheck.code,
-              tsxSourcePath: path.join(getCustomDir(PROJECT_ROOT), fileName),
+              tsxSourcePath: filePath,
             });
 
       res.json({
