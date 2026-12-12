@@ -1737,10 +1737,22 @@ async function handleUpsertCustomComposition(req: Request, res: Response) {
 
       const baseUrl = getBaseUrl(req);
       const studioLinks = buildStudioUrls(baseUrl, verified.id);
+      const liveFeedback =
+        req.body?.autoPreview === false
+          ? {}
+          : await buildLiveCompositionFeedback({
+              verified,
+              serveUrl: rebuiltServeUrl,
+              baseUrl,
+              defaultProps: newMeta.defaultProps,
+              tsxCode: codeCheck.code,
+              tsxSourcePath: filePath,
+            });
       res.json({
         status: "ready",
         message: `Composición personalizada "${compId}" creada/actualizada y compilada con éxito. Puedes abrirla en Remotion Studio (${studioLinks.studioUrl}) o renderizarla con POST /renders usando composition: "${compId}".`,
         ...studioLinks,
+        ...liveFeedback,
         composition: {
           id: verified.id,
           width: verified.width,
@@ -1768,6 +1780,108 @@ async function handleUpsertCustomComposition(req: Request, res: Response) {
       });
     }
   });
+}
+
+async function buildLiveCompositionFeedback(params: {
+  verified: { id: string; width: number; height: number; fps: number; durationInFrames: number };
+  serveUrl: string;
+  baseUrl: string;
+  defaultProps?: Record<string, unknown>;
+  tsxCode: string;
+  tsxSourcePath?: string;
+}): Promise<Record<string, unknown>> {
+  const { verified, serveUrl, baseUrl, defaultProps, tsxCode, tsxSourcePath } = params;
+  const tPrev = Date.now();
+  try {
+    // Case A: Static graphic design / thumbnail (<= 5 frames) -> instant JPEG preview (< 1.5s)
+    if (verified.durationInFrames <= 5) {
+      if (!fs.existsSync(DESIGNS_DIR)) fs.mkdirSync(DESIGNS_DIR, { recursive: true });
+      const prevFile = `${verified.id}_live_${tPrev}.jpg`;
+      const prevPath = path.join(DESIGNS_DIR, prevFile);
+      await renderStill({
+        composition: verified as any,
+        serveUrl,
+        output: prevPath,
+        frame: 0,
+        inputProps: defaultProps || {},
+        imageFormat: "jpeg",
+        jpegQuality: 88,
+        scale: 0.75,
+      });
+      const prevBuf = fs.readFileSync(prevPath);
+      const previewUrl = `${baseUrl}/media/designs/${encodeURIComponent(prevFile)}`;
+      const domWarnings: string[] = [];
+      const sunkMatch = tsxCode.match(/(?:SUBJ_BOTTOM|PORTRAIT_BOTTOM|bottom)\s*[:=]\s*(-\d+)/i);
+      if (sunkMatch && Number(sunkMatch[1]) <= -140) {
+        domWarnings.push(
+          `PORTRAIT_SUNK_BELOW_CANVAS: detectado ${sunkMatch[0]}px. Empujar el retrato tan abajo oculta los hombros debajo del lienzo; reduce su height (580–680px) y ancla bottom cerca de 0.`
+        );
+      }
+      if (/\bobjectFit\s*:\s*['"]fill['"]/i.test(tsxCode)) {
+        domWarnings.push("STRETCHED_IMAGE_FILL: cambia objectFit: 'fill' a 'contain' o 'cover'.");
+      }
+      return {
+        kind: "graphic_design_patch_preview",
+        designId: verified.id,
+        compositionId: verified.id,
+        downloadUrl: previewUrl,
+        previewUrl,
+        imageFormat: "jpeg",
+        base64: `data:image/jpeg;base64,${prevBuf.toString("base64")}`,
+        renderElapsedMs: Date.now() - tPrev,
+        ...(domWarnings.length > 0 ? { domWarnings } : {}),
+      };
+    }
+
+    // Case B: Motion Graphics / Animated Video (> 5 frames) -> instant 3x2 HD storyboard + Chromium 1:1 collision map!
+    const auditRes = await executeTimelineVisualAudit({
+      serveUrl,
+      compositionId: verified.id,
+      inputProps: defaultProps || undefined,
+      stillsDir: STILLS_DIR,
+      baseUrl,
+      tsxSourcePath,
+      mode: "hybrid",
+      cols: 3,
+      rows: 2,
+      page: 1,
+      maxSheets: 1,
+      concurrency: 3,
+      returnBase64: true,
+      checkLayout: true,
+      safeZonePreset: "auto",
+      drawGuides: true,
+      highResTiles: false,
+    });
+
+    // Non-blocking reminder if agent hand-drew complex <svg> illustrations instead of downloading real assets!
+    const svgShapeCount = (tsxCode.match(/<(?:path|polygon|ellipse|rect|circle)\b/gi) || []).length;
+    const hasDownloadedMedia = /\/media\/(?:vectors|web-images|cutouts|stock|ai-backgrounds|upscaled)\//i.test(tsxCode);
+    const assetReminders: string[] = [];
+    if (svgShapeCount >= 10 && !hasDownloadedMedia) {
+      assetReminders.push(
+        `Aviso de Recursos: detectadas ${svgShapeCount} primitivas <svg> dibujadas a mano sin activos descargados. Para acabado de estudio más rápido y limpio, usa 'search_vectors' (Iconify), 'search_web_images' + 'enhance_subject' o 'search_stock' / 'search_ai_backgrounds'.`
+      );
+    }
+
+    const firstSheetUrl = auditRes.sheets?.[0]?.downloadUrl;
+    return {
+      kind: "motion_graphics_live_preview",
+      compositionId: verified.id,
+      ...(firstSheetUrl ? { sheetUrl: firstSheetUrl, downloadUrl: firstSheetUrl } : {}),
+      stills: auditRes.stills,
+      passedVisualCheck: auditRes.passedVisualCheck,
+      issueCount: auditRes.issueCount,
+      layoutAudit: auditRes.layoutAudit,
+      issues: auditRes.issues,
+      timelineAuditHint: auditRes.timelineAuditHint,
+      renderElapsedMs: Date.now() - tPrev,
+      ...(assetReminders.length > 0 ? { assetReminders } : {}),
+    };
+  } catch (prevErr) {
+    console.warn(`[remotion-api] Live composition feedback skipped for "${verified.id}":`, prevErr);
+    return {};
+  }
 }
 
 apiRouter.post("/compositions", handleUpsertCustomComposition);
@@ -1912,54 +2026,17 @@ async function handlePatchCustomComposition(req: Request, res: Response) {
 
       const baseUrl = getBaseUrl(req);
       const studioLinks = buildStudioUrls(baseUrl, verified.id);
-
-      // Instant Live Visual Feedback for static graphic designs / thumbnails (durationInFrames <= 5):
-      // Render a fast preview JPEG immediately on patch_composition so the agent SEES its edit in the same turn
-      // and the user sees the live ● EN VIVO card without needing a separate preview/stills roundtrip!
-      let livePatchPreview: Record<string, unknown> = {};
-      if (verified.durationInFrames <= 5 && req.body?.autoPreview !== false) {
-        const tPrev = Date.now();
-        try {
-          if (!fs.existsSync(DESIGNS_DIR)) fs.mkdirSync(DESIGNS_DIR, { recursive: true });
-          const prevFile = `${verified.id}_patch_${tPrev}.jpg`;
-          const prevPath = path.join(DESIGNS_DIR, prevFile);
-          await renderStill({
-            composition: verified,
-            serveUrl: rebuiltServeUrl,
-            output: prevPath,
-            frame: 0,
-            inputProps: updatedMeta.defaultProps || {},
-            imageFormat: "jpeg",
-            jpegQuality: 88,
-            scale: 0.75,
-          });
-          const prevBuf = fs.readFileSync(prevPath);
-          const previewUrl = `${baseUrl}/media/designs/${encodeURIComponent(prevFile)}`;
-          const domWarnings: string[] = [];
-          const sunkMatch = codeCheck.code.match(/(?:SUBJ_BOTTOM|PORTRAIT_BOTTOM|bottom)\s*[:=]\s*(-\d+)/i);
-          if (sunkMatch && Number(sunkMatch[1]) <= -140) {
-            domWarnings.push(
-              `PORTRAIT_SUNK_BELOW_CANVAS: detectado ${sunkMatch[0]}px. Empujar el retrato tan abajo oculta los hombros debajo del lienzo; reduce su height (580–680px) y ancla bottom cerca de 0.`
-            );
-          }
-          if (/\bobjectFit\s*:\s*['"]fill['"]/i.test(codeCheck.code)) {
-            domWarnings.push("STRETCHED_IMAGE_FILL: cambia objectFit: 'fill' a 'contain' o 'cover'.");
-          }
-          livePatchPreview = {
-            kind: "graphic_design_patch_preview",
-            designId: verified.id,
-            compositionId: verified.id,
-            downloadUrl: previewUrl,
-            previewUrl,
-            imageFormat: "jpeg",
-            base64: `data:image/jpeg;base64,${prevBuf.toString("base64")}`,
-            renderElapsedMs: Date.now() - tPrev,
-            ...(domWarnings.length > 0 ? { domWarnings } : {}),
-          };
-        } catch (prevErr) {
-          console.warn(`[remotion-api] Live patch preview skipped for "${verified.id}":`, prevErr);
-        }
-      }
+      const livePatchPreview =
+        req.body?.autoPreview === false
+          ? {}
+          : await buildLiveCompositionFeedback({
+              verified,
+              serveUrl: rebuiltServeUrl,
+              baseUrl,
+              defaultProps: updatedMeta.defaultProps,
+              tsxCode: codeCheck.code,
+              tsxSourcePath: filePath,
+            });
 
       res.json({
         status: "ready",
