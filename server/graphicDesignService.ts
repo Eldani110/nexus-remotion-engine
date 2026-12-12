@@ -1970,9 +1970,14 @@ export async function enhanceSubjectPhoto(params: {
   }
   const finalMetrics = await analyzeCutoutSilhouette(workingPng);
 
+  // Guard against cumulative plastic/over-sharpened degradation when an already-processed cutout/upscale is passed again
+  const isAlreadyProcessedAsset = /_(?:enhanced|waifu2x)_/i.test(
+    `${sourceLabel} ${params.url || ""} ${params.localPath || ""} ${params.mediaFileName || ""}`,
+  );
+
   // Automatic Waifu2x 2x Super-Resolution (alpha-safe!) when cutout is small (< 950px) so zoomed portraits stay razor-sharp!
   let autoUpscaled = false;
-  if (params.autoUpscale !== false && Math.max(finalMetrics.width, finalMetrics.height) < 950) {
+  if (!isAlreadyProcessedAsset && params.autoUpscale !== false && Math.max(finalMetrics.width, finalMetrics.height) < 950) {
     try {
       const modelsDir = path.resolve(params.mediaDir, "..", "models", "waifu2x");
       const up = await upscaleImageBufferWaifu2x({
@@ -2011,8 +2016,8 @@ export async function enhanceSubjectPhoto(params: {
         ? `⚠️ Primer plano cerrado (cabeza ${finalMetrics.headHeightPct}%, hombros ${finalMetrics.shouldersHeightPct}%). Asegúrate de que los hombros sigan completamente visibles en el encuadre final (en miniatura dual usa scale=${recommendedScaleForDualPortrait}).`
         : undefined;
 
-  // Studio Camera Raw / Clarity enhancement with Highlight Roll-Off (preserves skin detail & prevents blown-out foreheads!)
-  const cFactor = Math.max(0, Math.min(1.2, clarity));
+  // Studio Camera Raw / Clarity enhancement with Highlight Roll-Off (skipped if asset was already enhanced/upscaled to prevent waxy/over-sharpened skin!)
+  const cFactor = isAlreadyProcessedAsset ? 0 : Math.max(0, Math.min(1.2, clarity));
   let enhancePipe = sharp(workingPng)
     .ensureAlpha()
     .modulate({

@@ -3136,6 +3136,18 @@ apiRouter.post("/design/carousel", async (req, res) => {
 apiRouter.post("/image/upscale", async (req, res) => {
   try {
     const body = req.body || {};
+    const rawUpscaleInput = String(body.url || body.imageUrl || body.localPath || body.mediaFileName || body.sourceFileName || "").trim();
+    if (body.force !== true && /_waifu2x_/i.test(rawUpscaleInput)) {
+      res.json({
+        ok: true,
+        alreadyUpscaled: true,
+        skippedDoubleUpscale: true,
+        url: rawUpscaleInput,
+        downloadUrl: rawUpscaleInput,
+        message: "Esta imagen ya fue escalada con Waifu2x (_waifu2x_). Se devolvió el mismo archivo sin re-procesar para evitar degradación plástica/sobre-enfocada en rostros.",
+      });
+      return;
+    }
     const scaleRaw = Number(body.scale ?? 2);
     const scale: UpscaleScale = scaleRaw >= 4 ? 4 : 2;
     const modeRaw = String(body.mode || body.style || "auto").toLowerCase();
