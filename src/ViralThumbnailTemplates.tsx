@@ -5549,3 +5549,179 @@ export const CreatorWhiteProps: React.FC<{
     </AbsoluteFill>
   );
 };
+
+// ============================================================================
+// 28. KEYNOTE STAGE GOLD — Ref #28 ("MASTER / THE ART OF / STORYTELLING" · Pure Black TED/Keynote Theater Stage + Subtle Far-Left Warm Curtain Flare + Monumental 3-Tier Centered-Left Lockup [Giant White / Medium White / Vivid Gold] + Right Stage-Lit Speaker)
+// ============================================================================
+
+export const KeynoteStageGold: React.FC<{
+  topLine: string; // e.g. "MASTER" (MASSIVE uppercase bold white)
+  middleLine?: string; // e.g. "THE ART OF" (medium uppercase bold white connector)
+  bottomWord: string; // e.g. "STORYTELLING" (wide bold vibrant gold/yellow uppercase)
+  subjectImage: string; // Stage-lit speaker portrait on the right 40%
+  backgroundImage?: string; // Optional heavily darkened stage/auditorium background (defaults to pure theater black!)
+  accentColor?: string; // Bottom punch word ink (default TED/masterclass gold-yellow "#f7c90e")
+  stageGlowColor?: string; // Subtle far-left stage curtain flare (default deep warm crimson "rgba(92,18,24,0.44)")
+  subjectScale?: number; // Default 1 (0.78..1.20)
+  font?: VideoFontName; // Default "Montserrat"
+}> = ({
+  topLine = "MASTER",
+  middleLine = "THE ART OF",
+  bottomWord = "STORYTELLING",
+  subjectImage,
+  backgroundImage,
+  accentColor = "#f7c90e",
+  stageGlowColor = "rgba(92, 18, 24, 0.44)",
+  subjectScale = 1,
+  font = "Montserrat",
+}) => {
+  const fontFamily = loadVideoFont(font);
+  const safeScale = Math.max(0.78, Math.min(1.2, subjectScale));
+  const subjH = Math.round(672 * safeScale);
+
+  const topClean = (topLine || "MASTER").trim().toUpperCase();
+  const midClean = (middleLine || "").trim().toUpperCase();
+  const botClean = (bottomWord || "STORYTELLING").trim().toUpperCase();
+
+  // Calibrated TED/Keynote 3-tier typographic lockup: Giant Top + Medium Bridge + Bold Wide Gold Bottom
+  const topSize = fitSingleLineFontSize(topClean, fontFamily, 680, 84, 156, 900);
+  const midSize = midClean
+    ? fitSingleLineFontSize(midClean, fontFamily, 590, 44, Math.min(80, Math.round(topSize * 0.56)), 900)
+    : 0;
+  const botSize = fitSingleLineFontSize(botClean, fontFamily, 685, 54, 98, 900);
+
+  return (
+    <AbsoluteFill style={{ background: "#050506", overflow: "hidden", fontFamily }}>
+      {/* Optional Heavily Darkened Stage / Auditorium Texture */}
+      {backgroundImage && (
+        <AbsoluteFill data-layout-role="background" style={{ zIndex: 1 }}>
+          <Img
+            src={backgroundImage}
+            style={{
+              width: "100%",
+              height: "100%",
+              objectFit: "cover",
+              objectPosition: "center center",
+              filter: "brightness(0.20) contrast(1.25) saturate(0.45) blur(3px)",
+            }}
+          />
+        </AbsoluteFill>
+      )}
+
+      {/* Signature Subtle Far-Left Warm Stage Curtain Light Flare + Deep Theater Vignette */}
+      <AbsoluteFill
+        data-layout-ignore="true"
+        style={{
+          zIndex: 2,
+          pointerEvents: "none",
+          background: `linear-gradient(90deg, ${stageGlowColor} 0%, rgba(44,10,14,0.18) 12%, transparent 26%), radial-gradient(ellipse 46% 64% at 79% 46%, rgba(255,232,204,0.06) 0%, transparent 70%)`,
+        }}
+      />
+
+      {/* Monumental 3-Tier Centered-Column Typographic Lockup on Left 58% */}
+      <div
+        style={{
+          position: "absolute",
+          left: 42,
+          top: "46%",
+          transform: "translateY(-50%)",
+          width: 690,
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "center",
+          justifyContent: "center",
+          zIndex: 4,
+        }}
+      >
+        {/* Tier 1: MASSIVE Bold White Word */}
+        <span
+          style={{
+            fontFamily,
+            fontSize: topSize,
+            fontWeight: 900,
+            color: "#ffffff",
+            textTransform: "uppercase",
+            letterSpacing: "-0.03em",
+            lineHeight: 0.9,
+            whiteSpace: "nowrap",
+            textShadow: "0 8px 28px rgba(0,0,0,0.85)",
+          }}
+        >
+          {topClean}
+        </span>
+
+        {/* Tier 2: Medium White Bridge Line */}
+        {midClean && (
+          <span
+            style={{
+              fontFamily,
+              fontSize: midSize,
+              fontWeight: 900,
+              color: "#ffffff",
+              textTransform: "uppercase",
+              letterSpacing: "-0.02em",
+              lineHeight: 0.96,
+              marginTop: 10,
+              whiteSpace: "nowrap",
+              textShadow: "0 6px 22px rgba(0,0,0,0.85)",
+            }}
+          >
+            {midClean}
+          </span>
+        )}
+
+        {/* Tier 3: Bold Wide Vivid Gold Keynote Topic */}
+        <span
+          style={{
+            fontFamily,
+            fontSize: botSize,
+            fontWeight: 900,
+            color: accentColor,
+            textTransform: "uppercase",
+            letterSpacing: "-0.025em",
+            lineHeight: 0.96,
+            marginTop: 6,
+            whiteSpace: "nowrap",
+            textShadow: "0 8px 26px rgba(0,0,0,0.88)",
+          }}
+        >
+          {botClean}
+        </span>
+      </div>
+
+      {/* Right-Side Stage-Lit Speaker Portrait (zIndex: 6, cleanly spaced clear of the last letter!) */}
+      {subjectImage && (
+        <div
+          data-layout-role="subject"
+          style={{
+            position: "absolute",
+            left: 1028 - 360,
+            bottom: -12,
+            width: 720,
+            height: subjH,
+            display: "flex",
+            justifyContent: "center",
+            alignItems: "flex-end",
+            zIndex: 6,
+            pointerEvents: "none",
+          }}
+        >
+          <Img
+            src={subjectImage}
+            style={{
+              height: "100%",
+              width: "auto",
+              maxWidth: "none",
+              objectFit: "contain",
+              objectPosition: "bottom center",
+              filter:
+                "contrast(1.06) saturate(1.04) drop-shadow(-14px 10px 30px rgba(0,0,0,0.88))",
+            }}
+          />
+        </div>
+      )}
+
+      <FilmGrainOverlay opacity={0.035} />
+    </AbsoluteFill>
+  );
+};

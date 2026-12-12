@@ -2401,6 +2401,7 @@ export {
   EditorialSplitQuestion,
   PodcastGuestTruth,
   CreatorWhiteProps,
+  KeynoteStageGold,
   type WhiteboardCluster,
 } from "./ViralThumbnailTemplates";
 

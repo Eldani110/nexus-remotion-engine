@@ -53,7 +53,8 @@ export type DesignTemplateId =
   | "ensemble_ceo_lineup"
   | "editorial_split_question"
   | "podcast_guest_truth"
-  | "creator_white_props";
+  | "creator_white_props"
+  | "keynote_stage_gold";
 
 export interface DesignAssetInput {
   url?: string;
@@ -361,6 +362,13 @@ export const DESIGN_TEMPLATES_CATALOG = [
     bestFor: "Tutoriales, productividad, aprendizaje, herramientas IA, hábitos o sistemas de estudio: fondo blanco puro de alto contraste + línea negra en minúsculas + palabra gigante roja/color detrás de la cabeza del creador centrado + hasta 4 objetos/iconos flotantes en las esquinas señalados con finas flechas curvas",
     requiredFields: ["topLine", "mainWord", "subject"],
     optionalFields: ["propImages", "productImage", "propImage", "logo", "archivePhoto", "accentColor", "arrowColor", "subjectScale"],
+  },
+  {
+    id: "keynote_stage_gold",
+    label: "Conferencia TED / Escenario Negro + 3 Niveles Blanco y Dorado (Estilo 'MASTER / THE ART OF / STORYTELLING')",
+    bestFor: "Charlas magistrales, conferencias, oratoria, storytelling, negocios, comunicación o liderazgo minimalista: escenario negro puro con sutil luz cálida a la izquierda + bloque tipográfico centrado en 3 niveles (palabra gigante blanca + puente blanco medio + tema en amarillo dorado vibrante) + ponente iluminado en escenario a la derecha",
+    requiredFields: ["topLine", "highlightPill", "subject"],
+    optionalFields: ["mainStat", "background", "accentColor", "subjectScale"],
   },
 ] as const;
 
@@ -1261,6 +1269,28 @@ function buildArchetypeJsx(params: {
     };
   }
 
+  if (template === "keynote_stage_gold") {
+    const tLine = (recipe.topLine || "DOMINA").trim();
+    const mLine = (recipe.mainStat || recipe.prefixText || "").trim();
+    const bWord = (recipe.highlightPill || recipe.mainWord || recipe.headline || "EL STORYTELLING").trim();
+    const goldColor =
+      recipe.accentColor && recipe.accentColor !== "auto"
+        ? effectiveAccent
+        : "#f7c90e";
+    return {
+      imports: ["KeynoteStageGold"],
+      jsx: `<KeynoteStageGold
+        topLine=${escapeJsStr(tLine)}
+        ${mLine ? `middleLine=${escapeJsStr(mLine)}` : ""}
+        bottomWord=${escapeJsStr(bWord)}
+        subjectImage=${escapeJsStr(resolvedSubject || resolvedRight || resolvedLeft || "")}
+        ${resolvedBg ? `backgroundImage=${escapeJsStr(resolvedBg)}` : ""}
+        accentColor=${escapeJsStr(goldColor)}
+        subjectScale={${singleSubjectScale}}${fontProp}
+      />`,
+    };
+  }
+
   if (template === "podcast_hero_quote") {
     const tint =
       recipe.tintColor !== undefined
@@ -1486,6 +1516,7 @@ export async function composeDesign(params: {
     editorial_split_question: "dark_drama",
     podcast_guest_truth: "dark_drama",
     creator_white_props: "minimal_clean",
+    keynote_stage_gold: "dark_drama",
   };
 
   const buildingObj = normalizeAssetObj(recipe.buildingImage);
@@ -1507,6 +1538,7 @@ export async function composeDesign(params: {
       "founder_tragedy_stone",
       "brand_liquid_emblem",
       "creator_white_props",
+      "keynote_stage_gold",
     ].includes(template);
 
   const resolvedBg = await resolveBackgroundOrAiBank(
