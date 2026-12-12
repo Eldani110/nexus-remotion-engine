@@ -2406,6 +2406,7 @@ export {
   CreatorArcWorkflow,
   IconSwarmBanner,
   BrandCrownGrowth,
+  LuxuryProductSplit,
   type WhiteboardCluster,
 } from "./ViralThumbnailTemplates";
 

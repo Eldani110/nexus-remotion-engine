@@ -58,7 +58,8 @@ export type DesignTemplateId =
   | "speaker_yellow_box"
   | "creator_arc_workflow"
   | "icon_swarm_banner"
-  | "brand_crown_growth";
+  | "brand_crown_growth"
+  | "luxury_product_split";
 
 export interface DesignAssetInput {
   url?: string;
@@ -401,6 +402,13 @@ export const DESIGN_TEMPLATES_CATALOG = [
     bestFor: "Historias de éxito, crecimiento viral, startups, apps y casos de negocio SIN rostro obligatorio: foto real oscura del producto/usuario en uso + flecha verde zig-zag alcista cruzando por detrás del logo gigante centrado con halo dorado + corona dorada inclinada + titular limpio en 1 línea abajo con barra vertical de acento",
     requiredFields: ["headline", "logo", "background"],
     optionalFields: ["accentColor", "highlightColor", "subjectScale"],
+  },
+  {
+    id: "luxury_product_split",
+    label: "Lujo Minimalista Blanco + Logo + Pregunta + Producto Macro Derecha (Estilo 'ROLEX · ¿POR QUÉ TRIUNFARON?')",
+    bestFor: "Historias de marcas de lujo, productos icónicos, diseño industrial, relojería, moda, autos o tecnología SIN rostro humano: fondo blanco-hielo limpio de estudio + logo oficial y nombre arriba izquierda + pregunta en 2 líneas negras abajo izquierda + producto icónico gigante recortado a la derecha",
+    requiredFields: ["headline", "productImage"],
+    optionalFields: ["logo", "brandName", "topLine", "bottomHook", "accentColor", "tintColor", "subjectScale"],
   },
 ] as const;
 
@@ -1404,6 +1412,30 @@ function buildArchetypeJsx(params: {
     };
   }
 
+  if (template === "luxury_product_split") {
+    const brandColor =
+      recipe.accentColor && recipe.accentColor !== "auto" && recipe.accentColor.toLowerCase() !== "#facc15"
+        ? effectiveAccent
+        : "#0d6b38";
+    const sweepColor = recipe.tintColor && recipe.tintColor.startsWith("#") ? recipe.tintColor : "#f2fafb";
+    const prodUrl = resolvedProduct || resolvedProp || resolvedSubject || resolvedRightBg || resolvedBg || "";
+    const bLine = (recipe.bottomHook || recipe.mainStat || "").trim();
+    return {
+      imports: ["LuxuryProductSplit"],
+      jsx: `<LuxuryProductSplit
+        headline=${escapeJsStr(recipe.headline || "¿POR QUÉ TRIUNFARON?")}
+        ${recipe.topLine ? `topLine=${escapeJsStr(recipe.topLine)}` : ""}
+        ${bLine ? `bottomLine=${escapeJsStr(bLine)}` : ""}
+        ${recipe.brandName ? `brandName=${escapeJsStr(recipe.brandName)}` : ""}
+        ${resolvedLogo ? `logoImage=${escapeJsStr(resolvedLogo)}` : ""}
+        productImage=${escapeJsStr(prodUrl)}
+        accentColor=${escapeJsStr(brandColor)}
+        bgColor=${escapeJsStr(sweepColor)}
+        productScale={${singleSubjectScale}}${fontProp}
+      />`,
+    };
+  }
+
   if (template === "podcast_hero_quote") {
     const tint =
       recipe.tintColor !== undefined
@@ -1634,6 +1666,7 @@ export async function composeDesign(params: {
     creator_arc_workflow: "tech_cyber",
     icon_swarm_banner: "studio_spotlight",
     brand_crown_growth: "editorial_office",
+    luxury_product_split: "minimal_clean",
   };
 
   const buildingObj = normalizeAssetObj(recipe.buildingImage);
@@ -1657,6 +1690,7 @@ export async function composeDesign(params: {
       "creator_white_props",
       "keynote_stage_gold",
       "creator_arc_workflow",
+      "luxury_product_split",
     ].includes(template);
 
   const resolvedBg = await resolveBackgroundOrAiBank(
