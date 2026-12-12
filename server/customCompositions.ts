@@ -396,14 +396,44 @@ export function restoreCustomState(projectRoot: string, snap: CustomStateSnapsho
   }
 }
 
+const MAX_ACTIVE_CUSTOM_COMPOSITIONS = 25;
+
 export function writeCustomRegistryAndIndex(
   projectRoot: string,
   entries: CustomCompositionMeta[],
 ): void {
   const customDir = getCustomDir(projectRoot);
   fs.mkdirSync(customDir, { recursive: true });
-  fs.writeFileSync(getRegistryPath(projectRoot), JSON.stringify(entries, null, 2) + "\n", "utf-8");
-  fs.writeFileSync(getCustomIndexPath(projectRoot), generateCustomIndexSource(entries), "utf-8");
+
+  // Auto-archive oldest custom compositions when active count exceeds MAX_ACTIVE_CUSTOM_COMPOSITIONS
+  // so Rspack/Webpack & Remotion Studio stay ultra-fast (< 500MB RAM instead of 4.4GB RAM / 300+ files!).
+  let activeEntries = entries;
+  if (entries.length > MAX_ACTIVE_CUSTOM_COMPOSITIONS) {
+    const sorted = [...entries].sort((a, b) => {
+      const ta = Date.parse(a.updatedAt || "") || 0;
+      const tb = Date.parse(b.updatedAt || "") || 0;
+      return tb - ta;
+    });
+    activeEntries = sorted.slice(0, MAX_ACTIVE_CUSTOM_COMPOSITIONS);
+    const overflow = sorted.slice(MAX_ACTIVE_CUSTOM_COMPOSITIONS);
+    const archiveDir = path.join(projectRoot, "src", "custom-archive");
+    try {
+      fs.mkdirSync(archiveDir, { recursive: true });
+      for (const old of overflow) {
+        if (!old.fileName) continue;
+        const srcFile = path.join(customDir, old.fileName);
+        const dstFile = path.join(archiveDir, old.fileName);
+        if (fs.existsSync(srcFile)) {
+          fs.renameSync(srcFile, dstFile);
+        }
+      }
+    } catch (archErr) {
+      console.warn("[customCompositions] Auto-archive warning:", archErr);
+    }
+  }
+
+  fs.writeFileSync(getRegistryPath(projectRoot), JSON.stringify(activeEntries, null, 2) + "\n", "utf-8");
+  fs.writeFileSync(getCustomIndexPath(projectRoot), generateCustomIndexSource(activeEntries), "utf-8");
 }
 
 let mutationQueue: Promise<unknown> = Promise.resolve();

@@ -24,3 +24,4 @@ src/custom/*
 skills-lock.json
 start-remotion-api.cmd
 start-remotion-studio.cmd
+src/custom-archive/
