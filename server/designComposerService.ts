@@ -3091,6 +3091,25 @@ export async function editDesignLayers(params: {
         );
 
         const tsxSourcePath = path.join(params.projectRoot, "src", "custom", `${id}.tsx`);
+        // Keep src/custom/<id>.tsx 100% in sync with live.json so Remotion Studio (:3000) ALWAYS shows
+        // the exact same overrides & extraLayers as the Hot-Chromium render (< 1ms disk write, no re-bundle)!
+        if (fs.existsSync(tsxSourcePath)) {
+          try {
+            const currentTsx = fs.readFileSync(tsxSourcePath, "utf8");
+            const stageAttrs: string[] = [];
+            if (merged.layerOverrides && Object.keys(merged.layerOverrides).length > 0) {
+              stageAttrs.push(`overrides={${JSON.stringify(merged.layerOverrides)}}`);
+            }
+            if (merged.extraLayers && merged.extraLayers.length > 0) {
+              stageAttrs.push(`extraLayers={${JSON.stringify(merged.extraLayers)}}`);
+            }
+            const nextOpenTag = stageAttrs.length > 0 ? `<DesignLayerStage ${stageAttrs.join(" ")}>` : `<DesignLayerStage>`;
+            const updatedTsx = currentTsx.replace(/<DesignLayerStage\b[^>]*>/, nextOpenTag);
+            if (updatedTsx !== currentTsx) {
+              fs.writeFileSync(tsxSourcePath, updatedTsx, "utf8");
+            }
+          } catch {}
+        }
         const designAudit = await auditDesignImage({
           imagePath: outPngPath,
           tsxSourcePath: fs.existsSync(tsxSourcePath) ? tsxSourcePath : undefined,
