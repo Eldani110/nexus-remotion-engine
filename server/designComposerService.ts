@@ -1956,7 +1956,11 @@ export async function composeDesign(params: {
         const obj = normalizeAssetObj(rawSrc);
         let finalSrc = raw.src;
         if (obj) {
-          if (raw.removeBg === false) {
+          const isAlreadyEnhancedCutout =
+            typeof obj.url === "string" && /\/media\/cutouts\/[^/?#]*_enhanced_\d+\.png(?:$|[?#])/i.test(obj.url);
+          if (isAlreadyEnhancedCutout) {
+            finalSrc = obj.url;
+          } else if (raw.removeBg === false) {
             finalSrc = await importRawImageIfBase64({ asset: obj, label: `${id}_fc_subj_${i + 1}`, mediaDir, baseUrl });
           } else {
             const enhanced = await enhanceSubjectPhoto({
