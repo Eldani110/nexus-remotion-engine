@@ -5349,3 +5349,203 @@ export const PodcastGuestTruth: React.FC<{
     </AbsoluteFill>
   );
 };
+
+// ============================================================================
+// 27. CREATOR WHITE PROPS — Ref #27 ("el arte de ser / autodidacta" · Pure White Studio Canvas + 2-Tier Monumental Black/Red Typography Behind Creator's Head + Centered Creator + Up to 4 Floating Cutout Props with Delicate Curved Arrows)
+// ============================================================================
+
+export const CreatorWhiteProps: React.FC<{
+  topLine: string; // e.g. "el arte de ser" (clean lowercase/sentence-case bold ink black)
+  mainWord: string; // e.g. "autodidacta" (MASSIVE edge-to-edge crimson/brand-colored word behind creator's head!)
+  subjectImage: string; // Centered creator portrait overlapping the bottom ~20% of mainWord
+  propTopLeft?: string; // Optional floating cutout/app/object in upper-left quadrant
+  propBottomLeft?: string; // Optional floating cutout/app/object in lower-left quadrant
+  propTopRight?: string; // Optional floating cutout/app/object in upper-right quadrant
+  propBottomRight?: string; // Optional floating cutout/app/object in lower-right quadrant
+  accentColor?: string; // Huge mainWord + delicate arrows ink (default vivid crimson red "#df1212")
+  arrowColor?: string; // Optional override for delicate curved arrows (defaults to accentColor)
+  subjectScale?: number; // Default 1 (0.78..1.20)
+  font?: VideoFontName; // Default "Montserrat"
+}> = ({
+  topLine = "el arte de ser",
+  mainWord = "autodidacta",
+  subjectImage,
+  propTopLeft,
+  propBottomLeft,
+  propTopRight,
+  propBottomRight,
+  accentColor = "#df1212",
+  arrowColor,
+  subjectScale = 1,
+  font = "Montserrat",
+}) => {
+  const fontFamily = loadVideoFont(font);
+  const safeScale = Math.max(0.78, Math.min(1.2, subjectScale));
+  const subjH = Math.round(528 * safeScale);
+  const effectiveArrowColor = arrowColor || accentColor;
+
+  const topClean = (topLine || "el arte de ser").trim();
+  const mainClean = (mainWord || "autodidacta").trim();
+
+  const topSize = fitSingleLineFontSize(topClean, fontFamily, 780, 48, 72, 800);
+  const mainSize = fitSingleLineFontSize(mainClean, fontFamily, 1100, 96, 174, 900);
+
+  const renderProp = (src: string | undefined, opts: { left: number; top: number; w: number; h: number }) => {
+    if (!src) return null;
+    return (
+      <div
+        style={{
+          position: "absolute",
+          left: opts.left,
+          top: opts.top,
+          width: opts.w,
+          height: opts.h,
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          zIndex: 4,
+          pointerEvents: "none",
+        }}
+      >
+        <Img
+          src={src}
+          style={{
+            maxWidth: "100%",
+            maxHeight: "100%",
+            width: "auto",
+            height: "auto",
+            objectFit: "contain",
+            filter: "drop-shadow(0 12px 22px rgba(10,14,22,0.18))",
+          }}
+        />
+      </div>
+    );
+  };
+
+  return (
+    <AbsoluteFill style={{ background: "#ffffff", overflow: "hidden", fontFamily }}>
+      {/* Monumental 2-Tier Top Headline (zIndex: 2 so the centered creator's crown overlaps its lower edge for 3D magazine depth!) */}
+      <div
+        style={{
+          position: "absolute",
+          left: 0,
+          right: 0,
+          top: 20,
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "center",
+          zIndex: 2,
+          pointerEvents: "none",
+        }}
+      >
+        <span
+          style={{
+            fontFamily,
+            fontSize: topSize,
+            fontWeight: 800,
+            color: "#0b0b0c",
+            letterSpacing: "-0.035em",
+            lineHeight: 1.0,
+            whiteSpace: "nowrap",
+          }}
+        >
+          {topClean}
+        </span>
+        <span
+          style={{
+            fontFamily,
+            fontSize: mainSize,
+            fontWeight: 900,
+            color: accentColor,
+            letterSpacing: "-0.045em",
+            lineHeight: 0.9,
+            marginTop: 2,
+            whiteSpace: "nowrap",
+          }}
+        >
+          {mainClean}
+        </span>
+      </div>
+
+      {/* Up to 4 Floating Cutout Props / Icons in Symmetric Outer Quadrants */}
+      {renderProp(propTopLeft, { left: 108, top: 288, w: 220, h: 175 })}
+      {renderProp(propBottomLeft, { left: 118, top: 492, w: 200, h: 172 })}
+      {renderProp(propTopRight, { left: 952, top: 288, w: 215, h: 175 })}
+      {renderProp(propBottomRight, { left: 938, top: 492, w: 205, h: 168 })}
+
+      {/* Delicate Hand-Drawn Curved Arrows Radiating Outward from Creator to Active Props */}
+      <svg
+        data-layout-ignore="true"
+        width="1280"
+        height="720"
+        viewBox="0 0 1280 720"
+        style={{
+          position: "absolute",
+          inset: 0,
+          zIndex: 4,
+          pointerEvents: "none",
+        }}
+      >
+        {/* Top-Left Curved Arrow */}
+        {propTopLeft && (
+          <g fill="none" stroke={effectiveArrowColor} strokeWidth="4.5" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M 438 408 Q 406 364 352 352" />
+            <path d="M 374 342 L 350 352 L 368 369" />
+          </g>
+        )}
+        {/* Bottom-Left Curved Arrow */}
+        {propBottomLeft && (
+          <g fill="none" stroke={effectiveArrowColor} strokeWidth="4.5" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M 382 504 Q 338 508 296 538" />
+            <path d="M 304 516 L 294 539 L 318 538" />
+          </g>
+        )}
+        {/* Top-Right Curved Arrow */}
+        {propTopRight && (
+          <g fill="none" stroke={effectiveArrowColor} strokeWidth="4.5" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M 826 406 Q 858 362 914 352" />
+            <path d="M 892 341 L 916 352 L 898 369" />
+          </g>
+        )}
+        {/* Bottom-Right Curved Arrow */}
+        {propBottomRight && (
+          <g fill="none" stroke={effectiveArrowColor} strokeWidth="4.5" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M 874 504 Q 914 508 948 538" />
+            <path d="M 942 516 L 950 539 L 926 537" />
+          </g>
+        )}
+      </svg>
+
+      {/* Centered Creator Portrait (zIndex: 5 so head subtly overlaps the lower edge of the huge red word!) */}
+      {subjectImage && (
+        <div
+          data-layout-role="subject"
+          style={{
+            position: "absolute",
+            left: 640 - 360,
+            bottom: -10,
+            width: 720,
+            height: subjH,
+            display: "flex",
+            justifyContent: "center",
+            alignItems: "flex-end",
+            zIndex: 5,
+            pointerEvents: "none",
+          }}
+        >
+          <Img
+            src={subjectImage}
+            style={{
+              height: "100%",
+              width: "auto",
+              maxWidth: "none",
+              objectFit: "contain",
+              objectPosition: "bottom center",
+              filter: "contrast(1.04) saturate(1.04) drop-shadow(0 10px 24px rgba(10,14,22,0.16))",
+            }}
+          />
+        </div>
+      )}
+    </AbsoluteFill>
+  );
+};

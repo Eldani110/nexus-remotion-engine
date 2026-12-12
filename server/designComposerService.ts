@@ -52,7 +52,8 @@ export type DesignTemplateId =
   | "editorial_duotone_live"
   | "ensemble_ceo_lineup"
   | "editorial_split_question"
-  | "podcast_guest_truth";
+  | "podcast_guest_truth"
+  | "creator_white_props";
 
 export interface DesignAssetInput {
   url?: string;
@@ -123,6 +124,7 @@ export interface ComposeDesignRecipe {
   logo?: AssetInputOrString;
   productImage?: AssetInputOrString;
   propImage?: AssetInputOrString;
+  propImages?: AssetInputOrString[];
   photos?: Array<{ src: string; caption?: string }>;
   // Visual style knobs (semantic, zero pixel math)
   accentColor?: string; // hex or "auto"
@@ -352,6 +354,13 @@ export const DESIGN_TEMPLATES_CATALOG = [
     bestFor: "Entrevistas profundas o podcasts de 1 invitado experto en economía, política, negocios, salud o sociedad: fondo azul noche con imagen simbólica a la izquierda + titular masivo en 3 niveles (línea blanca + línea gigante 1.5x + banda rectangular azul/color sólida) + nombre del invitado subrayado debajo + primer plano del invitado a la derecha",
     requiredFields: ["topLine", "mainStat", "highlightPill", "background", "subject"],
     optionalFields: ["subtitle", "footerBrand", "logo", "invertLogoToWhite", "accentColor", "highlightColor", "subjectScale"],
+  },
+  {
+    id: "creator_white_props",
+    label: "Fondo Blanco Limpio + Palabra Gigante Detrás + 4 Objetos con Flechas (Estilo 'el arte de ser autodidacta')",
+    bestFor: "Tutoriales, productividad, aprendizaje, herramientas IA, hábitos o sistemas de estudio: fondo blanco puro de alto contraste + línea negra en minúsculas + palabra gigante roja/color detrás de la cabeza del creador centrado + hasta 4 objetos/iconos flotantes en las esquinas señalados con finas flechas curvas",
+    requiredFields: ["topLine", "mainWord", "subject"],
+    optionalFields: ["propImages", "productImage", "propImage", "logo", "archivePhoto", "accentColor", "arrowColor", "subjectScale"],
   },
 ] as const;
 
@@ -670,6 +679,7 @@ function buildArchetypeJsx(params: {
   resolvedLogo?: string;
   resolvedProduct?: string;
   resolvedProp?: string;
+  resolvedProps?: string[];
   resolvedArchivePhoto?: string;
   accentColor: string;
   highlightColor: string;
@@ -691,6 +701,7 @@ function buildArchetypeJsx(params: {
     resolvedLogo,
     resolvedProduct,
     resolvedProp,
+    resolvedProps,
     resolvedArchivePhoto,
     accentColor,
     highlightColor,
@@ -1224,6 +1235,32 @@ function buildArchetypeJsx(params: {
     };
   }
 
+  if (template === "creator_white_props") {
+    const fallbackProps = [resolvedProduct, resolvedProp, resolvedLogo, resolvedArchivePhoto].filter(
+      (u): u is string => Boolean(u),
+    );
+    const propsList = resolvedProps && resolvedProps.length > 0 ? resolvedProps : fallbackProps;
+    const redOrBrand =
+      recipe.accentColor && recipe.accentColor !== "auto" && recipe.accentColor.toLowerCase() !== "#facc15"
+        ? effectiveAccent
+        : "#df1212";
+    return {
+      imports: ["CreatorWhiteProps"],
+      jsx: `<CreatorWhiteProps
+        topLine=${escapeJsStr(recipe.topLine || recipe.prefixText || "el arte de ser")}
+        mainWord=${escapeJsStr(recipe.mainWord || recipe.mainStat || recipe.headline || "autodidacta")}
+        subjectImage=${escapeJsStr(resolvedSubject || resolvedLeft || resolvedRight || "")}
+        ${propsList[0] ? `propTopLeft=${escapeJsStr(propsList[0])}` : ""}
+        ${propsList[1] ? `propBottomLeft=${escapeJsStr(propsList[1])}` : ""}
+        ${propsList[2] ? `propTopRight=${escapeJsStr(propsList[2])}` : ""}
+        ${propsList[3] ? `propBottomRight=${escapeJsStr(propsList[3])}` : ""}
+        accentColor=${escapeJsStr(redOrBrand)}
+        ${recipe.arrowColor ? `arrowColor=${escapeJsStr(recipe.arrowColor)}` : ""}
+        subjectScale={${singleSubjectScale}}${fontProp}
+      />`,
+    };
+  }
+
   if (template === "podcast_hero_quote") {
     const tint =
       recipe.tintColor !== undefined
@@ -1448,6 +1485,7 @@ export async function composeDesign(params: {
     ensemble_ceo_lineup: "dark_drama",
     editorial_split_question: "dark_drama",
     podcast_guest_truth: "dark_drama",
+    creator_white_props: "minimal_clean",
   };
 
   const buildingObj = normalizeAssetObj(recipe.buildingImage);
@@ -1468,6 +1506,7 @@ export async function composeDesign(params: {
       "mentor_keynote_waves",
       "founder_tragedy_stone",
       "brand_liquid_emblem",
+      "creator_white_props",
     ].includes(template);
 
   const resolvedBg = await resolveBackgroundOrAiBank(
@@ -1496,6 +1535,17 @@ export async function composeDesign(params: {
   const resolvedArchivePhoto = archivePhotoObj
     ? await importRawImageIfBase64({ asset: archivePhotoObj, label: `${id}_archive`, mediaDir, baseUrl })
     : undefined;
+  const resolvedProps: string[] = Array.isArray(recipe.propImages)
+    ? (
+        await Promise.all(
+          recipe.propImages.slice(0, 4).map(async (item, idx) => {
+            const obj = normalizeAssetObj(item);
+            if (!obj) return undefined;
+            return importRawImageIfBase64({ asset: obj, label: `${id}_prop_${idx + 1}`, mediaDir, baseUrl });
+          }),
+        )
+      ).filter((u): u is string => Boolean(u))
+    : [];
 
   // 2. Resolve & clean official brand logo
   const resolvedLogo = await prepareLogoAsset({
@@ -1617,6 +1667,7 @@ export async function composeDesign(params: {
     resolvedLogo,
     resolvedProduct,
     resolvedProp,
+    resolvedProps,
     resolvedArchivePhoto,
     accentColor,
     highlightColor,
@@ -1661,6 +1712,7 @@ export async function composeDesign(params: {
       resolvedLogo,
       resolvedProduct,
       resolvedProp,
+      resolvedProps,
       resolvedArchivePhoto,
       accentColor,
       highlightColor,
@@ -1682,6 +1734,7 @@ export async function composeDesign(params: {
       resolvedLogo,
       resolvedProduct,
       resolvedProp,
+      resolvedProps,
       resolvedArchivePhoto,
       accentColor,
       highlightColor,

@@ -2400,6 +2400,7 @@ export {
   EnsembleCeoLineup,
   EditorialSplitQuestion,
   PodcastGuestTruth,
+  CreatorWhiteProps,
   type WhiteboardCluster,
 } from "./ViralThumbnailTemplates";
 
