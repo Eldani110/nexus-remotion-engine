@@ -1906,7 +1906,21 @@ export async function composeDesign(params: {
     const pass1: FreeCanvasLayer[] = [];
     for (let i = 0; i < rawLayers.length; i++) {
       const raw = rawLayers[i] as any;
-      if (!raw || typeof raw !== "object" || !raw.type) continue;
+      if (!raw || typeof raw !== "object") continue;
+      // Auto-infer missing 'type' so text/headline/shape/image layers NEVER vanish silently in free_canvas flyers!
+      if (!raw.type) {
+        if (typeof raw.text === "string" && raw.text.trim()) {
+          raw.type = raw.highlightWord || Number(raw.fontSize) >= 56 ? "headline" : "text";
+        } else if (raw.base64 || raw.src || raw.url) {
+          raw.type = "image";
+        } else if (raw.gradient) {
+          raw.type = "scrim";
+        } else if (raw.fill || raw.radius || raw.border) {
+          raw.type = "shape";
+        } else {
+          continue;
+        }
+      }
       const layerId = String(raw.id || `${raw.type}_${i + 1}`).trim();
       if (raw.type === "background") {
         const rawSrc = raw.base64 || raw.src || raw.url;
@@ -1972,7 +1986,7 @@ export async function composeDesign(params: {
         const obj = normalizeAssetObj(rawSrc);
         let finalSrc = raw.src;
         if (obj) {
-          const wantsBgStrip = raw.type === "logo" ? raw.removeBg !== false : raw.removeBg === true;
+          const wantsBgStrip = raw.type === "logo" || raw.type === "product" ? raw.removeBg !== false : raw.removeBg === true;
           finalSrc = wantsBgStrip
             ? await prepareLogoAsset({ asset: obj, mediaDir, cutoutsDir, baseUrl })
             : await importRawImageIfBase64({ asset: obj, label: `${id}_fc_img_${i + 1}`, mediaDir, baseUrl });

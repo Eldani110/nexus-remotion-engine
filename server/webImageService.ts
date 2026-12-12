@@ -788,25 +788,16 @@ export async function downloadAndCacheWebImage(params: {
     if (isJpeg || isPng) {
       fs.renameSync(tempPath, finalPath);
     } else {
-      // Normalize webp/avif/gif/exotic formats into crisp Remotion-ready JPG via ffmpeg
-      finalFileName = `web_${stem}_${urlHash}.jpg`;
+      // Preserve alpha transparency when converting WebP/GIF or PNG-named URLs (prevents destroying transparent product PNGs!)
+      const wantsAlphaPng = isWebp || isGif || /\.png(?:$|[?#])/i.test(remoteUrl);
+      finalFileName = `web_${stem}_${urlHash}${wantsAlphaPng ? ".png" : ".jpg"}`;
       finalPath = path.join(dir, finalFileName);
-      finalMime = "image/jpeg";
+      finalMime = wantsAlphaPng ? "image/png" : "image/jpeg";
       await execFileAsync(
         "ffmpeg",
-        [
-          "-y",
-          "-hide_banner",
-          "-loglevel",
-          "error",
-          "-i",
-          tempPath,
-          "-frames:v",
-          "1",
-          "-q:v",
-          "2",
-          finalPath,
-        ],
+        wantsAlphaPng
+          ? ["-y", "-hide_banner", "-loglevel", "error", "-i", tempPath, "-frames:v", "1", finalPath]
+          : ["-y", "-hide_banner", "-loglevel", "error", "-i", tempPath, "-frames:v", "1", "-q:v", "2", finalPath],
         { timeout: 15_000 },
       );
       try {

@@ -3841,6 +3841,31 @@ apiRouter.post("/stock/select", async (req, res) => {
     const baseUrl = getBaseUrl(req);
     const body = req.body || {};
 
+    // ANTI-BLIND STOCK GATE: forbid downloading stock images/videos blindly by 'query' without inspecting candidates first!
+    if (Array.isArray(body.requests) && body.requests.length > 0) {
+      const blindItems = body.requests.filter(
+        (r: any) => !String(r?.remoteUrl || r?.url || r?.itemId || r?.id || "").trim(),
+      );
+      if (blindItems.length > 0) {
+        res.status(400).json({
+          code: "BLIND_STOCK_SELECTION_FORBIDDEN",
+          error:
+            "⛔ PROHIBIDO DESCARGAR STOCK A CIEGAS POR 'query' (BLIND_STOCK_SELECTION_FORBIDDEN): enviaste peticiones sin 'remoteUrl'/'url' elegida tras revisar opciones. " +
+            "Para productos, objetos, logos o personas usa SIEMPRE 'search_web_images' (limit: 12) → inspecciona la hoja visual → 'download_web_image' con la 'url' exacta. " +
+            "Si necesitas B-roll de stock, llama primero a 'search_stock' para ver candidatos y pasa luego su 'remoteUrl' exacta en 'select_stock'.",
+        });
+        return;
+      }
+    } else if (!String(body.remoteUrl || body.url || body.itemId || body.id || "").trim()) {
+      res.status(400).json({
+        code: "BLIND_STOCK_SELECTION_FORBIDDEN",
+        error:
+          "⛔ PROHIBIDO DESCARGAR STOCK A CIEGAS POR 'query' (BLIND_STOCK_SELECTION_FORBIDDEN): debes pasar la 'remoteUrl' (o 'url' / 'itemId') exacta elegida tras revisar candidatos. " +
+          "Para productos, objetos, logos o personas usa SIEMPRE 'search_web_images' (limit: 12) → 'download_web_image' con la 'url' ganadora.",
+      });
+      return;
+    }
+
     // Batch mode for multi-scene / long-form videos: { requests: [{ label, query, mediaType, orientation, count }] }
     if (Array.isArray(body.requests) && body.requests.length > 0) {
       const capped = body.requests.slice(0, 25);
