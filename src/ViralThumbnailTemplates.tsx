@@ -5887,3 +5887,285 @@ export const SpeakerYellowBox: React.FC<{
     </AbsoluteFill>
   );
 };
+
+// ============================================================================
+// 30. CREATOR ARC WORKFLOW — Ref #30 ("STORYTELLING" · Dark Teal Grid + Cyan Backlight Halo + Centered Creator + 4 Floating 3D-Tilted Glossy White Icon Tiles Connected by Curved Dashed White Arrows + Bottom Vivid Dry-Brush Stroke Headline)
+// ============================================================================
+
+export const CreatorArcWorkflow: React.FC<{
+  headline: string; // e.g. "STORYTELLING" (bold clean white uppercase inside vivid bottom brush stroke)
+  subjectImage: string; // Centered presenter portrait backlit by luminous cyan-teal halo
+  icon1?: string; // Optional Iconify PNG/SVG for Step 1 (lower-left 3D white tile)
+  icon2?: string; // Optional Iconify PNG/SVG for Step 2 (upper-left 3D white tile)
+  icon3?: string; // Optional Iconify PNG/SVG for Step 3 (upper-right 3D white tile)
+  icon4?: string; // Optional Iconify PNG/SVG for Step 4 (lower-right 3D white tile)
+  backgroundImage?: string; // Optional darkened backdrop texture underneath the teal blueprint grid
+  accentColor?: string; // Bottom dry-brush paint stroke & center aura color (default electric cyan-blue "#1394e6")
+  subjectScale?: number; // Default 1 (0.78..1.20)
+  font?: VideoFontName; // Default "Montserrat"
+}> = ({
+  headline = "STORYTELLING",
+  subjectImage,
+  icon1,
+  icon2,
+  icon3,
+  icon4,
+  backgroundImage,
+  accentColor = "#1394e6",
+  subjectScale = 1,
+  font = "Montserrat",
+}) => {
+  const fontFamily = loadVideoFont(font);
+  const safeScale = Math.max(0.78, Math.min(1.2, subjectScale));
+  const subjH = Math.round(688 * safeScale);
+
+  const cleanHead = (headline || "STORYTELLING").trim().toUpperCase();
+  const titleSize = fitSingleLineFontSize(cleanHead, fontFamily, 640, 52, 82, 800);
+
+  // Built-in ultra-clean black fallback glyphs (hook, compass, magic wand, speaker) if any tile image is omitted
+  const renderFallbackGlyph = (idx: number) => {
+    if (idx === 0) {
+      return (
+        <svg width="88" height="88" viewBox="0 0 64 64" fill="none" stroke="#0b0c10" strokeWidth="4.8" strokeLinecap="round" strokeLinejoin="round">
+          <circle cx="38" cy="14" r="6" />
+          <path d="M 38 20 L 38 42 C 38 51, 22 52, 22 41 L 22 33" />
+          <path d="M 16 39 L 22 31 L 28 38" />
+        </svg>
+      );
+    }
+    if (idx === 1) {
+      return (
+        <svg width="88" height="88" viewBox="0 0 64 64" fill="none" stroke="#0b0c10" strokeWidth="4.6" strokeLinecap="round" strokeLinejoin="round">
+          <circle cx="32" cy="32" r="22" />
+          <polygon points="43,21 35,35 21,43 29,29" fill="#0b0c10" />
+          <circle cx="32" cy="32" r="2.8" fill="#ffffff" stroke="none" />
+        </svg>
+      );
+    }
+    if (idx === 2) {
+      return (
+        <svg width="88" height="88" viewBox="0 0 64 64" fill="none" stroke="#0b0c10" strokeWidth="4.5" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M 14 50 L 44 20" strokeWidth="7.5" />
+          <path d="M 38 26 L 44 20" stroke="#ffffff" strokeWidth="3.5" />
+          <path d="M 46 10 L 46 15 M 54 18 L 49 18 M 34 12 L 36 15 M 52 28 L 49 26" strokeWidth="3.2" />
+        </svg>
+      );
+    }
+    return (
+      <svg width="88" height="88" viewBox="0 0 64 64" fill="#0b0c10">
+        <circle cx="23" cy="17" r="6" />
+        <path d="M 14 27 C 14 24, 29 24, 31 28 L 36 33 L 32 37 L 26 32 L 26 52 L 20 52 L 20 39 L 17 39 L 17 52 L 13 52 Z" />
+        <path d="M 35 32 L 51 32 L 49 52 L 37 52 Z" />
+        <path d="M 42 32 L 45 24 L 49 24" fill="none" stroke="#0b0c10" strokeWidth="3" strokeLinecap="round" />
+      </svg>
+    );
+  };
+
+  const renderTile = (opts: {
+    src?: string;
+    fallbackIdx: number;
+    left?: number;
+    right?: number;
+    top: number;
+    rotateY: number;
+    rotateZ: number;
+  }) => (
+    <div
+      style={{
+        position: "absolute",
+        ...(opts.left !== undefined ? { left: opts.left } : {}),
+        ...(opts.right !== undefined ? { right: opts.right } : {}),
+        top: opts.top,
+        width: 168,
+        height: 168,
+        borderRadius: 24,
+        background: "linear-gradient(155deg, #ffffff 0%, #f1f5f9 55%, #cfd8e3 100%)",
+        boxShadow:
+          "0 20px 40px rgba(0,0,0,0.78), inset 0 2px 3px rgba(255,255,255,0.95), inset 0 -4px 8px rgba(15,23,42,0.16)",
+        transform: `perspective(620px) rotateY(${opts.rotateY}deg) rotateZ(${opts.rotateZ}deg)`,
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        zIndex: 4,
+        pointerEvents: "none",
+      }}
+    >
+      {opts.src ? (
+        <Img
+          src={opts.src}
+          style={{
+            width: 96,
+            height: 96,
+            objectFit: "contain",
+          }}
+        />
+      ) : (
+        renderFallbackGlyph(opts.fallbackIdx)
+      )}
+    </div>
+  );
+
+  return (
+    <AbsoluteFill style={{ background: "#03090d", overflow: "hidden", fontFamily }}>
+      {/* Optional Heavily Darkened Backdrop Texture */}
+      {backgroundImage && (
+        <AbsoluteFill data-layout-role="background" style={{ zIndex: 0 }}>
+          <Img
+            src={backgroundImage}
+            style={{
+              width: "100%",
+              height: "100%",
+              objectFit: "cover",
+              filter: "brightness(0.22) contrast(1.2) saturate(0.5) blur(3px)",
+            }}
+          />
+        </AbsoluteFill>
+      )}
+
+      {/* Subtle Dark Teal Blueprint Grid */}
+      <AbsoluteFill
+        data-layout-ignore="true"
+        style={{
+          zIndex: 1,
+          backgroundImage:
+            "linear-gradient(rgba(45, 212, 191, 0.095) 1px, transparent 1px), linear-gradient(90deg, rgba(45, 212, 191, 0.095) 1px, transparent 1px)",
+          backgroundSize: "44px 44px",
+        }}
+      />
+
+      {/* Luminous Cyan-Teal Center Studio Backlight Halo + Deep Corner Vignette */}
+      <AbsoluteFill
+        data-layout-ignore="true"
+        style={{
+          zIndex: 2,
+          pointerEvents: "none",
+          background: [
+            `radial-gradient(ellipse 36% 58% at 50% 50%, ${accentColor}70 0%, rgba(10, 98, 134, 0.34) 44%, transparent 74%)`,
+            "radial-gradient(ellipse 84% 82% at 50% 48%, transparent 48%, rgba(2, 5, 8, 0.86) 100%)",
+          ].join(", "),
+        }}
+      />
+
+      {/* Curved White Dashed Workflow Arc Connecting All 4 Tiles Behind the Creator's Head */}
+      <svg
+        data-layout-ignore="true"
+        width="1280"
+        height="720"
+        viewBox="0 0 1280 720"
+        style={{
+          position: "absolute",
+          inset: 0,
+          zIndex: 3,
+          pointerEvents: "none",
+          filter: "drop-shadow(0 4px 10px rgba(0,0,0,0.65))",
+        }}
+      >
+        <g fill="none" stroke="#e2e8f0" strokeWidth="4.5" strokeLinecap="round" strokeLinejoin="round">
+          {/* Arc 1: Lower-Left Tile -> Upper-Left Tile */}
+          <path d="M 154 276 Q 178 182 256 158" strokeDasharray="15 14" />
+          <path d="M 240 148 L 260 157 L 245 174" />
+
+          {/* Arc 2: Upper-Left Tile -> Behind Head -> Upper-Right Tile */}
+          <path d="M 464 134 Q 640 108 812 134" strokeDasharray="16 14" />
+          <path d="M 796 121 L 816 135 L 795 147" />
+
+          {/* Arc 3: Upper-Right Tile -> Lower-Right Tile */}
+          <path d="M 1018 160 Q 1094 184 1114 268" strokeDasharray="15 14" />
+          <path d="M 1098 254 L 1115 272 L 1126 250" />
+        </g>
+      </svg>
+
+      {/* 4 Floating 3D-Tilted Glossy White Icon Tiles */}
+      {renderTile({ src: icon1, fallbackIdx: 0, left: 58, top: 292, rotateY: 22, rotateZ: -2 })}
+      {renderTile({ src: icon2, fallbackIdx: 1, left: 280, top: 76, rotateY: 14, rotateZ: -1 })}
+      {renderTile({ src: icon3, fallbackIdx: 2, right: 280, top: 76, rotateY: -14, rotateZ: 1 })}
+      {renderTile({ src: icon4, fallbackIdx: 3, right: 58, top: 292, rotateY: -22, rotateZ: 2 })}
+
+      {/* Centered Presenter Portrait Anchored to Bottom */}
+      {subjectImage && (
+        <div
+          data-layout-role="subject"
+          style={{
+            position: "absolute",
+            left: 640 - 380,
+            bottom: -14,
+            width: 760,
+            height: subjH,
+            display: "flex",
+            justifyContent: "center",
+            alignItems: "flex-end",
+            zIndex: 5,
+            pointerEvents: "none",
+          }}
+        >
+          <Img
+            src={subjectImage}
+            style={{
+              height: "100%",
+              width: "auto",
+              maxWidth: "none",
+              objectFit: "contain",
+              objectPosition: "bottom center",
+              filter:
+                "contrast(1.06) saturate(1.04) drop-shadow(0 16px 36px rgba(0,0,0,0.85))",
+            }}
+          />
+        </div>
+      )}
+
+      {/* Bottom Vibrant Organic Dry-Brush Paint Stroke + Bold White Headline */}
+      <div
+        style={{
+          position: "absolute",
+          left: "50%",
+          bottom: 30,
+          transform: "translateX(-50%)",
+          width: 760,
+          height: 126,
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          zIndex: 10,
+        }}
+      >
+        {/* Organic Jagged Bristle Paint Brush SVG */}
+        <svg
+          data-layout-ignore="true"
+          viewBox="0 0 760 126"
+          width="760"
+          height="126"
+          style={{
+            position: "absolute",
+            inset: 0,
+            filter: "drop-shadow(0 10px 24px rgba(0,0,0,0.72))",
+          }}
+        >
+          <path
+            d="M 44 24 L 118 16 L 236 18 L 390 14 L 548 18 L 694 14 L 742 22 L 722 30 L 752 40 L 728 52 L 748 64 L 724 78 L 740 94 L 708 104 L 598 110 L 420 108 L 248 112 L 88 108 L 26 102 L 48 88 L 12 74 L 38 60 L 18 46 L 46 34 Z"
+            fill={accentColor}
+          />
+        </svg>
+
+        <span
+          style={{
+            position: "relative",
+            zIndex: 2,
+            fontFamily,
+            fontSize: titleSize,
+            fontWeight: 800,
+            color: "#ffffff",
+            textTransform: "uppercase",
+            letterSpacing: "0.025em",
+            lineHeight: 1.0,
+            whiteSpace: "nowrap",
+            textShadow: "0 4px 16px rgba(0,0,0,0.42)",
+          }}
+        >
+          {cleanHead}
+        </span>
+      </div>
+
+      <FilmGrainOverlay opacity={0.04} />
+    </AbsoluteFill>
+  );
+};

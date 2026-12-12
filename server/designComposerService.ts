@@ -55,7 +55,8 @@ export type DesignTemplateId =
   | "podcast_guest_truth"
   | "creator_white_props"
   | "keynote_stage_gold"
-  | "speaker_yellow_box";
+  | "speaker_yellow_box"
+  | "creator_arc_workflow";
 
 export interface DesignAssetInput {
   url?: string;
@@ -377,6 +378,13 @@ export const DESIGN_TEMPLATES_CATALOG = [
     bestFor: "Videos rápidos de alto CTR sobre comunicación, ventas, guiones, marketing, ganchos, oratoria o eventos en vivo: auditorio/escenario con bokeh cálido + halo ámbar detrás del ponente a la derecha + titular masivo de 2 palabras a la izquierda (palabra blanca gigante arriba + bloque rectangular amarillo eléctrico sólido con letras negras abajo)",
     requiredFields: ["topLine", "highlightPill", "subject"],
     optionalFields: ["background", "accentColor", "subjectScale"],
+  },
+  {
+    id: "creator_arc_workflow",
+    label: "Flujo en Arco de 4 Fichas 3D Blancas + Pincelada Inferior (Estilo 'STORYTELLING')",
+    bestFor: "Frameworks paso a paso, métodos de 4 pilares, storytelling, sistemas, procesos de negocio o tutoriales estratégicos: cuadrícula oscura azul-petróleo con halo cian + creador centrado + arco de 4 fichas blancas 3D conectadas con flechas punteadas pasando detrás de la cabeza + titular blanco en pincelada azul vibrante abajo",
+    requiredFields: ["headline", "subject"],
+    optionalFields: ["propImages", "background", "accentColor", "subjectScale"],
   },
 ] as const;
 
@@ -1319,6 +1327,31 @@ function buildArchetypeJsx(params: {
     };
   }
 
+  if (template === "creator_arc_workflow") {
+    const fallbackIcons = [resolvedProduct, resolvedProp, resolvedLogo, resolvedArchivePhoto].filter(
+      (u): u is string => Boolean(u),
+    );
+    const icons = resolvedProps && resolvedProps.length > 0 ? resolvedProps : fallbackIcons;
+    const brushColor =
+      recipe.accentColor && recipe.accentColor !== "auto" && recipe.accentColor.toLowerCase() !== "#facc15"
+        ? effectiveAccent
+        : "#1394e6";
+    return {
+      imports: ["CreatorArcWorkflow"],
+      jsx: `<CreatorArcWorkflow
+        headline=${escapeJsStr(recipe.headline || recipe.mainWord || recipe.brandName || "STORYTELLING")}
+        subjectImage=${escapeJsStr(resolvedSubject || resolvedLeft || resolvedRight || "")}
+        ${icons[0] ? `icon1=${escapeJsStr(icons[0])}` : ""}
+        ${icons[1] ? `icon2=${escapeJsStr(icons[1])}` : ""}
+        ${icons[2] ? `icon3=${escapeJsStr(icons[2])}` : ""}
+        ${icons[3] ? `icon4=${escapeJsStr(icons[3])}` : ""}
+        ${resolvedBg ? `backgroundImage=${escapeJsStr(resolvedBg)}` : ""}
+        accentColor=${escapeJsStr(brushColor)}
+        subjectScale={${singleSubjectScale}}${fontProp}
+      />`,
+    };
+  }
+
   if (template === "podcast_hero_quote") {
     const tint =
       recipe.tintColor !== undefined
@@ -1546,6 +1579,7 @@ export async function composeDesign(params: {
     creator_white_props: "minimal_clean",
     keynote_stage_gold: "dark_drama",
     speaker_yellow_box: "studio_spotlight",
+    creator_arc_workflow: "tech_cyber",
   };
 
   const buildingObj = normalizeAssetObj(recipe.buildingImage);
@@ -1568,6 +1602,7 @@ export async function composeDesign(params: {
       "brand_liquid_emblem",
       "creator_white_props",
       "keynote_stage_gold",
+      "creator_arc_workflow",
     ].includes(template);
 
   const resolvedBg = await resolveBackgroundOrAiBank(

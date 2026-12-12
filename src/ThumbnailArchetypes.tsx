@@ -2403,6 +2403,7 @@ export {
   CreatorWhiteProps,
   KeynoteStageGold,
   SpeakerYellowBox,
+  CreatorArcWorkflow,
   type WhiteboardCluster,
 } from "./ViralThumbnailTemplates";
 
