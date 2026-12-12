@@ -2395,6 +2395,7 @@ export {
   FounderTragedyStone,
   DocumentaryEpicCenter,
   DualWorldEmpireHook,
+  BrandLiquidEmblem,
   type WhiteboardCluster,
 } from "./ViralThumbnailTemplates";
 

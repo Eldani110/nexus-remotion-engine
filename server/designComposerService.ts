@@ -47,7 +47,8 @@ export type DesignTemplateId =
   | "narrator_bio_sepia"
   | "founder_tragedy_stone"
   | "documentary_epic_center"
-  | "dual_world_empire_hook";
+  | "dual_world_empire_hook"
+  | "brand_liquid_emblem";
 
 export interface DesignAssetInput {
   url?: string;
@@ -309,6 +310,13 @@ export const DESIGN_TEMPLATES_CATALOG = [
     bestFor: "Documentales virales de fortuna, magnates o 2 negocios/mundos de un mismo personaje: 2 fotos de fondo fusionadas suavemente izquierda/derecha detrás de un protagonista centrado + círculo rojo dibujado a mano opcional + titular gancho centrado de 3 líneas (blanco arriba + amarillo eléctrico abajo)",
     requiredFields: ["topLine", "mainStat", "subject", "background"],
     optionalFields: ["rightBackground", "highlightPill", "accentColor", "subjectScale"],
+  },
+  {
+    id: "brand_liquid_emblem",
+    label: "Emblema de Marca en Pintura Líquida (Estilo 'LA HISTORIA DE SPOTIFY')",
+    bestFor: "Historias de marcas, apps o empresas SIN rostro humano: remolino de pintura acrílica líquida marmolada del color de marca + logo oficial gigante emergiendo entre olas de pintura húmeda + titular blanco limpio de 2 líneas abajo al centro",
+    requiredFields: ["brandName", "logo"],
+    optionalFields: ["prefixText", "accentColor", "background", "subjectScale"],
   },
 ] as const;
 
@@ -1069,6 +1077,20 @@ function buildArchetypeJsx(params: {
     };
   }
 
+  if (template === "brand_liquid_emblem") {
+    return {
+      imports: ["BrandLiquidEmblem"],
+      jsx: `<BrandLiquidEmblem
+        prefixText=${escapeJsStr(recipe.prefixText || recipe.topLine || "LA HISTORIA DE")}
+        brandName=${escapeJsStr(recipe.brandName || recipe.headline || recipe.mainStat || "SPOTIFY")}
+        logoImage=${escapeJsStr(resolvedLogo || "")}
+        accentColor=${escapeJsStr(recipe.accentColor && recipe.accentColor !== "auto" ? effectiveAccent : "#16c64f")}
+        ${resolvedBg ? `backgroundImage=${escapeJsStr(resolvedBg)}` : ""}
+        logoScale={${singleSubjectScale}}${fontProp}
+      />`,
+    };
+  }
+
   if (template === "podcast_hero_quote") {
     const tint =
       recipe.tintColor !== undefined
@@ -1288,6 +1310,7 @@ export async function composeDesign(params: {
     founder_tragedy_stone: "dark_drama",
     documentary_epic_center: "wealth_luxury",
     dual_world_empire_hook: "wealth_luxury",
+    brand_liquid_emblem: "minimal_clean",
   };
 
   const buildingObj = normalizeAssetObj(recipe.buildingImage);
@@ -1307,6 +1330,7 @@ export async function composeDesign(params: {
       "editorial_bw_highlight",
       "mentor_keynote_waves",
       "founder_tragedy_stone",
+      "brand_liquid_emblem",
     ].includes(template);
 
   const resolvedBg = await resolveBackgroundOrAiBank(

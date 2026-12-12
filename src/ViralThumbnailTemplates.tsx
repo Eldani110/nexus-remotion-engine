@@ -4047,3 +4047,261 @@ export const DualWorldEmpireHook: React.FC<{
     </AbsoluteFill>
   );
 };
+
+// ============================================================================
+// 22. BRAND LIQUID EMBLEM — Ref #22 ("LA HISTORIA DE / SPOTIFY" · Marbled Liquid Acrylic Paint Swirl + Giant Centered Emblem Emerging Through Wet Paint + Clean Bottom White Title)
+// ============================================================================
+
+export const BrandLiquidEmblem: React.FC<{
+  prefixText?: string; // Default "LA HISTORIA DE" (sleek white uppercase)
+  brandName: string; // e.g. "SPOTIFY" / "WHATSAPP" (massive bold white uppercase)
+  logoImage: string; // Official brand emblem PNG emerging through the liquid paint!
+  accentColor?: string; // Vibrant brand paint color (default vivid emerald "#16c64f")
+  backgroundImage?: string; // Optional custom liquid texture blended into brand paint
+  logoScale?: number; // 0.75..1.35 (default 1)
+  font?: VideoFontName; // Default "Montserrat"
+}> = ({
+  prefixText = "LA HISTORIA DE",
+  brandName = "SPOTIFY",
+  logoImage,
+  accentColor = "#16c64f",
+  backgroundImage,
+  logoScale = 1,
+  font = "Montserrat",
+}) => {
+  const fontFamily = loadVideoFont(font);
+  const prefixSize = fitSingleLineFontSize(prefixText.toUpperCase(), fontFamily, 820, 40, 62, 700);
+  const brandSize = fitSingleLineFontSize(brandName.toUpperCase(), fontFamily, 1020, 74, 138, 900);
+  const safeLogoScale = Math.max(0.75, Math.min(1.35, logoScale));
+  const emblemBox = Math.round(545 * safeLogoScale);
+
+  // Derive rich luminous & deep emerald/brand liquid acrylic paint tones from accentColor
+  const hex = accentColor.replace("#", "");
+  const r = parseInt(hex.slice(0, 2), 16) || 22;
+  const g = parseInt(hex.slice(2, 4), 16) || 198;
+  const b = parseInt(hex.slice(4, 6), 16) || 79;
+  const clamp = (n: number) => Math.max(0, Math.min(255, Math.round(n)));
+  const deepPaint = `rgb(${clamp(r * 0.24)}, ${clamp(g * 0.24)}, ${clamp(b * 0.24)})`;
+  const darkPaint = `rgb(${clamp(r * 0.52)}, ${clamp(g * 0.52)}, ${clamp(b * 0.52)})`;
+  const midPaint = `rgb(${clamp(r * 0.78)}, ${clamp(g * 0.78)}, ${clamp(b * 0.78)})`;
+  const brightPaint = `rgb(${clamp(r + (255 - r) * 0.26)}, ${clamp(g + (255 - g) * 0.26)}, ${clamp(b + (255 - b) * 0.26)})`;
+  const highlightPaint = `rgb(${clamp(r + (255 - r) * 0.44)}, ${clamp(g + (255 - g) * 0.44)}, ${clamp(b + (255 - b) * 0.44)})`;
+
+  return (
+    <AbsoluteFill
+      style={{
+        background: midPaint,
+        overflow: "hidden",
+        fontFamily,
+      }}
+    >
+      {/* LAYER 1: Silky Glossy Liquid Acrylic Swirl Backdrop (smooth continuous gradients + low-octave fluid warp = ZERO camo edges!) */}
+      <svg
+        data-layout-ignore="true"
+        width="1280"
+        height="720"
+        viewBox="0 0 1280 720"
+        style={{ position: "absolute", inset: 0, zIndex: 1, pointerEvents: "none" }}
+      >
+        <defs>
+          <filter id="liquidAcrylicMarbleBg" x="-20%" y="-20%" width="140%" height="140%">
+            <feTurbulence type="fractalNoise" baseFrequency="0.0042 0.0068" numOctaves="2" seed="14" result="flow" />
+            <feDisplacementMap in="SourceGraphic" in2="flow" scale="250" xChannelSelector="R" yChannelSelector="G" />
+          </filter>
+          <linearGradient id="silkyAcrylicBands" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stopColor={brightPaint} />
+            <stop offset="10%" stopColor={darkPaint} />
+            <stop offset="19%" stopColor={accentColor} />
+            <stop offset="28%" stopColor={highlightPaint} />
+            <stop offset="37%" stopColor={deepPaint} />
+            <stop offset="47%" stopColor={accentColor} />
+            <stop offset="56%" stopColor={brightPaint} />
+            <stop offset="65%" stopColor={darkPaint} />
+            <stop offset="75%" stopColor={accentColor} />
+            <stop offset="84%" stopColor={highlightPaint} />
+            <stop offset="93%" stopColor={deepPaint} />
+            <stop offset="100%" stopColor={midPaint} />
+          </linearGradient>
+        </defs>
+        <g filter="url(#liquidAcrylicMarbleBg)">
+          <rect x="-260" y="-260" width="1800" height="1240" fill="url(#silkyAcrylicBands)" />
+        </g>
+      </svg>
+
+      {backgroundImage && (
+        <AbsoluteFill data-layout-role="background" style={{ zIndex: 2 }}>
+          <Img
+            src={backgroundImage}
+            style={{
+              width: "100%",
+              height: "100%",
+              objectFit: "cover",
+              opacity: 0.28,
+              mixBlendMode: "overlay",
+            }}
+          />
+        </AbsoluteFill>
+      )}
+
+      {/* Subtle recessed dark cavity halo directly behind the giant emblem */}
+      <AbsoluteFill
+        data-layout-ignore="true"
+        style={{
+          zIndex: 3,
+          pointerEvents: "none",
+          background:
+            "radial-gradient(circle 330px at 50% 34%, rgba(0,0,0,0.48) 0%, rgba(0,0,0,0.16) 64%, transparent 100%)",
+        }}
+      />
+
+      {/* Giant Centered Brand Emblem Emerging Dramatically From the Top-Center */}
+      <div
+        style={{
+          position: "absolute",
+          left: "50%",
+          top: -32,
+          transform: "translateX(-50%) rotate(-5deg)",
+          width: emblemBox,
+          height: emblemBox,
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          zIndex: 5,
+          filter: "drop-shadow(0 30px 44px rgba(0,0,0,0.68))",
+        }}
+      >
+        <Img
+          src={logoImage}
+          style={{
+            maxWidth: "100%",
+            maxHeight: "100%",
+            objectFit: "contain",
+            display: "block",
+          }}
+        />
+      </div>
+
+      {/* LAYER 2: 100% OPAQUE Foreground Marbled Paint Waves Overlapping Left & Lower-Right Rim (physically submerges the emblem in wet acrylic paint!) */}
+      <svg
+        data-layout-ignore="true"
+        width="1280"
+        height="720"
+        viewBox="0 0 1280 720"
+        style={{ position: "absolute", inset: 0, zIndex: 7, pointerEvents: "none" }}
+      >
+        <defs>
+          <filter id="liquidAcrylicMarbleFg" x="-20%" y="-20%" width="140%" height="140%">
+            <feTurbulence type="fractalNoise" baseFrequency="0.0046 0.0072" numOctaves="2" seed="29" result="flowFg" />
+            <feDisplacementMap in="SourceGraphic" in2="flowFg" scale="230" xChannelSelector="R" yChannelSelector="G" />
+          </filter>
+          <linearGradient id="silkyAcrylicBandsFg" x1="15%" y1="0%" x2="85%" y2="100%">
+            <stop offset="0%" stopColor={highlightPaint} />
+            <stop offset="14%" stopColor={accentColor} />
+            <stop offset="28%" stopColor={darkPaint} />
+            <stop offset="42%" stopColor={brightPaint} />
+            <stop offset="56%" stopColor={deepPaint} />
+            <stop offset="70%" stopColor={accentColor} />
+            <stop offset="84%" stopColor={brightPaint} />
+            <stop offset="100%" stopColor={darkPaint} />
+          </linearGradient>
+          <filter id="paintCrestDropShadow" x="-15%" y="-15%" width="130%" height="130%">
+            <feDropShadow dx="10" dy="14" stdDeviation="16" floodColor="#000000" floodOpacity="0.54" />
+          </filter>
+          <clipPath id="leftPaintWaveClip">
+            <path d="M -20 -20 L 448 -20 C 480 62, 464 150, 404 226 C 344 302, 332 384, 384 474 C 420 536, 356 648, 286 740 L -20 740 Z" />
+          </clipPath>
+          <clipPath id="rightPaintWaveClip">
+            <path d="M 1300 -20 L 1300 740 L 820 740 C 804 590, 846 472, 916 376 C 986 280, 1018 190, 990 -20 Z" />
+          </clipPath>
+        </defs>
+
+        {/* Left 100% opaque glossy liquid silk wave casting crisp shadow over left edge of logo */}
+        <g filter="url(#paintCrestDropShadow)">
+          <g clipPath="url(#leftPaintWaveClip)">
+            <g filter="url(#liquidAcrylicMarbleFg)">
+              <rect x="-260" y="-260" width="1100" height="1240" fill="url(#silkyAcrylicBandsFg)" />
+            </g>
+            {/* Subtle glossy bright specular crest along the liquid wave lip */}
+            <path
+              d="M 448 -20 C 480 62, 464 150, 404 226 C 344 302, 332 384, 384 474"
+              fill="none"
+              stroke={highlightPaint}
+              strokeWidth="10"
+              opacity="0.6"
+            />
+          </g>
+        </g>
+
+        {/* Right 100% opaque glossy liquid silk wave framing the right side of the emblem */}
+        <g filter="url(#paintCrestDropShadow)">
+          <g clipPath="url(#rightPaintWaveClip)">
+            <g filter="url(#liquidAcrylicMarbleFg)">
+              <rect x="520" y="-260" width="1040" height="1240" fill="url(#silkyAcrylicBandsFg)" />
+            </g>
+          </g>
+        </g>
+      </svg>
+
+      {/* Smooth Lower Tinted Depth Gradient Behind Bottom Title (razor-crisp contrast on bright emerald!) */}
+      <AbsoluteFill
+        data-layout-ignore="true"
+        style={{
+          zIndex: 8,
+          pointerEvents: "none",
+          background: `linear-gradient(to top, ${deepPaint}f0 0%, ${darkPaint}a8 22%, transparent 46%)`,
+        }}
+      />
+
+      {/* Clean Minimalist Centered 2-Line Editorial Brand Title */}
+      <div
+        style={{
+          position: "absolute",
+          left: 48,
+          right: 48,
+          bottom: 22,
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "center",
+          textAlign: "center",
+          zIndex: 10,
+        }}
+      >
+        {prefixText && (
+          <span
+            style={{
+              fontFamily,
+              fontSize: prefixSize,
+              fontWeight: 700,
+              color: "#ffffff",
+              textTransform: "uppercase",
+              letterSpacing: "0.04em",
+              lineHeight: 1.0,
+              whiteSpace: "nowrap",
+              textShadow: "0 6px 22px rgba(0,0,0,0.68)",
+            }}
+          >
+            {prefixText}
+          </span>
+        )}
+        <span
+          style={{
+            fontFamily,
+            fontSize: brandSize,
+            fontWeight: 900,
+            color: "#ffffff",
+            textTransform: "uppercase",
+            letterSpacing: "-0.02em",
+            lineHeight: 0.9,
+            marginTop: 4,
+            whiteSpace: "nowrap",
+            textShadow: "0 10px 30px rgba(0,0,0,0.72)",
+          }}
+        >
+          {brandName}
+        </span>
+      </div>
+
+      <FilmGrainOverlay opacity={0.035} />
+    </AbsoluteFill>
+  );
+};
