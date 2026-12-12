@@ -48,7 +48,8 @@ export type DesignTemplateId =
   | "founder_tragedy_stone"
   | "documentary_epic_center"
   | "dual_world_empire_hook"
-  | "brand_liquid_emblem";
+  | "brand_liquid_emblem"
+  | "editorial_duotone_live";
 
 export interface DesignAssetInput {
   url?: string;
@@ -317,6 +318,13 @@ export const DESIGN_TEMPLATES_CATALOG = [
     bestFor: "Historias de marcas, apps o empresas SIN rostro humano: remolino de pintura acrílica líquida marmolada del color de marca + logo oficial gigante emergiendo entre olas de pintura húmeda + titular blanco limpio de 2 líneas abajo al centro",
     requiredFields: ["brandName", "logo"],
     optionalFields: ["prefixText", "accentColor", "background", "subjectScale"],
+  },
+  {
+    id: "editorial_duotone_live",
+    label: "Editorial Corporativo / Educativo Duotono (Estilo 'Platzi LIVE · Recesión económica')",
+    bestFor: "Clases en vivo, finanzas, economía, tecnología, análisis corporativos o webinars (con o sin persona): foto simbólica en duotono del color de marca a la derecha + marca y etiqueta 'LIVE' arriba izquierda + titular editorial en oración con 1 palabra resaltada en color vibrante sin caja",
+    requiredFields: ["headline", "background"],
+    optionalFields: ["highlightWord", "brandBadge", "subBadge", "subject", "accentColor", "highlightColor", "subjectScale"],
   },
 ] as const;
 
@@ -1091,6 +1099,29 @@ function buildArchetypeJsx(params: {
     };
   }
 
+  if (template === "editorial_duotone_live") {
+    const hlWord = (recipe.highlightWord || recipe.highlightPill || "").trim();
+    const baseC = (recipe.tintColor && recipe.tintColor.startsWith("#") ? recipe.tintColor : "#13522b");
+    const accC =
+      recipe.accentColor && recipe.accentColor !== "auto" && recipe.accentColor.toLowerCase() !== "#facc15"
+        ? effectiveAccent
+        : "#d9eb1e";
+    return {
+      imports: ["EditorialDuotoneLive"],
+      jsx: `<EditorialDuotoneLive
+        headline=${escapeJsStr(recipe.headline || "Cómo prepararte ante una recesión económica")}
+        ${hlWord ? `highlightWord=${escapeJsStr(hlWord)}` : ""}
+        backgroundImage=${escapeJsStr(resolvedBg || "")}
+        ${resolvedSubject ? `subjectImage=${escapeJsStr(resolvedSubject)}` : ""}
+        ${recipe.brandBadge ? `brandBadge=${escapeJsStr(recipe.brandBadge)}` : ""}
+        ${recipe.subBadge ? `tagText=${escapeJsStr(recipe.subBadge)}` : ""}
+        baseColor=${escapeJsStr(baseC)}
+        accentColor=${escapeJsStr(accC)}
+        subjectScale={${singleSubjectScale}}${fontProp}
+      />`,
+    };
+  }
+
   if (template === "podcast_hero_quote") {
     const tint =
       recipe.tintColor !== undefined
@@ -1311,6 +1342,7 @@ export async function composeDesign(params: {
     documentary_epic_center: "wealth_luxury",
     dual_world_empire_hook: "wealth_luxury",
     brand_liquid_emblem: "minimal_clean",
+    editorial_duotone_live: "finance_market",
   };
 
   const buildingObj = normalizeAssetObj(recipe.buildingImage);

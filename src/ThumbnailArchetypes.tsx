@@ -2396,6 +2396,7 @@ export {
   DocumentaryEpicCenter,
   DualWorldEmpireHook,
   BrandLiquidEmblem,
+  EditorialDuotoneLive,
   type WhiteboardCluster,
 } from "./ViralThumbnailTemplates";
 

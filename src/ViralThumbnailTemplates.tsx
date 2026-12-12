@@ -4305,3 +4305,211 @@ export const BrandLiquidEmblem: React.FC<{
     </AbsoluteFill>
   );
 };
+
+// ============================================================================
+// 23. EDITORIAL DUOTONE LIVE — Ref #23 ("Platzi LIVE · Cómo prepararte ante una recesión económica" · Duotone Symbolic Photo + Clean Left Brand Mark + Sentence-Case Headline with Inline Colored Word)
+// ============================================================================
+
+export const EditorialDuotoneLive: React.FC<{
+  headline: string; // e.g. "Cómo prepararte ante una recesión económica" (sentence-case editorial typography!)
+  highlightWord?: string; // e.g. "recesión" (colored inline word — ZERO box!)
+  backgroundImage: string; // Symbolic photo rendered in crisp cohesive duotone on right
+  subjectImage?: string; // Optional crisp foreground cutout/object on the right third
+  brandBadge?: string; // Optional channel/brand name above headline (e.g. "Platzi")
+  tagText?: string; // Optional tight tag beside brandBadge (e.g. "LIVE")
+  baseColor?: string; // Deep editorial duotone color (default Platzi forest-emerald "#13522b")
+  accentColor?: string; // Vivid inline highlight word ink (default luminous acid-lime "#d9eb1e")
+  subjectScale?: number;
+  font?: VideoFontName; // Default "Montserrat"
+}> = ({
+  headline = "Cómo prepararte ante una recesión económica",
+  highlightWord = "recesión",
+  backgroundImage,
+  subjectImage,
+  brandBadge,
+  tagText,
+  baseColor = "#13522b",
+  accentColor = "#d9eb1e",
+  subjectScale = 1,
+  font = "Montserrat",
+}) => {
+  const fontFamily = loadVideoFont(font);
+  const cleanHead = (headline || "").trim();
+  const charLen = cleanHead.length;
+  const fontSize = charLen <= 22 ? 84 : charLen <= 34 ? 76 : charLen <= 46 ? 68 : 60;
+  const safeScale = Math.max(0.75, Math.min(1.25, subjectScale));
+
+  // Derive deep shadow and bright duotone tones from baseColor
+  const hex = baseColor.replace("#", "");
+  const r = parseInt(hex.slice(0, 2), 16) || 19;
+  const g = parseInt(hex.slice(2, 4), 16) || 82;
+  const b = parseInt(hex.slice(4, 6), 16) || 43;
+  const clamp = (n: number) => Math.max(0, Math.min(255, Math.round(n)));
+  const deepBase = `rgb(${clamp(r * 0.62)}, ${clamp(g * 0.62)}, ${clamp(b * 0.62)})`;
+  const vividBase = `rgb(${clamp(r * 1.45)}, ${clamp(g * 1.45)}, ${clamp(b * 1.45)})`;
+  const tagGreen = `rgb(${clamp(r * 1.85)}, ${clamp(g * 1.85)}, ${clamp(b * 1.85)})`;
+
+  // Split headline tokens so highlightWord renders inline in vivid accentColor
+  const targetNorm = (highlightWord || "").trim().toLowerCase();
+  const words = cleanHead.split(/\s+/).filter(Boolean);
+
+  return (
+    <AbsoluteFill style={{ background: deepBase, overflow: "hidden", fontFamily }}>
+      {/* Right-Weighted Cohesive Duotone Photographic Background (authentic Economist / Platzi print look!) */}
+      <AbsoluteFill data-layout-role="background" style={{ zIndex: 1, background: vividBase }}>
+        <Img
+          src={backgroundImage}
+          style={{
+            width: "100%",
+            height: "100%",
+            objectFit: "cover",
+            objectPosition: "76% 48%",
+            filter: "grayscale(1) contrast(1.22) brightness(0.95)",
+            mixBlendMode: "multiply",
+            opacity: 0.92,
+          }}
+        />
+        {/* Subtle luminous brand wash to enrich duotone midtones */}
+        <AbsoluteFill
+          data-layout-ignore="true"
+          style={{
+            background: `linear-gradient(120deg, ${deepBase} 0%, ${baseColor}cc 36%, ${vividBase}44 74%, ${deepBase}66 100%)`,
+          }}
+        />
+      </AbsoluteFill>
+
+      {/* Smooth Left-to-Right Editorial Reading Zone Scrim (keeps left 58% ultra-clean & calm!) */}
+      <AbsoluteFill
+        data-layout-ignore="true"
+        style={{
+          zIndex: 2,
+          pointerEvents: "none",
+          background: `linear-gradient(90deg, ${deepBase} 0%, ${deepBase}f2 24%, ${deepBase}c8 44%, ${deepBase}38 66%, transparent 86%)`,
+        }}
+      />
+
+      {/* Optional Crisp Foreground Cutout / Subject on Right Third (pops cleanly off the duotone print!) */}
+      {subjectImage && (
+        <div
+          style={{
+            position: "absolute",
+            right: -12,
+            bottom: -14,
+            height: Math.round(645 * safeScale),
+            display: "flex",
+            alignItems: "flex-end",
+            zIndex: 5,
+          }}
+        >
+          <Img
+            src={subjectImage}
+            style={{
+              height: "100%",
+              width: "auto",
+              maxWidth: "none",
+              display: "block",
+              filter: "contrast(1.06) saturate(1.04) drop-shadow(-18px 10px 30px rgba(0,0,0,0.62))",
+            }}
+          />
+        </div>
+      )}
+
+      {/* Left-Aligned Vertically Centered Editorial Lockup (Optional Brand+Tag Mark + Clean Sentence-Case Headline) */}
+      <div
+        style={{
+          position: "absolute",
+          left: 72,
+          top: "50%",
+          transform: "translateY(-50%)",
+          width: 720,
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "flex-start",
+          zIndex: 10,
+        }}
+      >
+        {(brandBadge || tagText) && (
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 14,
+              marginBottom: 28,
+            }}
+          >
+            {brandBadge && (
+              <span
+                style={{
+                  fontFamily,
+                  fontSize: 42,
+                  fontWeight: 700,
+                  color: "#ffffff",
+                  letterSpacing: "-0.02em",
+                  lineHeight: 1,
+                }}
+              >
+                {brandBadge}
+              </span>
+            )}
+            {tagText && (
+              <div style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                <div
+                  style={{
+                    background: tagGreen,
+                    padding: "6px 14px",
+                    borderRadius: 2,
+                    boxShadow: "0 6px 18px rgba(0,0,0,0.32)",
+                  }}
+                >
+                  <span
+                    style={{
+                      fontFamily,
+                      fontSize: 32,
+                      fontWeight: 900,
+                      color: "#ffffff",
+                      letterSpacing: "0.04em",
+                      lineHeight: 1,
+                      textTransform: "uppercase",
+                    }}
+                  >
+                    {tagText}
+                  </span>
+                </div>
+                {/* Signature tiny editorial geometric pixel accents */}
+                <div style={{ display: "flex", flexDirection: "column", gap: 6, marginLeft: 2 }}>
+                  <div style={{ width: 14, height: 14, background: accentColor, opacity: 0.92 }} />
+                  <div style={{ width: 10, height: 10, background: accentColor, marginLeft: 12, opacity: 0.78 }} />
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        <div
+          style={{
+            fontFamily,
+            fontSize,
+            fontWeight: 800,
+            color: "#ffffff",
+            lineHeight: 1.08,
+            letterSpacing: "-0.025em",
+            textShadow: "0 6px 24px rgba(0,0,0,0.45)",
+          }}
+        >
+          {words.map((w, idx) => {
+            const cleanToken = w.replace(/[¿?¡!.,;:]/g, "").toLowerCase();
+            const isMatch = Boolean(targetNorm) && (cleanToken === targetNorm || targetNorm.split(/\s+/).includes(cleanToken));
+            return (
+              <React.Fragment key={idx}>
+                <span style={{ color: isMatch ? accentColor : "#ffffff" }}>{w}</span>
+                {idx < words.length - 1 ? " " : ""}
+              </React.Fragment>
+            );
+          })}
+        </div>
+      </div>
+
+      <FilmGrainOverlay opacity={0.045} />
+    </AbsoluteFill>
+  );
+};
