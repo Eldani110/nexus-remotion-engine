@@ -93,7 +93,7 @@ export interface SpatialLayerInspectionResult {
   summaryText: string;
 }
 
-interface RawExtractedLayer {
+export interface RawExtractedLayer {
   id: string;
   role: string;
   tag: string;
@@ -212,7 +212,7 @@ async function waitForExpr(page: any, jsExpr: string, timeoutMs = 15_000): Promi
   return false;
 }
 
-const LAYER_SNAPSHOT_IIFE = `(function(canvasW, canvasH) {
+export const LAYER_SNAPSHOT_IIFE = `(function(canvasW, canvasH) {
   var root = document.querySelector(".nexus-layer-stage") || document.getElementById("root") || document.body;
   var out = [];
   var seenEls = new Set();
@@ -1281,122 +1281,17 @@ export async function inspectDesignLayers(params: {
       `${LAYER_SNAPSHOT_IIFE}(${width}, ${height})`,
     );
 
-    const canvasArea = Math.max(1, width * height);
-    const layers: InspectedLayer[] = [];
-
-    for (const raw of rawLayers || []) {
-      const kind = inferLayerKind(raw);
-      let visibleBox: BoxRect = { ...raw.domBox };
-      let alphaTightened = false;
-      let landmarks: PortraitLandmarks | undefined;
-
-      if (raw.imgSrc && raw.imgBox && kind !== "background") {
-        const localFile = resolveLocalMediaFile(raw.imgSrc, mediaDir);
-        if (localFile) {
-          const tight = await computeTightAlphaProjection({
-            localPath: localFile,
-            imgBox: raw.imgBox,
-            objectFit: raw.imgObjectFit,
-            objectPosition: raw.imgObjectPosition,
-            isFlippedX: raw.isFlippedX,
-            canvasW: width,
-            canvasH: height,
-            computePortraitLandmarks: kind === "subject",
-          });
-          if (tight) {
-            visibleBox = tight.visibleBox;
-            alphaTightened = true;
-            landmarks = tight.landmarks;
-          }
-        }
-      }
-
-      if (kind === "subject" && !landmarks && visibleBox.h >= 80) {
-        landmarks = estimateFallbackPortraitLandmarks(visibleBox);
-      }
-
-      const areaPct = Number((((visibleBox.w * visibleBox.h) / canvasArea) * 100).toFixed(1));
-      layers.push({
-        id: raw.id,
-        kind,
-        zIndex: raw.zIndex,
-        paintOrder: raw.paintOrder,
-        visible: raw.visible,
-        domBox: raw.domBox,
-        visibleBox,
-        center: {
-          x: Math.round(visibleBox.x + visibleBox.w / 2),
-          y: Math.round(visibleBox.y + visibleBox.h / 2),
-        },
-        areaPct,
-        ...(raw.textPreview ? { textPreview: raw.textPreview } : {}),
-        ...(raw.imgSrc ? { imgSrc: raw.imgSrc } : {}),
-        ...(alphaTightened ? { alphaTightened } : {}),
-        ...(landmarks ? { landmarks } : {}),
-      });
-    }
-
-    const overlaps = analyzeSpatialOverlaps(layers, width, height);
-    const freeZones = findFreeZones(layers, width, height, 4);
-    const errorCount = overlaps.filter((o) => o.severity === "error").length;
-    const warningCount = overlaps.filter((o) => o.severity === "warning").length;
-
-    let xrayImagePath: string | undefined;
-    let xrayImageUrl: string | undefined;
-    if (params.renderedImagePath && params.outXrayPath && fs.existsSync(params.renderedImagePath)) {
-      const ok = await renderSpatialXRayBlueprint({
-        renderedImagePath: params.renderedImagePath,
-        outPath: params.outXrayPath,
-        layers,
-        overlaps,
-        freeZones,
-        canvasW: width,
-        canvasH: height,
-      });
-      if (ok) {
-        xrayImagePath = params.outXrayPath;
-        if (params.baseUrl) {
-          xrayImageUrl = `${params.baseUrl.replace(/\/$/, "")}/renders/${path.basename(params.outXrayPath)}`;
-        }
-      }
-    }
-
-    const layerLines = layers
-      .filter((l) => l.kind !== "background")
-      .map(
-        (l) =>
-          `- [${l.id}] (${l.kind}, z:${l.zIndex}${l.visible ? "" : ", HIDDEN"}): box=(${l.visibleBox.x},${l.visibleBox.y} ${l.visibleBox.w}x${l.visibleBox.h})${
-            l.landmarks ? ` eyesY=${l.landmarks.eyeLineY}` : ""
-          }${l.textPreview ? ` text="${l.textPreview.slice(0, 32)}"` : ""}`,
-      );
-    const issueLines = overlaps
-      .filter((o) => o.severity !== "info")
-      .map((o) => `- [${o.severity.toUpperCase()}] ${o.message}`);
-    const freeLines = freeZones
-      .slice(0, 2)
-      .map((fz, i) => `- Libre #${i + 1} (${fz.region}): x=${fz.x}, y=${fz.y}, ${fz.w}x${fz.h} (${fz.areaPct}%)`);
-
-    const summaryText = [
-      `Capas medidas (${layers.length} total, ${errorCount} errores, ${warningCount} alertas):`,
-      ...layerLines,
-      ...(issueLines.length > 0 ? ["Colisiones / Desalineaciones:", ...issueLines] : ["Sin colisiones espaciales críticas."]),
-      ...(freeLines.length > 0 ? ["Espacios libres:", ...freeLines] : []),
-    ].join("\n");
-
-    return {
+    return await analyzeRawLayersToInspection({
+      rawLayers,
       compositionId,
-      canvas: { width, height },
-      elapsedMs: Date.now() - startedAt,
-      layers,
-      overlaps,
-      freeZones,
-      errorCount,
-      warningCount,
-      passedSpatialCheck: errorCount === 0,
-      ...(xrayImagePath ? { xrayImagePath } : {}),
-      ...(xrayImageUrl ? { xrayImageUrl } : {}),
-      summaryText,
-    };
+      width,
+      height,
+      mediaDir,
+      renderedImagePath: params.renderedImagePath,
+      outXrayPath: params.outXrayPath,
+      baseUrl: params.baseUrl,
+      startedAt,
+    });
   } finally {
     try {
       if (page) await page.close();
@@ -1414,4 +1309,139 @@ export async function inspectDesignLayers(params: {
       // ignore
     }
   }
+}
+
+/**
+ * Pure post-DOM spatial analyzer shared by both cold `inspectDesignLayers` and
+ * sub-second Hot-Chromium `renderLiveDesignFast`!
+ */
+export async function analyzeRawLayersToInspection(params: {
+  rawLayers: RawExtractedLayer[];
+  compositionId: string;
+  width: number;
+  height: number;
+  mediaDir: string;
+  renderedImagePath?: string;
+  outXrayPath?: string;
+  baseUrl?: string;
+  startedAt?: number;
+}): Promise<SpatialLayerInspectionResult> {
+  const startedAt = params.startedAt ?? Date.now();
+  const { rawLayers, compositionId, width, height, mediaDir } = params;
+  const canvasArea = Math.max(1, width * height);
+  const layers: InspectedLayer[] = [];
+
+  for (const raw of rawLayers || []) {
+    const kind = inferLayerKind(raw);
+    let visibleBox: BoxRect = { ...raw.domBox };
+    let alphaTightened = false;
+    let landmarks: PortraitLandmarks | undefined;
+
+    if (raw.imgSrc && raw.imgBox && kind !== "background") {
+      const localFile = resolveLocalMediaFile(raw.imgSrc, mediaDir);
+      if (localFile) {
+        const tight = await computeTightAlphaProjection({
+          localPath: localFile,
+          imgBox: raw.imgBox,
+          objectFit: raw.imgObjectFit,
+          objectPosition: raw.imgObjectPosition,
+          isFlippedX: raw.isFlippedX,
+          canvasW: width,
+          canvasH: height,
+          computePortraitLandmarks: kind === "subject",
+        });
+        if (tight) {
+          visibleBox = tight.visibleBox;
+          alphaTightened = true;
+          landmarks = tight.landmarks;
+        }
+      }
+    }
+
+    if (kind === "subject" && !landmarks && visibleBox.h >= 80) {
+      landmarks = estimateFallbackPortraitLandmarks(visibleBox);
+    }
+
+    const areaPct = Number((((visibleBox.w * visibleBox.h) / canvasArea) * 100).toFixed(1));
+    layers.push({
+      id: raw.id,
+      kind,
+      zIndex: raw.zIndex,
+      paintOrder: raw.paintOrder,
+      visible: raw.visible,
+      domBox: raw.domBox,
+      visibleBox,
+      center: {
+        x: Math.round(visibleBox.x + visibleBox.w / 2),
+        y: Math.round(visibleBox.y + visibleBox.h / 2),
+      },
+      areaPct,
+      ...(raw.textPreview ? { textPreview: raw.textPreview } : {}),
+      ...(raw.imgSrc ? { imgSrc: raw.imgSrc } : {}),
+      ...(alphaTightened ? { alphaTightened } : {}),
+      ...(landmarks ? { landmarks } : {}),
+    });
+  }
+
+  const overlaps = analyzeSpatialOverlaps(layers, width, height);
+  const freeZones = findFreeZones(layers, width, height, 4);
+  const errorCount = overlaps.filter((o) => o.severity === "error").length;
+  const warningCount = overlaps.filter((o) => o.severity === "warning").length;
+
+  let xrayImagePath: string | undefined;
+  let xrayImageUrl: string | undefined;
+  if (params.renderedImagePath && params.outXrayPath && fs.existsSync(params.renderedImagePath)) {
+    const ok = await renderSpatialXRayBlueprint({
+      renderedImagePath: params.renderedImagePath,
+      outPath: params.outXrayPath,
+      layers,
+      overlaps,
+      freeZones,
+      canvasW: width,
+      canvasH: height,
+    });
+    if (ok) {
+      xrayImagePath = params.outXrayPath;
+      if (params.baseUrl) {
+        xrayImageUrl = `${params.baseUrl.replace(/\/$/, "")}/media/designs/${encodeURIComponent(path.basename(params.outXrayPath))}`;
+      }
+    }
+  }
+
+  const layerLines = layers
+    .filter((l) => l.kind !== "background")
+    .map(
+      (l) =>
+        `- [${l.id}] (${l.kind}, z:${l.zIndex}${l.visible ? "" : ", HIDDEN"}): box=(${l.visibleBox.x},${l.visibleBox.y} ${l.visibleBox.w}x${l.visibleBox.h})${
+          l.landmarks ? ` eyesY=${l.landmarks.eyeLineY}` : ""
+        }${l.textPreview ? ` text="${l.textPreview.slice(0, 32)}"` : ""}`,
+    );
+  const issueLines = overlaps
+    .filter((o) => o.severity !== "info")
+    .map((o) => `- [${o.severity.toUpperCase()}] ${o.message}`);
+  const freeLines = freeZones
+    .slice(0, 2)
+    .map((fz, i) => `- Libre #${i + 1} (${fz.region}): x=${fz.x}, y=${fz.y}, ${fz.w}x${fz.h} (${fz.areaPct}%)`);
+
+  const summaryText = [
+    `Capas medidas (${layers.length} total, ${errorCount} errores, ${warningCount} alertas):`,
+    ...layerLines,
+    ...(issueLines.length > 0 ? ["Colisiones / Desalineaciones:", ...issueLines] : ["Sin colisiones espaciales críticas."]),
+    ...(freeLines.length > 0 ? ["Espacios libres:", ...freeLines] : []),
+  ].join("\n");
+
+  return {
+    compositionId,
+    canvas: { width, height },
+    elapsedMs: Date.now() - startedAt,
+    layers,
+    overlaps,
+    freeZones,
+    errorCount,
+    warningCount,
+    passedSpatialCheck: errorCount === 0,
+    ...(xrayImagePath ? { xrayImagePath } : {}),
+    ...(xrayImageUrl ? { xrayImageUrl } : {}),
+    summaryText,
+  };
 }

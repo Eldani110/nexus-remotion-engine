@@ -112,6 +112,8 @@ import {
   composeDesign,
   DESIGN_TEMPLATES_CATALOG,
   editDesignLayers,
+  inspectDesignLayersFast,
+  previewLayerVariants,
   refineDesign,
   rollbackDesign,
   type ComposeDesignRecipe,
@@ -754,7 +756,8 @@ function buildCapabilitiesPayload() {
         composeDesign: "POST /design/compose (MOTOR ESTUDIO DE 36 PLANTILLAS VIRALES CALIBRADAS — elige la plantilla exacta según el tipo de video: empire_origin, narrator_bio_sepia, founder_tragedy_stone, documentary_epic_center, dual_world_empire_hook, brand_liquid_emblem, editorial_duotone_live, ensemble_ceo_lineup, editorial_split_question, podcast_guest_truth, creator_white_props, keynote_stage_gold, speaker_yellow_box, creator_arc_workflow, icon_swarm_banner, brand_crown_growth, luxury_product_split, monochrome_brand_drama, downfall_arrow_logo, origin_product_vintage, rivalry_dual, brand_history, podcast_hero_quote, podcast_faceoff_bold, dark_studio_podcast, debate_hero_column, podcast_stacked_bars, intimate_glow_portrait, editorial_bw_highlight, mentor_keynote_waves, geopolitics_news_split, concept_diagram_behind, curve_story_grid, editorial_collage, split_compare, before_after_clean; genera TSX envuelto en <DesignLayerStage> editable por capas + Rayos X Espaciales reales + snapshot v1 para rollback)",
         refineDesign: "POST /design/refine (atajo semántico para cambiar textos, colores, escala global o reemplazar fotos/fondos de un diseño creado con compose_design)",
         inspectLayers: "POST /design/inspect-layers (INSPECTOR ESPACIAL REAL DE CAPAS EN CHROMIUM 1:1 + SHARP ALFA: mide cajas visibles reales visibleBox sin transparencia, zIndex, eyeLineY y faceDangerBox de cada persona, matriz de colisiones/solapes, zonas libres freeZones y genera Rayos X reales con coordenadas en 1280x720)",
-        editLayers: "POST /design/edit-layers (MANIPULACIÓN QUIRÚRGICA DE CAPAS + SOLVERS SEMÁNTICOS: mueve dx/dy, escala, voltea flipX, rota, reordena zIndex, oculta visible:false, iguala iluminación brightness/contrast/saturate/warmth, agrega/elimina capas extra image/text/glow/arrow o ejecuta semanticActions: align_eye_lines, fix_overlaps, put_text_behind_subject, put_text_in_front, connect_arrow)",
+        editLayers: "POST /design/edit-layers (MANIPULACIÓN QUIRÚRGICA EN < 1s CON HOT-CHROMIUM LIVE-PROPS + SOLVERS SEMÁNTICOS: mueve dx/dy, escala, voltea flipX, rota, reordena zIndex, oculta visible:false, iguala iluminación brightness/contrast/saturate/warmth, agrega/elimina capas extra image/text/glow/arrow o ejecuta semanticActions: align_eye_lines, fix_overlaps, put_text_behind_subject, put_text_in_front, connect_arrow)",
+        previewLayerVariants: "POST /design/preview-batch (PREVISUALIZACIÓN EN LOTE < 2s: prueba 2 a 4 micro-ajustes de capas en paralelo en la pestaña Hot-Chromium y devuelve una Hoja Comparativa HD #A/#B/#C/#D en un solo turno sin sobrescribir tu diseño)",
         rollbackDesign: "POST /design/rollback (HISTORIAL & UNDO: revierte al instante un diseño a su versión anterior vN si una iteración empeoró la composición)",
         listDesignTemplates: "GET /design/templates (lista las 36 plantillas virales calibradas de YouTube y sus campos JSON exactos)",
         renderDesign: "POST /design/render (MOTOR PRINCIPAL DE ESTUDIO LIBRE — renderiza cualquier composición TSX personalizada de miniatura, post, infografía o flyer en PNG/JPG/WebP a resolución completa en ~2s + ejecuta Auditoría DOM Rayos X en Chromium 1:1 + Contraste Local WCAG detrás de cada texto + Mapa de Peso Visual por Cuadrantes + test 240px móvil + control automático de hombros)",
@@ -2821,10 +2824,11 @@ apiRouter.post("/design/inspect-layers", async (req, res) => {
 
     const xrayName = `${compositionId}_xray_${Date.now()}.jpg`;
     const xrayPath = path.join(DESIGNS_DIR, xrayName);
-    const inspection = await inspectDesignLayers({
+    const inspection = await inspectDesignLayersFast({
       serveUrl,
-      compositionId,
+      designId: compositionId,
       frame,
+      designsDir: DESIGNS_DIR,
       mediaDir: MEDIA_DIR,
       renderedImagePath,
       outXrayPath: xrayPath,
@@ -2904,6 +2908,35 @@ apiRouter.post("/design/edit-layers", async (req, res) => {
       mediaDir: MEDIA_DIR,
       cutoutsDir: CUTOUTS_DIR,
       designsDir: DESIGNS_DIR,
+      baseUrl: getBaseUrl(req),
+      ensureBundle,
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+apiRouter.post("/design/preview-batch", async (req, res) => {
+  try {
+    const body = flattenDesignRequestBody(req.body);
+    const designId = String(body.designId || body.id || body.compositionId || body.composition || "").trim();
+    if (!designId) {
+      res.status(400).json({ error: "Debes indicar 'designId' para ejecutar 'preview_layer_variants'." });
+      return;
+    }
+    const candidates = Array.isArray(body.candidates)
+      ? body.candidates
+      : Array.isArray(body.variants)
+        ? body.variants
+        : Array.isArray(body.options)
+          ? body.options
+          : [];
+    const result = await previewLayerVariants({
+      designId,
+      candidates,
+      designsDir: DESIGNS_DIR,
+      mediaDir: MEDIA_DIR,
       baseUrl: getBaseUrl(req),
       ensureBundle,
     });

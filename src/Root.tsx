@@ -12,6 +12,11 @@ import { HelloWorld } from "./HelloWorld";
 import { Logo } from "./HelloWorld/Logo";
 import { Title } from "./HelloWorld/Title";
 import { CustomCompositions } from "./custom";
+import {
+  LiveDesignStage,
+  defaultLiveDesignProps,
+  type LiveDesignPayload,
+} from "./LiveDesignStage";
 
 const calculateDynamicMetadata = ({ props }: { props: AgentVideoProps }) => {
   const fps = props.fps ?? 30;
@@ -114,6 +119,23 @@ export const RemotionRoot: React.FC = () => {
           titleText: "Welcome to Remotion",
           titleColor: "#000000",
         }}
+      />
+
+      {/* Escenario caliente Live-Props (< 1s por edición sin recompilar bundle) */}
+      <Composition
+        id="LiveDesignStage"
+        component={LiveDesignStage as any}
+        defaultProps={defaultLiveDesignProps}
+        durationInFrames={1}
+        fps={30}
+        width={1280}
+        height={720}
+        calculateMetadata={({ props }: { props: LiveDesignPayload }) => ({
+          width: props?.width || 1280,
+          height: props?.height || 720,
+          fps: 30,
+          durationInFrames: 1,
+        })}
       />
 
       {/* Composiciones personalizadas creadas dinámicamente por agentes vía API (POST /compositions) */}

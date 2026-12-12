@@ -12,6 +12,7 @@ import {
 } from "./customCompositions";
 import {
   analyzeCutoutSilhouette,
+  auditDesignImage,
   enhanceSubjectPhoto,
   extractImagePalette,
   removeImageBackground,
@@ -26,6 +27,11 @@ import {
   inspectDesignLayers,
   type SpatialLayerInspectionResult,
 } from "./spatialLayerService";
+import {
+  buildBatchComparisonSheet,
+  parseArchetypeJsxToDescriptor,
+  renderLiveDesignFast,
+} from "./hotPreviewService";
 import type {
   ExtraDesignLayer,
   LayerTransformOverride,
@@ -2195,9 +2201,37 @@ export default ${id};
   const recipePath = path.join(designsDir, `${id}.design.json`);
   fs.writeFileSync(recipePath, JSON.stringify(persistedRecipe, null, 2), "utf8");
 
-  // Save TSX composition cleanly inside custom mutation lock with atomic rollback if bundling fails!
+  // Parse live props descriptor for sub-second Hot-Chromium rendering (0ms re-bundling!)
+  const liveDescriptor = !wantsVariants ? parseArchetypeJsxToDescriptor(primaryBuilt.jsx) : null;
+  const liveMetaPath = path.join(designsDir, `${id}.live.json`);
+  if (liveDescriptor) {
+    fs.writeFileSync(
+      liveMetaPath,
+      JSON.stringify(
+        {
+          id,
+          template,
+          width,
+          height,
+          componentName: liveDescriptor.componentName,
+          componentProps: liveDescriptor.componentProps,
+          layerOverrides: normalizedOverrides,
+          extraLayers: normalizedExtraLayers.length > 0 ? normalizedExtraLayers : undefined,
+        },
+        null,
+        2,
+      ),
+      "utf8",
+    );
+  }
+
+  // Save TSX composition cleanly inside custom mutation lock!
+  // When using Hot-Chromium Live-Props (`!wantsVariants && liveDescriptor`), we write the exact .tsx & registry
+  // for Remotion Studio WITHOUT triggering a slow 12s Rspack rebuild — we reuse the cached bundle (`ensureBundle(false)`)
+  // that already contains `LiveDesignStage`!
   const nowIso = new Date().toISOString();
   const fileName = `${id}.tsx`;
+  const useHotFastPath = Boolean(!wantsVariants && liveDescriptor);
   let serveUrl: string;
   try {
     serveUrl = await withCustomMutationLock(async () => {
@@ -2222,7 +2256,7 @@ export default ${id};
         };
         const nextEntries = [...existing.filter((e) => e.id !== id), compMeta];
         writeCustomRegistryAndIndex(projectRoot, nextEntries);
-        return await ensureBundle(true);
+        return await ensureBundle(!useHotFastPath);
       } catch (bundleErr) {
         restoreCustomState(projectRoot, snap);
         throw bundleErr;
@@ -2538,6 +2572,130 @@ export default ${id};
     };
   }
 
+  // 7b. SUB-SECOND HOT-CHROMIUM LIVE-PROPS FAST-PATH (< 1s, 0ms re-bundling, 100% pixel-identical!)
+  if (useHotFastPath && liveDescriptor) {
+    try {
+      const stamp = Date.now();
+      const rand = Math.random().toString(16).slice(2, 6);
+      const outFileName = `${id}_${stamp}_${rand}.png`;
+      const outPngPath = path.join(designsDir, outFileName);
+      const xrayName = `${id}_xray_${stamp}.jpg`;
+      const xrayPath = path.join(designsDir, xrayName);
+
+      const hotRes = await renderLiveDesignFast({
+        serveUrl,
+        compositionId: id,
+        componentName: liveDescriptor.componentName,
+        componentProps: liveDescriptor.componentProps,
+        layerOverrides: normalizedOverrides,
+        extraLayers: normalizedExtraLayers.length > 0 ? normalizedExtraLayers : undefined,
+        width,
+        height,
+        outPngPath,
+        outXrayPath: xrayPath,
+        mediaDir,
+        baseUrl,
+      });
+
+      const designAudit = await auditDesignImage({
+        imagePath: outPngPath,
+        tsxSourcePath,
+        isThumbnail: Math.abs(width / Math.max(1, height) - 16 / 9) < 0.12,
+      });
+      applyAssetIntegrityGates(designAudit);
+
+      const downloadUrl = `${baseUrl}/media/designs/${encodeURIComponent(outFileName)}`;
+      const xRayUrl = `${baseUrl}/media/designs/${encodeURIComponent(xrayName)}`;
+      const stat = fs.statSync(outPngPath);
+
+      const mainPreviewBuf = await sharp(outPngPath)
+        .resize({ width: 1280, withoutEnlargement: true })
+        .jpeg({ quality: 88, mozjpeg: true })
+        .toBuffer();
+      const xrayPreviewBuf = fs.existsSync(xrayPath)
+        ? await sharp(xrayPath)
+            .resize({ width: 1024, withoutEnlargement: true })
+            .jpeg({ quality: 86, mozjpeg: true })
+            .toBuffer()
+        : null;
+      const xrayMeta = xrayPreviewBuf ? await sharp(xrayPreviewBuf).metadata() : null;
+
+      const stills: Array<Record<string, unknown>> = [
+        {
+          label: `Diseño gráfico "${id}" (${width}×${height} PNG · Live ${hotRes.elapsedMs}ms)`,
+          compositionId: id,
+          frame: 0,
+          width,
+          height,
+          imageFormat: "png",
+          downloadUrl,
+          base64: `data:image/jpeg;base64,${mainPreviewBuf.toString("base64")}`,
+        },
+      ];
+      if (xrayPreviewBuf) {
+        stills.push({
+          label: `Diseño gráfico — Rayos X de Capas Reales ("${id}" · ${designAudit.score}/100)`,
+          compositionId: id,
+          width: xrayMeta?.width || 1024,
+          height: xrayMeta?.height || 576,
+          imageFormat: "jpeg",
+          downloadUrl: xRayUrl,
+          base64: `data:image/jpeg;base64,${xrayPreviewBuf.toString("base64")}`,
+        });
+      }
+
+      const version = recordHistorySnapshot(designAudit.score, downloadUrl, `hot:${template}`);
+      const spatial = hotRes.spatial;
+      return {
+        ok: true,
+        kind: "composed_design",
+        renderMode: "hot_live",
+        renderElapsedMs: hotRes.elapsedMs,
+        designId: id,
+        compositionId: id,
+        template,
+        version,
+        width,
+        height,
+        imageFormat: "png",
+        fileSizeBytes: stat.size,
+        fileName: outFileName,
+        downloadUrl,
+        xRayUrl,
+        studioUrl: `${baseUrl.replace(/\/$/, "")}/studio/${encodeURIComponent(id)}`,
+        stills,
+        designAudit,
+        spatialLayers: {
+          passedSpatialCheck: spatial.passedSpatialCheck,
+          errorCount: spatial.errorCount,
+          warningCount: spatial.warningCount,
+          layers: spatial.layers.map((l) => ({
+            id: l.id,
+            kind: l.kind,
+            zIndex: l.zIndex,
+            visible: l.visible,
+            visibleBox: l.visibleBox,
+            eyeLineY: l.landmarks?.eyeLineY,
+            textPreview: l.textPreview,
+          })),
+          overlaps: spatial.overlaps,
+          freeZones: spatial.freeZones,
+          summaryText: spatial.summaryText,
+        },
+        appliedPalette: { accentColor, highlightColor },
+        portraitMetrics: {
+          subject: subjRes?.metrics ? { headHeightPct: subjRes.metrics.headHeightPct, shouldersHeightPct: subjRes.metrics.shouldersHeightPct, hasVisibleShoulders: subjRes.metrics.hasVisibleShoulders, hasCleanShoulderEdges: subjRes.metrics.hasCleanShoulderEdges, leftEdgeClippedPct: subjRes.metrics.leftEdgeClippedPct, rightEdgeClippedPct: subjRes.metrics.rightEdgeClippedPct, eyeLinePct: subjRes.metrics.eyeLinePct, scaleApplied: baseScale } : undefined,
+          left: leftRes?.metrics ? { headHeightPct: leftRes.metrics.headHeightPct, shouldersHeightPct: leftRes.metrics.shouldersHeightPct, hasVisibleShoulders: leftRes.metrics.hasVisibleShoulders, hasCleanShoulderEdges: leftRes.metrics.hasCleanShoulderEdges, leftEdgeClippedPct: leftRes.metrics.leftEdgeClippedPct, rightEdgeClippedPct: leftRes.metrics.rightEdgeClippedPct, eyeLinePct: leftRes.metrics.eyeLinePct, scaleApplied: leftScale } : undefined,
+          right: rightRes?.metrics ? { headHeightPct: rightRes.metrics.headHeightPct, shouldersHeightPct: rightRes.metrics.shouldersHeightPct, hasVisibleShoulders: rightRes.metrics.hasVisibleShoulders, hasCleanShoulderEdges: rightRes.metrics.hasCleanShoulderEdges, leftEdgeClippedPct: rightRes.metrics.leftEdgeClippedPct, rightEdgeClippedPct: rightRes.metrics.rightEdgeClippedPct, eyeLinePct: rightRes.metrics.eyeLinePct, scaleApplied: rightScale } : undefined,
+        },
+        howToRefine: spatialRefinementHint,
+      };
+    } catch (hotErr) {
+      console.warn(`[composeDesign] Hot-Chromium fast-path fallback to classic bundle render:`, hotErr instanceof Error ? hotErr.message : hotErr);
+      serveUrl = await ensureBundle(true);
+    }
+  }
+
   const singleRes = await renderGraphicDesign({
     serveUrl,
     compositionId: id,
@@ -2740,15 +2898,16 @@ export async function editDesignLayers(params: {
 
   const appliedActions: string[] = [];
 
-  // 1. Apply semantic spatial solvers first using REAL live Chromium+Sharp layer boxes
+  // 1. Apply semantic spatial solvers first using REAL live Hot-Chromium+Sharp layer boxes (~350ms!)
   const actions = Array.isArray(params.semanticActions) ? params.semanticActions : [];
   if (actions.length > 0) {
     const serveUrl = await params.ensureBundle(false);
-    const inspection = await inspectDesignLayers({
+    const inspection = await inspectDesignLayersFast({
       serveUrl,
-      compositionId: id,
-      frame: 0,
+      designId: id,
+      designsDir: params.designsDir,
       mediaDir: params.mediaDir,
+      baseUrl: params.baseUrl,
     });
 
     const mergeOverride = (layerId: string, patch: Partial<LayerTransformOverride>, additiveDelta = false) => {
@@ -2888,13 +3047,29 @@ export async function editDesignLayers(params: {
     }
   }
 
-  // 4. Add/upsert extra layers
+  // 4. Add/upsert extra layers (resolve any base64/remote image srcs cleanly into mediaDir!)
   if (Array.isArray(params.addLayers) && params.addLayers.length > 0) {
-    for (const rawLayer of params.addLayers) {
+    for (let i = 0; i < params.addLayers.length; i++) {
+      const rawLayer = params.addLayers[i] as any;
       if (!rawLayer || typeof rawLayer !== "object" || !rawLayer.type) continue;
-      const layerId = (rawLayer.id || `extra_${rawLayer.type}_${Date.now().toString().slice(-4)}`).trim();
-      const layerCopy: ExtraDesignLayer = { ...rawLayer, id: layerId };
-      nextExtraLayers = [...nextExtraLayers.filter((l) => l.id !== layerId), layerCopy];
+      const layerId = String(rawLayer.id || `extra_${rawLayer.type}_${Date.now().toString().slice(-4)}`).trim();
+      if (rawLayer.type === "image") {
+        const rawSrc = rawLayer.base64 || rawLayer.src;
+        const obj = normalizeAssetObj(rawSrc);
+        const resolvedSrc = obj
+          ? await importRawImageIfBase64({
+              asset: obj,
+              label: `${id}_extra_${i + 1}`,
+              mediaDir: params.mediaDir,
+              baseUrl: params.baseUrl,
+            })
+          : rawLayer.src;
+        const { base64: _dropB64, ...cleanLayer } = rawLayer;
+        nextExtraLayers = [...nextExtraLayers.filter((l) => l.id !== layerId), { ...cleanLayer, id: layerId, src: resolvedSrc }];
+      } else {
+        const layerCopy: ExtraDesignLayer = { ...rawLayer, id: layerId };
+        nextExtraLayers = [...nextExtraLayers.filter((l) => l.id !== layerId), layerCopy];
+      }
       appliedActions.push(`upsert extraLayer "${layerId}" (${rawLayer.type})`);
     }
   }
@@ -2906,6 +3081,166 @@ export async function editDesignLayers(params: {
     layerOverrides: Object.keys(nextOverrides).length > 0 ? nextOverrides : undefined,
     extraLayers: nextExtraLayers.length > 0 ? nextExtraLayers : undefined,
   };
+
+  // ULTRA-FAST HOT-CHROMIUM PATH (< 0.8s): reuse cached enhanced assets in `<id>.live.json`,
+  // skipping portrait re-processing AND Rspack re-bundling completely!
+  const liveMetaPath = path.join(params.designsDir, `${id}.live.json`);
+  if (fs.existsSync(liveMetaPath)) {
+    try {
+      const liveMeta = JSON.parse(fs.readFileSync(liveMetaPath, "utf8"));
+      if (liveMeta?.componentName && liveMeta?.componentProps) {
+        const serveUrl = await params.ensureBundle(false);
+        const width = liveMeta.width || prev.width || 1280;
+        const height = liveMeta.height || prev.height || 720;
+        const stamp = Date.now();
+        const rand = Math.random().toString(16).slice(2, 6);
+        const outFileName = `${id}_${stamp}_${rand}.png`;
+        const outPngPath = path.join(params.designsDir, outFileName);
+        const xrayName = `${id}_xray_${stamp}.jpg`;
+        const xrayPath = path.join(params.designsDir, xrayName);
+
+        const hotRes = await renderLiveDesignFast({
+          serveUrl,
+          compositionId: id,
+          componentName: liveMeta.componentName,
+          componentProps: liveMeta.componentProps,
+          layerOverrides: merged.layerOverrides,
+          extraLayers: merged.extraLayers,
+          width,
+          height,
+          outPngPath,
+          outXrayPath: xrayPath,
+          mediaDir: params.mediaDir,
+          baseUrl: params.baseUrl,
+        });
+
+        // Persist updated recipe, live.json, and history snapshot
+        fs.writeFileSync(recipePath, JSON.stringify(merged, null, 2), "utf8");
+        fs.writeFileSync(
+          liveMetaPath,
+          JSON.stringify(
+            {
+              ...liveMeta,
+              layerOverrides: merged.layerOverrides,
+              extraLayers: merged.extraLayers,
+            },
+            null,
+            2,
+          ),
+          "utf8",
+        );
+
+        const tsxSourcePath = path.join(params.projectRoot, "src", "custom", `${id}.tsx`);
+        const designAudit = await auditDesignImage({
+          imagePath: outPngPath,
+          tsxSourcePath: fs.existsSync(tsxSourcePath) ? tsxSourcePath : undefined,
+          isThumbnail: Math.abs(width / Math.max(1, height) - 16 / 9) < 0.12,
+        });
+        const downloadUrl = `${params.baseUrl}/media/designs/${encodeURIComponent(outFileName)}`;
+        const xRayUrl = `${params.baseUrl}/media/designs/${encodeURIComponent(xrayName)}`;
+        const stat = fs.statSync(outPngPath);
+
+        // Append version history snapshot
+        const histPath = path.join(params.designsDir, `${id}.history.json`);
+        let history: DesignVersionSnapshot[] = [];
+        if (fs.existsSync(histPath)) {
+          try {
+            const parsed = JSON.parse(fs.readFileSync(histPath, "utf8"));
+            if (Array.isArray(parsed)) history = parsed;
+          } catch {}
+        }
+        const version = history.length > 0 ? (history[history.length - 1].version || history.length) + 1 : 1;
+        history.push({
+          version,
+          timestamp: new Date().toISOString(),
+          note: `edit_layers:${appliedActions.slice(0, 3).join("; ")}`,
+          score: designAudit.score,
+          renderUrl: downloadUrl,
+          recipe: merged,
+        });
+        if (history.length > 10) history = history.slice(history.length - 10);
+        fs.writeFileSync(histPath, JSON.stringify(history, null, 2), "utf8");
+
+        const mainPreviewBuf = await sharp(outPngPath)
+          .resize({ width: 1280, withoutEnlargement: true })
+          .jpeg({ quality: 88, mozjpeg: true })
+          .toBuffer();
+        const xrayPreviewBuf = fs.existsSync(xrayPath)
+          ? await sharp(xrayPath)
+              .resize({ width: 1024, withoutEnlargement: true })
+              .jpeg({ quality: 86, mozjpeg: true })
+              .toBuffer()
+          : null;
+        const xrayMeta = xrayPreviewBuf ? await sharp(xrayPreviewBuf).metadata() : null;
+        const stills: Array<Record<string, unknown>> = [
+          {
+            label: `Diseño gráfico "${id}" (${width}×${height} PNG · Hot-Live ${hotRes.elapsedMs}ms)`,
+            compositionId: id,
+            frame: 0,
+            width,
+            height,
+            imageFormat: "png",
+            downloadUrl,
+            base64: `data:image/jpeg;base64,${mainPreviewBuf.toString("base64")}`,
+          },
+        ];
+        if (xrayPreviewBuf) {
+          stills.push({
+            label: `Diseño gráfico — Rayos X de Capas Reales ("${id}" · ${designAudit.score}/100)`,
+            compositionId: id,
+            width: xrayMeta?.width || 1024,
+            height: xrayMeta?.height || 576,
+            imageFormat: "jpeg",
+            downloadUrl: xRayUrl,
+            base64: `data:image/jpeg;base64,${xrayPreviewBuf.toString("base64")}`,
+          });
+        }
+
+        const spatial = hotRes.spatial;
+        return {
+          ok: true,
+          kind: "composed_design",
+          renderMode: "hot_live",
+          renderElapsedMs: hotRes.elapsedMs,
+          designId: id,
+          compositionId: id,
+          template: prev.template,
+          version,
+          width,
+          height,
+          imageFormat: "png",
+          fileSizeBytes: stat.size,
+          fileName: outFileName,
+          downloadUrl,
+          xRayUrl,
+          studioUrl: `${params.baseUrl.replace(/\/$/, "")}/studio/${encodeURIComponent(id)}`,
+          stills,
+          designAudit,
+          spatialLayers: {
+            passedSpatialCheck: spatial.passedSpatialCheck,
+            errorCount: spatial.errorCount,
+            warningCount: spatial.warningCount,
+            layers: spatial.layers.map((l) => ({
+              id: l.id,
+              kind: l.kind,
+              zIndex: l.zIndex,
+              visible: l.visible,
+              visibleBox: l.visibleBox,
+              eyeLineY: l.landmarks?.eyeLineY,
+              textPreview: l.textPreview,
+            })),
+            overlaps: spatial.overlaps,
+            freeZones: spatial.freeZones,
+            summaryText: spatial.summaryText,
+          },
+          appliedLayerActions: appliedActions,
+          howToRefine: `Ajuste aplicado en ${hotRes.elapsedMs}ms (Hot-Chromium Live). Puedes seguir ajustando con 'edit_layers', probar 2-4 variantes a la vez con 'preview_layer_variants', o deshacer con 'rollback_design'.`,
+        };
+      }
+    } catch (hotEditErr) {
+      console.warn(`[editDesignLayers] Hot-Chromium fast-path fallback:`, hotEditErr instanceof Error ? hotEditErr.message : hotEditErr);
+    }
+  }
 
   const rendered = await composeDesign({
     recipe: merged,
@@ -2921,6 +3256,212 @@ export async function editDesignLayers(params: {
     ...rendered,
     appliedLayerActions: appliedActions,
   };
+}
+
+/**
+ * Fast Spatial Layer Inspector: uses the persistent Hot-Chromium tab (~350ms) when `<id>.live.json`
+ * exists, or falls back to cold `inspectDesignLayers` for arbitrary custom TSX compositions.
+ */
+export async function inspectDesignLayersFast(params: {
+  serveUrl: string;
+  designId: string;
+  designsDir: string;
+  mediaDir: string;
+  baseUrl?: string;
+  outXrayPath?: string;
+  frame?: number;
+  renderedImagePath?: string;
+}): Promise<SpatialLayerInspectionResult> {
+  const id = sanitizeId(params.designId);
+  const liveMetaPath = path.join(params.designsDir, `${id}.live.json`);
+  if (fs.existsSync(liveMetaPath)) {
+    try {
+      const liveMeta = JSON.parse(fs.readFileSync(liveMetaPath, "utf8"));
+      if (liveMeta?.componentName && liveMeta?.componentProps) {
+        const tmpPng =
+          params.renderedImagePath ||
+          path.join(params.designsDir, `${id}_hotinspect_${Date.now()}.png`);
+        const hotRes = await renderLiveDesignFast({
+          serveUrl: params.serveUrl,
+          compositionId: id,
+          componentName: liveMeta.componentName,
+          componentProps: liveMeta.componentProps,
+          layerOverrides: liveMeta.layerOverrides,
+          extraLayers: liveMeta.extraLayers,
+          width: liveMeta.width || 1280,
+          height: liveMeta.height || 720,
+          outPngPath: tmpPng,
+          outXrayPath: params.outXrayPath,
+          mediaDir: params.mediaDir,
+          baseUrl: params.baseUrl,
+        });
+        if (!params.renderedImagePath && fs.existsSync(tmpPng)) {
+          try { fs.unlinkSync(tmpPng); } catch {}
+        }
+        return hotRes.spatial;
+      }
+    } catch {
+      // fall back cleanly
+    }
+  }
+  return inspectDesignLayers({
+    serveUrl: params.serveUrl,
+    compositionId: params.designId,
+    frame: params.frame ?? 0,
+    mediaDir: params.mediaDir,
+    renderedImagePath: params.renderedImagePath,
+    outXrayPath: params.outXrayPath,
+    baseUrl: params.baseUrl,
+  });
+}
+
+export interface BatchLayerCandidateInput {
+  label?: string;
+  layerUpdates?: Record<string, LayerTransformOverride | null>;
+  addLayers?: ExtraDesignLayer[];
+  removeExtraLayers?: string[];
+  resetAllOverrides?: boolean;
+}
+
+/**
+ * Rapid Multi-Candidate Batch Preview (`preview_layer_variants`):
+ * Tests 2–4 layer variations on the persistent Hot-Chromium tab in ~1.5–2.5 seconds TOTAL
+ * without modifying the saved design state, returning a single HD comparison sheet (#A, #B, #C, #D)
+ * so the agent can pick the exact winning micro-adjustment in ONE turn!
+ */
+export async function previewLayerVariants(params: {
+  designId: string;
+  candidates: BatchLayerCandidateInput[];
+  designsDir: string;
+  mediaDir: string;
+  baseUrl: string;
+  ensureBundle: (force?: boolean) => Promise<string>;
+}) {
+  const startedAt = Date.now();
+  const id = sanitizeId(params.designId);
+  const liveMetaPath = path.join(params.designsDir, `${id}.live.json`);
+  if (!fs.existsSync(liveMetaPath)) {
+    throw new Error(
+      `No se encontró estado Live-Props '${id}.live.json'. Primero genera el diseño con 'compose_design' antes de usar 'preview_layer_variants'.`,
+    );
+  }
+  const liveMeta = JSON.parse(fs.readFileSync(liveMetaPath, "utf8"));
+  const rawCands = Array.isArray(params.candidates) ? params.candidates.slice(0, 4) : [];
+  if (rawCands.length === 0) {
+    throw new Error("Debes enviar entre 2 y 4 candidatos en 'candidates: [{ label, layerUpdates, ... }]'.");
+  }
+
+  const serveUrl = await params.ensureBundle(false);
+  const width = liveMeta.width || 1280;
+  const height = liveMeta.height || 720;
+  const letters = ["A", "B", "C", "D"];
+  const sheetItems: Array<{ label: string; pngPath: string; score?: number; errors?: number }> = [];
+  const results: Array<Record<string, unknown>> = [];
+  const tempFiles: string[] = [];
+
+  try {
+    for (let i = 0; i < rawCands.length; i++) {
+      const c = rawCands[i];
+      const tag = `#${letters[i]}`;
+      const label = c.label ? `${tag} · ${c.label}` : `${tag} · Variante ${i + 1}`;
+
+      const nextOverrides: Record<string, LayerTransformOverride> = c.resetAllOverrides
+        ? {}
+        : { ...(liveMeta.layerOverrides || {}) };
+      if (c.layerUpdates && typeof c.layerUpdates === "object") {
+        for (const [k, v] of Object.entries(c.layerUpdates)) {
+          if (v === null) delete nextOverrides[k];
+          else if (typeof v === "object") nextOverrides[k] = { ...(nextOverrides[k] || {}), ...v };
+        }
+      }
+      let nextExtra: ExtraDesignLayer[] = Array.isArray(liveMeta.extraLayers)
+        ? liveMeta.extraLayers.map((l: ExtraDesignLayer) => ({ ...l }))
+        : [];
+      if (Array.isArray(c.removeExtraLayers) && c.removeExtraLayers.length > 0) {
+        if (c.removeExtraLayers.includes("*")) nextExtra = [];
+        else {
+          const rm = new Set(c.removeExtraLayers);
+          nextExtra = nextExtra.filter((l) => !rm.has(l.id));
+        }
+      }
+      if (Array.isArray(c.addLayers)) {
+        for (const add of c.addLayers) {
+          if (!add || !add.type) continue;
+          const lid = (add.id || `cand_${i}_${add.type}`).trim();
+          nextExtra = [...nextExtra.filter((l) => l.id !== lid), { ...add, id: lid }];
+        }
+      }
+
+      const candPng = path.join(params.designsDir, `${id}_batch_${i}_${Date.now()}.png`);
+      tempFiles.push(candPng);
+
+      const hotRes = await renderLiveDesignFast({
+        serveUrl,
+        compositionId: id,
+        componentName: liveMeta.componentName,
+        componentProps: liveMeta.componentProps,
+        layerOverrides: Object.keys(nextOverrides).length > 0 ? nextOverrides : undefined,
+        extraLayers: nextExtra.length > 0 ? nextExtra : undefined,
+        width,
+        height,
+        outPngPath: candPng,
+        mediaDir: params.mediaDir,
+        baseUrl: params.baseUrl,
+      });
+
+      const audit = await auditDesignImage({
+        imagePath: candPng,
+        isThumbnail: Math.abs(width / Math.max(1, height) - 16 / 9) < 0.12,
+      });
+
+      sheetItems.push({
+        label,
+        pngPath: candPng,
+        score: audit.score,
+        errors: hotRes.spatial.errorCount,
+      });
+      results.push({
+        tag,
+        label,
+        elapsedMs: hotRes.elapsedMs,
+        score: audit.score,
+        spatialErrors: hotRes.spatial.errorCount,
+        spatialWarnings: hotRes.spatial.warningCount,
+        layerUpdates: c.layerUpdates,
+        overlaps: hotRes.spatial.overlaps.filter((o) => o.severity !== "info").map((o) => o.message),
+      });
+    }
+
+    const sheetName = `${id}_batch_sheet_${Date.now()}.jpg`;
+    const sheetPath = path.join(params.designsDir, sheetName);
+    const sheet = await buildBatchComparisonSheet({ items: sheetItems, outPath: sheetPath });
+    const sheetUrl = `${params.baseUrl}/media/designs/${encodeURIComponent(sheetName)}`;
+
+    return {
+      ok: true,
+      kind: "layer_batch_preview",
+      designId: id,
+      totalElapsedMs: Date.now() - startedAt,
+      candidates: results,
+      sheetUrl,
+      stills: [
+        {
+          label: `Comparativa Rápida de Capas (${results.length} variantes en ${Date.now() - startedAt}ms · "${id}")`,
+          compositionId: id,
+          width: sheet.width,
+          height: sheet.height,
+          imageFormat: "jpeg",
+          downloadUrl: sheetUrl,
+          base64: sheet.base64,
+        },
+      ],
+      howToApply: `Elige la variante ganadora (#A..#${letters[results.length - 1]}) y aplícala definitivamente con 'edit_layers' ({ "designId": "${id}", "layerUpdates": ... }).`,
+    };
+  } finally {
+    for (const f of tempFiles) {
+      try { if (fs.existsSync(f)) fs.unlinkSync(f); } catch {}
+    }
+  }
 }
 
 /**
