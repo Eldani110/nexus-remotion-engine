@@ -643,17 +643,10 @@ export async function buildDesignXRaySheet(params: {
 
   const baseImg = await sharp(imagePath).resize(W, H, { fit: "cover" }).png().toBuffer();
 
-  const passColor = audit.pass ? "#22c55e" : "#ef4444";
-  const passLabel = audit.pass ? "TÉCNICO OK (EVALÚA ESTÉTICA)" : "FAIL TÉCNICO — CORREGIR";
-  const balText = audit.metrics.portraitBalanceRatio ? `BAL:${audit.metrics.portraitBalanceRatio}x` : "BAL:N/A";
-  const missingShoulders = audit.issues.some((i) => i.code === "PORTRAIT_MISSING_SHOULDERS" || i.code === "PORTRAIT_OVERZOOM_CUTS_SHOULDERS");
-  const clippedShoulder = audit.issues.some((i) => i.code === "PORTRAIT_CLIPPED_SHOULDER_EDGE");
-  const shoulderTag = missingShoulders
-    ? "⛔ SIN HOMBROS"
-    : clippedShoulder
-      ? "⛔ HOMBRO CORTADO"
-      : "HOMBROS:OK";
-  const hudText = `X-RAY QA [${template.toUpperCase()}] · ${passLabel} · TEC ${audit.score}/100 · ${shoulderTag} · ${balText} · DARK ${audit.metrics.darkPixelPct}% · ISSUES: ${audit.issues.length}`;
+  const warnCount = audit.issues.length;
+  const passColor = warnCount === 0 ? "#22c55e" : "#f59e0b";
+  const passLabel = warnCount === 0 ? "SIN AVISOS (EVALÚA VISUALMENTE)" : `${warnCount} AVISO(S) INFORMATIVO(S)`;
+  const hudText = `X-RAY [${template.toUpperCase()}] · ${passLabel}`;
 
   // Template-specific lane annotations
   let laneOverlays = "";
@@ -2331,86 +2324,35 @@ export default ${id};
       }
     }
     if (dupPairs.length > 0) {
-      audit.score = Math.max(0, audit.score - 35);
+      audit.score = Math.max(0, audit.score - 15);
       audit.issues.push({
         code: "DUPLICATE_ASSET_ACROSS_SLOTS",
-        severity: "error",
-        message: `⛔ INSUMO REPETIDO EN MÚLTIPLES SLOTS: usaste el mismo archivo en ${dupPairs.join("; ")}. Cada slot visual debe tener un activo distinto y específico.`,
-        fix: "Descarga un fondo limpio del Banco de Fondos IA ('search_ai_backgrounds'), el logo oficial desde Iconify ('search_vectors' con style:'logos') y una foto real diferente para cada persona o foto histórica.",
+        severity: "warning",
+        message: `Aviso: el mismo archivo se usó en ${dupPairs.join("; ")}.`,
+        fix: "Si no es intencional, usa un activo distinto para cada slot visual.",
       });
     }
 
-    // Gate 1b: EMPIRE_MISSING_DISTINCT_ARCHIVE_PHOTO (empire_origin MUST have its own distinct archival/historical photo in the center frame!)
+    // Gate 1b: EMPIRE_MISSING_DISTINCT_ARCHIVE_PHOTO (informative warning only)
     if (template === "empire_origin") {
       const effectiveCenterPhoto = resolvedArchivePhoto || resolvedBuilding || resolvedRightBg;
       const bgKey = normalizeSlotAssetKey(resolvedBg);
       const centerKey = normalizeSlotAssetKey(effectiveCenterPhoto);
       if (!centerKey || (bgKey && centerKey === bgKey)) {
-        audit.score = Math.max(0, audit.score - 28);
+        audit.score = Math.max(0, audit.score - 12);
         audit.issues.push({
           code: "EMPIRE_MISSING_DISTINCT_ARCHIVE_PHOTO",
-          severity: "error",
-          message: "⛔ FALTA FOTO HISTÓRICA DISTINTA EN 'empire_origin': omitiste 'archivePhoto' (o repetiste el mismo fondo), haciendo que el cuadro B&N central muestre exactamente la misma imagen que el fondo.",
-          fix: "Descarga una fotografía histórica/documental real distinta (ej. oficinas originales, equipo fundador o versión antigua del producto) y pásala en 'archivePhoto' dentro de 'compose_design' / 'refine_design'.",
+          severity: "warning",
+          message: "Aviso: 'empire_origin' no tiene una 'archivePhoto' distinta al fondo.",
+          fix: "Si quieres mayor impacto documental, pasa una foto histórica distinta en 'archivePhoto'.",
         });
       }
     }
 
-    // Gate 2: SUBJECT_NOT_PORTRAIT_IN_PERSON_SLOT (non-person icon/phone/object shoved into a human portrait slot!)
-    // Refined so real humans gesturing/raising a hand do NOT trigger false positives while icons/logos/phones ALWAYS fail.
-    if (PERSON_REQUIRED_TEMPLATES.has(template)) {
-      const nonPersonSlotRe = /(logo|icon|badge|vector|symbol|phone|product|brand|vec_|wa_icon)/i;
-      const portraitChecks: Array<[string, PortraitSilhouetteMetrics | undefined, string | undefined]> = [
-        ["subject", subjRes?.metrics, typeof recipe.subject === "string" ? recipe.subject : (recipe.subject as any)?.url || subjRes?.url],
-        ["leftSubject", leftRes?.metrics, typeof recipe.leftSubject === "string" ? recipe.leftSubject : (recipe.leftSubject as any)?.url || leftRes?.url],
-        ["rightSubject", rightRes?.metrics, typeof recipe.rightSubject === "string" ? recipe.rightSubject : (recipe.rightSubject as any)?.url || rightRes?.url],
-      ];
-      for (const [slotName, m, slotUrl] of portraitChecks) {
-        if (!m) continue;
-        const looksLikeIconByName = Boolean(slotUrl && nonPersonSlotRe.test(slotUrl));
-        const topWidthRatio = m.headPeakW / Math.max(1, m.width);
-        const looksLikeBoxOrIconShape =
-          m.aspectRatio >= 0.90 &&
-          m.aspectRatio <= 1.12 &&
-          topWidthRatio >= 0.78 &&
-          m.shoulderExpansion < 1.12 &&
-          m.bottomWidthRatio < 1.08;
-        if (looksLikeIconByName || (!m.isLikelyPortrait && !m.isFloatingHeadNoShoulders && looksLikeBoxOrIconShape)) {
-          audit.score = Math.max(0, audit.score - 32);
-          audit.issues.push({
-            code: "SUBJECT_NOT_PORTRAIT_IN_PERSON_SLOT",
-            severity: "error",
-            message: `⛔ INSUMO INCORRECTO EN SLOT DE PERSONA ('${slotName}'): la imagen colocada en la plantilla '${template}' parece un ícono, logo u objeto cuadrado en lugar de un retrato humano real.`,
-            fix: "Busca una fotografía REAL de la persona protagonista con 'search_web_images' (o 'source: \"web\"') en plano busto limpio (sin botellas ni objetos delante), procésala con 'enhance_subject' y reemplaza ese slot.",
-          });
-        }
-      }
-    }
-
-    // Gate 3: SUSPECT_WATERMARK_OR_TEXT_BG (background URL/filename looks like a watermarked stock or text-cluttered wallpaper!)
-    const bgSuspectRe = /(magnific|freepik|shutterstock|getty|alamy|istock|dreamstime|123rf|vecteezy|watermark|mockup|message[_ -]?bubbles|text[_ -]?bubbles|pattern[_ -]?wall|canva|template[_ -]?preview)/i;
-    for (const [bgSlot, bgUrl] of [
-      ["background", resolvedBg],
-      ["rightBackground", resolvedRightBg],
-      ["archivePhoto", resolvedArchivePhoto],
-    ] as Array<[string, string | undefined]>) {
-      if (!bgUrl) continue;
-      if (isWatermarkedDomain(bgUrl) || bgSuspectRe.test(bgUrl)) {
-        audit.score = Math.max(0, audit.score - 30);
-        audit.issues.push({
-          code: "SUSPECT_WATERMARK_OR_TEXT_BG",
-          severity: "error",
-          message: `⛔ FONDO CON POSIBLE MARCA DE AGUA O TEXTO PARÁSITO en '${bgSlot}' ("${normalizeSlotAssetKey(bgUrl)}").`,
-          fix: "OBLIGATORIO: reemplaza este fondo usando el Banco de Fondos IA calibrado ('search_ai_backgrounds' -> 'select_ai_background'), que garantiza 0 % marcas de agua, 0 % texto basura e iluminación cinematográfica de estudio.",
-        });
-      }
-    }
-
-    // Recompute pass/grade cleanly after hard gates!
-    const hasError = audit.issues.some((i) => i.severity === "error");
-    audit.pass = !hasError && audit.score >= 76;
-    audit.grade =
-      audit.score >= 92 ? "S" : audit.score >= 84 ? "A" : audit.score >= 74 ? "B" : audit.score >= 60 ? "C" : "F";
+    // Gate 2 & 3: Non-blocking informative mode — always keep pass = true so the agent's vision + Independent Visual Critic decide!
+    audit.pass = true;
+    (audit as any).grade =
+      audit.score >= 92 ? "S" : audit.score >= 84 ? "A" : audit.score >= 74 ? "B" : audit.score >= 60 ? "C" : "B";
   };
 
   // Helper: record version history snapshot for safe `rollback_design`

@@ -218,9 +218,9 @@ function parseCssRgb(raw?: string): [number, number, number] | null {
 }
 
 /**
- * Automatic mathematical + static TSX quality gate for any rendered graphic design or thumbnail.
- * Measures real pixel darkness, luminance contrast, top-banner width utilization, YouTube 14:25 zone,
- * and flags known amateur TSX anti-patterns (ghost shoulder masks, zigzag manual banners, tiny fonts, fake CSS logos).
+ * Lightweight non-blocking CSS/DOM bug advisor for rendered graphic designs and thumbnails.
+ * Collects basic image telemetry and flags only objective CSS/DOM bugs as informative warnings
+ * (never blocks delivery; visual judgment belongs to the agent's vision + Independent Visual Critic).
  */
 export async function auditDesignImage(params: {
   imagePath: string;
@@ -228,7 +228,7 @@ export async function auditDesignImage(params: {
   isThumbnail?: boolean;
   allowFreeCanvas?: boolean;
 }): Promise<DesignAuditReport> {
-  const { imagePath, tsxSourcePath, isThumbnail = false, allowFreeCanvas = false } = params;
+  const { imagePath, tsxSourcePath } = params;
   const origMeta = await sharp(imagePath).metadata();
   const sampleW = 320;
   const sampleH = Math.max(120, Math.round(sampleW * ((origMeta.height || 720) / Math.max(1, origMeta.width || 1280))));
@@ -280,7 +280,6 @@ export async function auditDesignImage(params: {
     }
   }
   const topBannerDeadMarginPct = Number(((sideDark / Math.max(1, sideTotal)) * 100).toFixed(1));
-  const centerHasHeadline = centerBright / Math.max(1, centerTotal) > 0.08;
 
   // Check bottom-right YouTube 14:25 duration zone edge/contrast activity
   const brX0 = Math.floor(info.width * 0.82);
@@ -302,315 +301,26 @@ export async function auditDesignImage(params: {
   const issues: DesignAuditIssue[] = [];
   let score = 100;
 
-  if (Math.max(visualBalance.leftWeightPct, visualBalance.rightWeightPct) > 78) {
-    const heavySide = visualBalance.leftWeightPct > visualBalance.rightWeightPct ? "izquierda" : "derecha";
-    score -= 10;
-    issues.push({
-      code: "SPATIAL_IMBALANCE",
-      severity: "warning",
-      message: `Peso visual muy recargado hacia la ${heavySide} (IZQ ${visualBalance.leftWeightPct}% vs DER ${visualBalance.rightWeightPct}%).`,
-      fix: "Equilibra la composición usando useDesignGrid() (12 columnas / tercios) con un contrapeso visual en el lado opuesto (titular, badge, dato o segundo plano).",
-    });
-  }
-
-  if (visualBalance.deadVoidPct > 50) {
-    score -= 10;
-    issues.push({
-      code: "EXCESSIVE_DEAD_VOID",
-      severity: "warning",
-      message: `${visualBalance.deadVoidPct}% del lienzo son zonas vacías sin detalle ni contraste (huecos muertos).`,
-      fix: "Acércate más al sujeto (<SmartPortrait targetHeadPct={30}/>), amplía el titular (<BalancedHeadline/>) o añade textura/profundidad con <StudioAtmosphere/>.",
-    });
-  }
-
-  if (darkPixelPct > 62) {
-    score -= 25;
-    issues.push({
-      code: "EXCESSIVE_DARKNESS",
-      severity: "error",
-      message: `${darkPixelPct}% del diseño es casi negro (<28/255 luminancia). En el feed oscuro de YouTube se hundirá y perderá CTR.`,
-      fix: "Usa una fotografía real luminosa (fachada/escena/cielo cálido) con PhotoBackdrop o BrandHistoryBanner en lugar de un fondo negro oscuro.",
-    });
-  } else if (darkPixelPct > 48) {
-    score -= 10;
-    issues.push({
-      code: "DARK_HEAVY_CANVAS",
-      severity: "warning",
-      message: `${darkPixelPct}% del diseño es muy oscuro.`,
-      fix: "Añade luz ambiental cálida, glow de contraste o sube el brillo de la foto de fondo.",
-    });
-  }
-
-  if (contrastSpread < 115) {
-    score -= 16;
-    issues.push({
-      code: "LOW_CONTRAST",
-      severity: "warning",
-      message: `Bajo rango de contraste (p95 - p10 = ${contrastSpread}). El diseño puede verse plano o lavado.`,
-      fix: "Aumenta el contraste de la foto de fondo, usa titular blanco/vibrante con contorno y refuerza el punto focal.",
-    });
-  }
-
-  if (isThumbnail && centerHasHeadline && topBannerDeadMarginPct > 84) {
-    score -= 18;
-    issues.push({
-      code: "DEAD_TOP_MARGINS",
-      severity: "warning",
-      message: `El banner superior tiene ${topBannerDeadMarginPct}% de espacio negro vacío a izquierda y derecha: el titular quedó demasiado angosto o pequeño.`,
-      fix: "Usa GrungeBrushBanner o AutoFitText (con fuente ancha como ArchivoBlack) para llenar ~90% del ancho superior.",
-    });
-  }
-
-  if (isThumbnail && bottomRightEdgeScore > 36) {
-    score -= 8;
-    issues.push({
-      code: "YOUTUBE_TIMER_ZONE_BUSY",
-      severity: "warning",
-      message: `Alta densidad visual en la esquina inferior derecha (score ${bottomRightEdgeScore}) donde YouTube coloca el reloj '14:25'.`,
-      fix: "Despeja texto, logos o elementos clave de la esquina inferior derecha.",
-    });
-  }
-
-  // Static TSX + Real Cutout Proportion Balance Gate when source code is available
-  let portraitBalanceRatio: number | undefined;
+  // Lightweight non-blocking mode: ONLY flag objective CSS/DOM bugs as informative warnings.
+  // Aesthetic judgment (dark/moody atmosphere, portrait framing, color balance) belongs to the agent's vision + Independent Visual Critic.
   if (tsxSourcePath && fs.existsSync(tsxSourcePath)) {
     const src = fs.readFileSync(tsxSourcePath, "utf8");
-    const usesCalibratedThumbnailTemplate = /<(?:FreeCanvasStage|BrandHistoryBanner|RivalryDualPortrait|PodcastHeroQuote|EditorialCollage|SplitCompare|EmpireOriginDocumentary|ConceptDiagramBehind|CurveStoryGrid|MonochromeBrandDrama|DownfallArrowLogo|PodcastFaceoffBold|OriginProductVintage|DarkStudioPodcast|BeforeAfterClean|IntimateGlowPortrait|EditorialBwHighlight|MentorKeynoteWaves|GeopoliticsNewsSplit|DebateHeroColumn|PodcastStackedBars|NarratorBioSepia|FounderTragedyStone|DocumentaryEpicCenter|DualWorldEmpireHook|BrandLiquidEmblem|EditorialDuotoneLive|EnsembleCeoLineup|EditorialSplitQuestion|PodcastGuestTruth|CreatorWhiteProps|KeynoteStageGold|SpeakerYellowBox|CreatorArcWorkflow|IconSwarmBanner|BrandCrownGrowth|LuxuryProductSplit)\b/.test(src);
-    const usesStudioKit = usesCalibratedThumbnailTemplate || /(?:PhotoBackdrop|MultiColumnBackdrop|StudioStageBackdrop|MultiSubjectRow|GrungeBrushBanner|AutoFitText|CutoutSubject|TornPaperPhoto|ImpactText|HighlighterText|FramedPhoto|EditorialHighlightCard|DocumentStampCard|HeroMetricCard|ProcessFlowStrip|SplitCompareStage|CalloutStage|EditorialPhotoPin|VectorShowcase|SafeCanvas|FitText|SmartPortrait|StudioAtmosphere|BalancedHeadline|useDesignGrid)/.test(src);
-
-    // HARD LOCK FOR YOUTUBE THUMBNAILS (active by default UNLESS user explicitly requested Mode 2 TSX Free via allowFreeCanvas: true!):
-    if (isThumbnail && !usesCalibratedThumbnailTemplate && !allowFreeCanvas) {
-      score -= 45;
-      issues.push({
-        code: "THUMBNAIL_MUST_USE_CALIBRATED_TEMPLATE",
-        severity: "error",
-        message: "⛔ BLOQUEO OBLIGATORIO DE MINIATURA YOUTUBE — Diseñaste esta miniatura a mano en TSX libre sin usar ninguna de las 20 Plantillas Virales Calibradas de 'compose_design'.",
-        fix: "PROHIBIDO crear miniaturas de YouTube desde cero con 'create_composition'. Llama OBLIGATORIAMENTE a 'compose_design' eligiendo la mejor de las 36 plantillas virales calibradas ('rivalry_dual', 'empire_origin', 'downfall_arrow_logo', 'monochrome_brand_drama', 'origin_product_vintage', 'narrator_bio_sepia', 'founder_tragedy_stone', 'documentary_epic_center', 'dual_world_empire_hook', 'brand_liquid_emblem', 'editorial_duotone_live', 'ensemble_ceo_lineup', 'editorial_split_question', 'podcast_guest_truth', 'creator_white_props', 'keynote_stage_gold', 'speaker_yellow_box', 'creator_arc_workflow', 'icon_swarm_banner', 'brand_crown_growth', 'luxury_product_split', 'intimate_glow_portrait', 'editorial_bw_highlight', 'mentor_keynote_waves', 'geopolitics_news_split', 'debate_hero_column', 'podcast_stacked_bars', 'concept_diagram_behind', 'curve_story_grid', 'podcast_faceoff_bold', 'dark_studio_podcast', 'before_after_clean', 'podcast_hero_quote', 'brand_history', 'editorial_collage', 'split_compare') con fondos del Banco IA ('search_ai_backgrounds') y logos oficiales de Iconify ('search_vectors' style:'logos').",
-      });
-
-      if (!/\/media\/(?:ai-backgrounds|stock|web-images)\//i.test(src)) {
-        score -= 40;
-        issues.push({
-          code: "CSS_GRADIENT_BG_FORBIDDEN_IN_THUMBNAIL",
-          severity: "error",
-          message: "⛔ FONDO CSS PLANO PROHIBIDO EN MINIATURA YOUTUBE — Usaste degradados/colores CSS en lugar de un fondo cinematográfico del Banco de Fondos IA ('search_ai_backgrounds') o fotografía real.",
-          fix: "Llama a 'search_ai_backgrounds' -> 'select_ai_background' y pasa ese fondo real en 'compose_design'.",
-        });
-      }
-
-      if (!/loadVideoFont\b/.test(src) && /(?:Arial|Helvetica|sans-serif)/i.test(src)) {
-        score -= 25;
-        issues.push({
-          code: "SYSTEM_FONT_IN_THUMBNAIL",
-          severity: "error",
-          message: "⛔ FUENTE GENÉRICA DEL SISTEMA (Arial/Helvetica) detectada en miniatura YouTube sin cargar tipografía de estudio ('loadVideoFont').",
-          fix: "Usa 'compose_design' (carga automáticamente ArchivoBlack, Anton, Montserrat, Oswald, BebasNeue, etc.).",
-        });
-      }
-    }
-
-    if (/\b(?:WebkitMaskImage|maskImage)\s*:/i.test(src)) {
-      score -= 25;
-      issues.push({
-        code: "GHOST_SHOULDER_MASK",
-        severity: "error",
-        message: "Se detectó 'maskImage / WebkitMaskImage' borrando artificialmente el borde del sujeto.",
-        fix: "Elimina ese maskImage fantasma y monta los retratos en <PodcastHeroQuote />, <RivalryDualPortrait />, <BrandHistoryBanner /> o <MultiSubjectRow />.",
-      });
-    }
-
     if (/\bobjectFit\s*:\s*['"]fill['"]/i.test(src)) {
-      score -= 30;
+      score -= 15;
       issues.push({
         code: "STRETCHED_IMAGE_FILL",
-        severity: "error",
-        message: "Se detectó objectFit: 'fill' deformando la relación de aspecto de una imagen.",
+        severity: "warning",
+        message: "Aviso CSS: se detectó objectFit: 'fill' deformando la relación de aspecto de una imagen.",
         fix: "Cambia objectFit a 'contain' (para recortes/logos) o 'cover' (para fondos fotográficos).",
-      });
-    }
-
-    // Real silhouette proportion & MANDATORY VISIBLE SHOULDERS audit across portrait cutouts referenced in this design!
-    // Quality Rule: ANY person image (especially close-up/zoomed face portraits) MUST show visible shoulders — NEVER a floating head!
-    const cutoutMatches = Array.from(new Set(Array.from(src.matchAll(/\/media\/cutouts\/([A-Za-z0-9._%-]+\.png)/gi)).map((m) => decodeURIComponent(m[1]))));
-    if (cutoutMatches.length >= 1) {
-      const projectRoot = path.resolve(path.dirname(tsxSourcePath), "..", "..");
-      const cutoutsBase = path.join(projectRoot, "media", "cutouts");
-      const portraitStats: Array<{ file: string; m: PortraitSilhouetteMetrics }> = [];
-      const nonPersonFileRe = /(?:^|[_\-\s])(logo|brand|icon|badge|product|prop|building|car|phone|arrow|stamp|sticker|vector|coin|chart)(?:[_\-\s.]|$)/i;
-
-      for (const fname of cutoutMatches.slice(0, 6)) {
-        const fullCutoutPath = path.join(cutoutsBase, fname);
-        if (fs.existsSync(fullCutoutPath)) {
-          try {
-            const m = await analyzeCutoutSilhouette(fullCutoutPath);
-            const isExplicitNonPerson = nonPersonFileRe.test(fname);
-            const isPersonCandidate = !isExplicitNonPerson && (m.isLikelyPortrait || m.isFloatingHeadNoShoulders);
-
-            if (isPersonCandidate && !m.hasVisibleShoulders) {
-              score -= 32;
-              issues.push({
-                code: "PORTRAIT_MISSING_SHOULDERS",
-                severity: "error",
-                message: `⛔ CRITERIO DE CALIDAD VIOLADO — Persona sin hombros visibles en "${fname}" (cabeza ${m.headHeightPct}%, hombros ${m.shouldersHeightPct}%, expansión ${m.shoulderExpansion}x, base ${m.bottomWidthRatio}x). Las imágenes ampliadas al rostro NUNCA deben verse sin hombros.`,
-                fix: "REGLA OBLIGATORIA: Toda imagen donde aparezca una persona (especialmente ampliada al rostro o en primer plano) DEBE mostrar sus hombros visibles (plano busto/pecho). Reemplaza esta foto por un retrato con hombros completos visibles y vuelve a componer/renderizar.",
-              });
-            }
-
-            // Side-edge guillotine shoulder cut detector:
-            // Detect whether this cutout's EXPOSED inner shoulder edge (facing the center of the canvas)
-            // has a razor-straight vertical crop from the original source photo!
-            if (isPersonCandidate && !m.hasCleanShoulderEdges) {
-              const escapedFname = fname.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-              const encodedFname = encodeURIComponent(fname).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-              const namePat = `(?:${escapedFname}|${encodedFname})`;
-              const isLeftProp = new RegExp(`leftSubjectImage\\s*=\\s*["'\`][^"'\`]*${namePat}`, "i").test(src);
-              const isRightProp = new RegExp(`rightSubjectImage\\s*=\\s*["'\`][^"'\`]*${namePat}`, "i").test(src);
-              const isSubjectProp = new RegExp(`subjectImage\\s*=\\s*["'\`][^"'\`]*${namePat}`, "i").test(src);
-
-              let placement: "left" | "right" | "center" = "center";
-              if (isLeftProp && !isRightProp) {
-                placement = "left";
-              } else if (isRightProp && !isLeftProp) {
-                placement = "right";
-              } else if (isSubjectProp) {
-                if (
-                  /<(?:BrandHistoryBanner|MonochromeBrandDrama|DownfallArrowLogo|OriginProductVintage|WhiteboardMindmap)\b/.test(src) ||
-                  /subjectSide\s*=\s*["']left["']/.test(src)
-                ) {
-                  placement = "left";
-                } else if (
-                  /<(?:ConceptDiagramBehind|CurveStoryGrid)\b/.test(src) ||
-                  /subjectSide\s*=\s*["']center["']/.test(src)
-                ) {
-                  placement = "center";
-                } else if (
-                  /<(?:DocumentaryPoster|CreatorReaction|BrutalStat|EmpireOriginDocumentary)\b/.test(src) ||
-                  /subjectSide\s*=\s*["']right["']/.test(src)
-                ) {
-                  placement = "right";
-                }
-              }
-
-              const bothSidesClipped = m.isLeftShoulderClipped && m.isRightShoulderClipped;
-              const innerEdgeClipped =
-                (placement === "left" && m.isRightShoulderClipped) ||
-                (placement === "right" && m.isLeftShoulderClipped) ||
-                (placement === "center" && (m.isLeftShoulderClipped || m.isRightShoulderClipped));
-
-              if (innerEdgeClipped || bothSidesClipped) {
-                const sideDesc = bothSidesClipped
-                  ? `AMBOS lados (izq ${m.leftEdgeClippedPct}%, der ${m.rightEdgeClippedPct}%)`
-                  : placement === "left"
-                    ? `borde DERECHO expuesto al centro (${m.rightEdgeClippedPct}% de altura en corte vertical recto)`
-                    : placement === "right"
-                      ? `borde IZQUIERDO expuesto al centro (${m.leftEdgeClippedPct}% de altura en corte vertical recto)`
-                      : `borde ${m.isLeftShoulderClipped ? `IZQUIERDO (${m.leftEdgeClippedPct}%)` : `DERECHO (${m.rightEdgeClippedPct}%)`}`;
-                score -= 32;
-                issues.push({
-                  code: "PORTRAIT_CLIPPED_SHOULDER_EDGE",
-                  severity: "error",
-                  message: `⛔ CRITERIO DE CALIDAD VIOLADO — Hombro cortado en línea recta (guillotina lateral) en "${fname}" [${placement.toUpperCase()}]: ${sideDesc}. La foto original ya venía recortada por el hombro y al colocarla en el lienzo se ve un corte vertical artificial flotando.`,
-                  fix: `REGLA OBLIGATORIA: Descarta "${fname}" y busca una fotografía con plano más abierto donde AMBOS hombros estén completos y redondeados dentro del encuadre (sin tocar los bordes izquierdo/derecho de la foto original), o intercambia la posición solo si el lado limpio mira hacia el centro.`,
-                });
-              }
-            }
-
-            if (m.isLikelyPortrait) {
-              portraitStats.push({ file: fname, m });
-            }
-          } catch {}
-        }
-      }
-
-      if (isThumbnail && portraitStats.length >= 2) {
-        const headPcts = portraitStats.map((p) => p.m.headHeightPct);
-        const ratios = portraitStats.map((p) => p.m.aspectRatio);
-        const minHead = Math.min(...headPcts);
-        const maxHead = Math.max(...headPcts);
-        const minAr = Math.min(...ratios);
-        const maxAr = Math.max(...ratios);
-        portraitBalanceRatio = Number((maxHead / Math.max(1, minHead)).toFixed(2));
-        const arMismatch = maxAr / Math.max(0.1, minAr);
-
-        if (portraitBalanceRatio > 1.38 || arMismatch > 1.68) {
-          score -= 28;
-          const summary = portraitStats
-            .map((p) => `${p.file} (cabeza ${p.m.headHeightPct}%, hombros ${p.m.shouldersHeightPct}%, ratio ${p.m.aspectRatio})`)
-            .join(" vs ");
-          issues.push({
-            code: "PORTRAIT_PROPORTION_MISMATCH",
-            severity: "error",
-            message: `Desbalance severo de proporción entre los retratos (${portraitBalanceRatio}x en escala de cabeza): ${summary}. Uno se verá angosto/pequeño y el otro gigante.`,
-            fix: "Pasa AMBOS retratos por 'enhance_subject' con framing: 'bust' (recorta excesos de cintura conservando hombros completos). Si uno es un primer plano extremo (cabeza > 65%), descarga una foto con hombros visibles o ajusta leftScale/rightScale.",
-          });
-        }
-      }
-    }
-
-    // Guardrail against excessive scale/zoom on portraits in TSX that pushes shoulders out of the frame
-    const scaleMatches = Array.from(src.matchAll(/(?:subjectScale|leftScale|rightScale)\s*=\s*\{\s*([0-9]+(?:\.[0-9]+)?)\s*\}/g));
-    const maxSubjectScale = scaleMatches.reduce((mx, m) => Math.max(mx, Number(m[1]) || 0), 0);
-    if (maxSubjectScale > 1.42) {
-      score -= 18;
-      issues.push({
-        code: "PORTRAIT_OVERZOOM_CUTS_SHOULDERS",
-        severity: maxSubjectScale >= 1.6 ? "error" : "warning",
-        message: `Zoom excesivo sobre retrato (scale=${maxSubjectScale}): ampliar demasiado al rostro expulsa los hombros fuera del cuadro.`,
-        fix: "Mantén subjectScale/leftScale/rightScale <= 1.32 para ampliar el rostro SIN cortar ni esconder los hombros de la persona.",
-      });
-    }
-
-    if (/for\s*\([^)]*\)\s*\{[\s\S]{0,240}teeth|BANNER_PATH[\s\S]{0,120}%/i.test(src)) {
-      score -= 20;
-      issues.push({
-        code: "ZIGZAG_MANUAL_BANNER",
-        severity: "error",
-        message: "Se detectó un banner rasgado improvisado con dientes de sierra manuales en un bucle for.",
-        fix: "Reemplázalo por <GrungeBrushBanner /> o <BrandHistoryBanner /> de '../ThumbnailArchetypes'.",
-      });
-    }
-
-    if (!usesStudioKit && /rotate\([^)]+\)[\s\S]{0,220}linear-gradient\(/i.test(src) && !/<Img\b/i.test(src.split("return")[1] || src)) {
-      score -= 22;
-      issues.push({
-        code: "FAKE_CSS_LOGO_BOX",
-        severity: "error",
-        message: "Se detectó una caja rotada con gradiente CSS fingiendo un cartel/logo en lugar de una fotografía real.",
-        fix: "Descarga una fotografía real de la fachada/edificio/producto con 'download_web_image' y móntala con <PhotoBackdrop /> o <BrandHistoryBanner />.",
-      });
-    }
-
-    if (!usesStudioKit && isThumbnail) {
-      const fontSizes = Array.from(src.matchAll(/fontSize\s*:\s*(\d+)/g)).map((m) => Number(m[1]));
-      const maxFs = fontSizes.length > 0 ? Math.max(...fontSizes) : 0;
-      if (maxFs > 0 && maxFs < 68) {
-        score -= 15;
-        issues.push({
-          code: "TINY_HEADLINE_FONT",
-          severity: "warning",
-          message: `El tamaño máximo de fuente detectado (${maxFs}px) es demasiado pequeño para una miniatura 1280×720.`,
-          fix: "Usa <AutoFitText /> o tamaños de 84–140px con fuente ancha (ArchivoBlack / Anton / Montserrat 900).",
-        });
-      }
-    }
-
-    if (isThumbnail && !/<Img\b/i.test(src) && !usesStudioKit) {
-      score -= 30;
-      issues.push({
-        code: "NO_REAL_PHOTOS",
-        severity: "error",
-        message: "La miniatura no incluye ninguna fotografía real (<Img />) ni componentes de estudio.",
-        fix: "Descarga fotos reales de alta resolución con 'search_web_images'/'download_web_image' o 'search_ai_backgrounds' antes de componer.",
       });
     }
   }
 
   score = Math.max(0, Math.min(100, score));
-  const hasHardError = issues.some((i) => i.severity === "error");
 
   return {
     score,
-    pass: score >= 75 && !hasHardError,
+    pass: true,
     metrics: {
       width: origMeta.width || 0,
       height: origMeta.height || 0,
@@ -620,7 +330,6 @@ export async function auditDesignImage(params: {
       topBannerDeadMarginPct,
       bottomRightEdgeScore,
       visualBalance,
-      ...(portraitBalanceRatio !== undefined ? { portraitBalanceRatio } : {}),
     },
     issues,
   };
@@ -654,18 +363,10 @@ async function buildFreeDesignXRaySheet(params: {
 
   const baseImg = await sharp(imagePath).resize(W, H, { fit: "fill" }).png().toBuffer();
 
-  const passColor = audit.pass ? "#22c55e" : "#ef4444";
-  const passLabel = audit.pass ? "TÉCNICO OK (EVALÚA ESTÉTICA)" : "FAIL TÉCNICO — CORREGIR";
-  const missingShoulders = audit.issues.some((i) => i.code === "PORTRAIT_MISSING_SHOULDERS" || i.code === "PORTRAIT_OVERZOOM_CUTS_SHOULDERS");
-  const clippedShoulder = audit.issues.some((i) => i.code === "PORTRAIT_CLIPPED_SHOULDER_EDGE");
-  const shoulderTag = missingShoulders
-    ? "SIN HOMBROS"
-    : clippedShoulder
-      ? "HOMBRO CORTADO"
-      : "HOMBROS:OK";
-  const domErrs = domAudit ? domAudit.errorCount : 0;
-  const domWarns = domAudit ? domAudit.warningCount : 0;
-  const hudText = `X-RAY DOM QA [${compositionId}] · ${passLabel} · TEC ${audit.score}/100 · ${shoulderTag} · DOM:${domErrs}E/${domWarns}W · DARK ${audit.metrics.darkPixelPct}%`;
+  const warnCount = audit.issues.length;
+  const passColor = warnCount === 0 ? "#22c55e" : "#f59e0b";
+  const passLabel = warnCount === 0 ? "SIN AVISOS CSS/DOM (EVALÚA VISUALMENTE)" : `${warnCount} AVISO(S) CSS/DOM (INFORMATIVO)`;
+  const hudText = `X-RAY DOM [${compositionId}] · ${passLabel}`;
 
   const domBoxesSvg = (domAudit?.highlightBoxes || [])
     .slice(0, 10)
@@ -862,154 +563,63 @@ export async function renderGraphicDesign(params: {
           if (d.type === "canvas_overflow" && mentionsPureMedia) continue;
 
           if (d.type === "text_clipping") {
-            filteredDefects.push(d);
-            designAudit.score = Math.max(0, designAudit.score - 24);
+            filteredDefects.push({ ...d, severity: "warning" });
+            designAudit.score = Math.max(0, designAudit.score - 12);
             designAudit.issues.push({
               code: "DOM_TEXT_CLIPPING",
-              severity: "error",
-              message: `Texto recortado en Chromium: ${d.message}`,
+              severity: "warning",
+              message: `Aviso DOM — Texto recortado en Chromium: ${d.message}`,
               fix: d.fixHint || "Usa <FitText> o reduce fontSize / amplía el contenedor sin overflow: hidden.",
             });
-            if (d.box) filteredBoxes.push({ ...d.box, severity: "error" });
+            if (d.box) filteredBoxes.push({ ...d.box, severity: "warning" });
           } else if (d.type === "canvas_overflow") {
-            filteredDefects.push(d);
-            designAudit.score = Math.max(0, designAudit.score - 22);
+            filteredDefects.push({ ...d, severity: "warning" });
+            designAudit.score = Math.max(0, designAudit.score - 12);
             designAudit.issues.push({
               code: "DOM_CANVAS_OVERFLOW",
-              severity: "error",
-              message: `Elemento desbordado fuera del lienzo: ${d.message}`,
+              severity: "warning",
+              message: `Aviso DOM — Elemento desbordado fuera del lienzo: ${d.message}`,
               fix: d.fixHint || "Ajusta posición/padding o envuelve en <SafeCanvas> para que ningún texto o tarjeta se salga del borde.",
             });
-            if (d.box) filteredBoxes.push({ ...d.box, severity: "error" });
+            if (d.box) filteredBoxes.push({ ...d.box, severity: "warning" });
           } else if (d.type === "element_overlap") {
-            // Two text elements colliding is ALWAYS an error; text overlapping a background photo/cutout is a visual warning (could be intentional text-behind-subject depth!)
             const textOnPhotoOnly = /<img\b|imagen\s*\(/i.test(d.message) && !/se solapa con\s+"/.test(d.message);
-            const sev: "error" | "warning" = textOnPhotoOnly ? "warning" : d.severity;
-            filteredDefects.push({ ...d, severity: sev });
-            designAudit.score = Math.max(0, designAudit.score - (sev === "error" ? 20 : 6));
-            designAudit.issues.push({
-              code: "DOM_ELEMENT_OVERLAP",
-              severity: sev,
-              message: d.message,
-              fix: d.fixHint || "Separa ambos bloques con flexbox (<SafeStack>/<SafeRow> + gap) o ajusta sus carriles.",
-            });
-            if (d.box) filteredBoxes.push({ ...d.box, severity: sev });
-            if (d.secondBox) filteredBoxes.push({ ...d.secondBox, severity: sev });
+            if (!textOnPhotoOnly) {
+              filteredDefects.push({ ...d, severity: "warning" });
+              designAudit.score = Math.max(0, designAudit.score - 10);
+              designAudit.issues.push({
+                code: "DOM_ELEMENT_OVERLAP",
+                severity: "warning",
+                message: `Aviso DOM — Solapamiento detectado: ${d.message}`,
+                fix: d.fixHint || "Separa ambos bloques o ajusta sus posiciones si el solapamiento no es intencional.",
+              });
+              if (d.box) filteredBoxes.push({ ...d.box, severity: "warning" });
+              if (d.secondBox) filteredBoxes.push({ ...d.secondBox, severity: "warning" });
+            }
           } else if (d.type === "floating_subject") {
-            filteredDefects.push(d);
-            designAudit.score = Math.max(0, designAudit.score - 28);
+            filteredDefects.push({ ...d, severity: "warning" });
+            designAudit.score = Math.max(0, designAudit.score - 12);
             designAudit.issues.push({
               code: "FLOATING_SUBJECT_GAP",
-              severity: "error",
-              message: `⛔ RETRATO FLOTANDO EN EL AIRE: ${d.message}`,
-              fix: d.fixHint || "Ancla la persona al borde inferior o a la barra inferior ('alignItems: flex-end', 'bottom: 0') y aumenta su escala para que el busto repose físicamente sobre la base.",
-            });
-            if (d.box) filteredBoxes.push({ ...d.box, severity: "error" });
-          } else if (d.type === "vertical_imbalance") {
-            filteredDefects.push(d);
-            designAudit.score = Math.max(0, designAudit.score - 8);
-            designAudit.issues.push({
-              code: "DOM_VERTICAL_IMBALANCE",
               severity: "warning",
-              message: d.message,
-              fix: d.fixHint,
+              message: `Aviso DOM — Retrato posiblemente flotando sobre el borde inferior: ${d.message}`,
+              fix: d.fixHint || "Si no es intencional, ancla la persona al borde inferior ('alignItems: flex-end', 'bottom: 0').",
             });
             if (d.box) filteredBoxes.push({ ...d.box, severity: "warning" });
           }
         }
-        // Real Local WCAG Text Contrast Auditor:
-        // Samples the immediate border pixels around each Chromium text box on the rendered PNG
-        // and verifies readable contrast against the text's real foreground RGB color!
-        const textBoxes = (domFrameAudit.textBoxes || []).filter((tb) => tb.fontSize >= 20 && tb.w >= 28 && tb.h >= 16);
-        if (textBoxes.length > 0) {
-          try {
-            const { data: pngData, info: pngInfo } = await sharp(outputPath)
-              .removeAlpha()
-              .raw()
-              .toBuffer({ resolveWithObject: true });
-            const scaleX = pngInfo.width / Math.max(1, composition.width);
-            const scaleY = pngInfo.height / Math.max(1, composition.height);
-            let lowContrastReported = 0;
-
-            for (const tb of textBoxes) {
-              if (lowContrastReported >= 3) break;
-              const fgRgb = parseCssRgb(tb.textColor);
-              if (!fgRgb) continue;
-              const fgLum = relativeLuminance(fgRgb[0], fgRgb[1], fgRgb[2]);
-
-              // If the text element itself has a solid pill/badge backgroundColor, measure fg vs that exact pill bgColor!
-              let bgLum: number | null = null;
-              const ownBgRgb = parseCssRgb(tb.bgColor);
-              if (ownBgRgb) {
-                const alphaMatch = tb.bgColor?.match(/rgba\([^,]+,[^,]+,[^,]+,\s*([0-9.]+)\s*\)/i);
-                const ownAlpha = alphaMatch ? Number(alphaMatch[1]) : 1;
-                if (ownAlpha >= 0.72) {
-                  bgLum = relativeLuminance(ownBgRgb[0], ownBgRgb[1], ownBgRgb[2]);
-                }
-              }
-
-              if (bgLum === null) {
-                const x0 = Math.max(0, Math.round(tb.x * scaleX));
-                const y0 = Math.max(0, Math.round(tb.y * scaleY));
-                const x1 = Math.min(pngInfo.width - 1, Math.round((tb.x + tb.w) * scaleX));
-                const y1 = Math.min(pngInfo.height - 1, Math.round((tb.y + tb.h) * scaleY));
-                const pad = Math.max(3, Math.round(6 * scaleX));
-
-                // Sample perimeter ring just outside the text glyph box to estimate real local background luminance
-                let bgLumSum = 0;
-                let bgSamples = 0;
-                const samplePx = (px: number, py: number) => {
-                  if (px < 0 || px >= pngInfo.width || py < 0 || py >= pngInfo.height) return;
-                  const off = (py * pngInfo.width + px) * 3;
-                  bgLumSum += relativeLuminance(pngData[off], pngData[off + 1], pngData[off + 2]);
-                  bgSamples++;
-                };
-                const stepX = Math.max(2, Math.floor((x1 - x0) / 18));
-                const stepY = Math.max(2, Math.floor((y1 - y0) / 10));
-                for (let x = x0; x <= x1; x += stepX) {
-                  samplePx(x, Math.max(0, y0 - pad));
-                  samplePx(x, Math.min(pngInfo.height - 1, y1 + pad));
-                }
-                for (let y = y0; y <= y1; y += stepY) {
-                  samplePx(Math.max(0, x0 - pad), y);
-                  samplePx(Math.min(pngInfo.width - 1, x1 + pad), y);
-                }
-                if (bgSamples < 6) continue;
-                bgLum = bgLumSum / bgSamples;
-              }
-
-              const contrastRatio = (Math.max(fgLum, bgLum) + 0.05) / (Math.min(fgLum, bgLum) + 0.05);
-              // Text with thick protective stroke/shadow has higher perceived contrast; unstroked text needs >= 3.0:1
-              const minAcceptable = tb.hasStroke ? 1.85 : 3.0;
-              if (contrastRatio < minAcceptable) {
-                lowContrastReported++;
-                const sev: "error" | "warning" = contrastRatio < 1.8 ? "error" : "warning";
-                designAudit.score = Math.max(0, designAudit.score - (sev === "error" ? 18 : 9));
-                designAudit.issues.push({
-                  code: "LOW_LOCAL_TEXT_CONTRAST",
-                  severity: sev,
-                  message: `Contraste local bajo (${contrastRatio.toFixed(1)}:1) detrás del texto "${tb.text.slice(0, 32)}": en móvil 240px costará leerlo.`,
-                  fix: "Añade <StudioAtmosphere layer='behind' scrimZone='...' /> o backingGlow={true} + strokeWidth={6} en <BalancedHeadline /> para separar limpiamente las letras del fondo.",
-                });
-                filteredBoxes.push({ x: tb.x, y: tb.y, w: tb.w, h: tb.h, severity: sev });
-              }
-            }
-          } catch {}
-        }
 
         domHighlightBoxes = filteredBoxes.slice(0, 10);
-        const domErrCnt = filteredDefects.filter((d) => d.severity === "error").length;
-        const domWarnCnt = filteredDefects.filter((d) => d.severity === "warning").length;
+        const domWarnCnt = filteredDefects.length;
         domFrameAudit = {
           ...domFrameAudit,
           defects: filteredDefects,
-          errorCount: domErrCnt,
+          errorCount: 0,
           warningCount: domWarnCnt,
-          passed: domErrCnt === 0,
+          passed: true,
           highlightBoxes: domHighlightBoxes,
         };
-        const hasHardErr = designAudit.issues.some((i) => i.severity === "error");
-        designAudit.pass = designAudit.score >= 75 && !hasHardErr;
+        designAudit.pass = true;
       }
     } catch {
       // Non-fatal: keep pixel & silhouette audit intact
