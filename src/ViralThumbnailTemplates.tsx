@@ -6645,20 +6645,21 @@ export const BrandCrownGrowth: React.FC<{
 };
 
 // ============================================================================
-// 33. LUXURY PRODUCT SPLIT — Ref #33 ("ROLEX · ¿POR QUÉ TRIUNFARON?" · Ultra-Clean Icy-White Studio Cyclorama + Left Stacked Brand Logo & Heavy 2-Line Dark Question + Right Giant Macro Hero Product Cutout)
+// 33. LUXURY PRODUCT SPLIT — Ref #33 ("ROLEX · ¿POR QUÉ TRIUNFARON?" · Ultra-Clean Icy-White Studio Cyclorama + Left Full-Height Brand Lockup & Heavy 2-Line Dark Question + Right Full-Bleed Macro Hero Product Filling Entire Right Half)
 // ============================================================================
 
 export const LuxuryProductSplit: React.FC<{
   headline?: string; // e.g. "¿POR QUÉ TRIUNFARON?" (auto-balanced into 2 bold uppercase lines!)
   topLine?: string; // Optional explicit line 1 (e.g. "¿POR QUÉ")
   bottomLine?: string; // Optional explicit line 2 (e.g. "TRIUNFARON?")
-  brandName?: string; // Optional luxury wordmark shown below an icon-only logo (omit if logoImage already contains the full wordmark!)
+  brandName?: string; // Optional luxury serif wordmark shown below an icon-only logo (omit if logoImage already contains the full wordmark!)
   logoImage?: string; // Official brand emblem or full brand lockup logo (centered top-left)
-  productImage: string; // Giant macro hero product cutout filling the right 50% of the canvas
+  productImage: string; // Giant macro hero product filling the ENTIRE right 50% bleeding off top/bottom/right edges!
   accentColor?: string; // Brand wordmark color if brandName is rendered (default Rolex forest green "#0d6b38")
-  bgColor?: string; // Studio sweep base (default icy luxury daylight "#f2fafb")
-  productScale?: number; // Default 1 (0.75..1.35)
-  productRotateDeg?: number; // Default 8 (subtle dramatic luxury watch/product angle!)
+  bgColor?: string; // Studio sweep base (default icy luxury daylight "#edf9fa")
+  productScale?: number; // Default 1.12 (0.8..1.4)
+  productRotateDeg?: number; // Default 12 (classic luxury diagonal watch/product macro angle!)
+  blendWhiteBg?: boolean; // Set true for clean white-background studio product photos so white merges invisibly!
   font?: VideoFontName; // Default "Montserrat"
 }> = ({
   headline = "¿POR QUÉ TRIUNFARON?",
@@ -6668,14 +6669,15 @@ export const LuxuryProductSplit: React.FC<{
   logoImage,
   productImage,
   accentColor = "#0d6b38",
-  bgColor = "#f2fafb",
-  productScale = 1,
-  productRotateDeg = 8,
+  bgColor = "#edf9fa",
+  productScale = 1.12,
+  productRotateDeg = 12,
+  blendWhiteBg = false,
   font = "Montserrat",
 }) => {
   const fontFamily = loadVideoFont(font);
   const serifFamily = loadVideoFont("PlayfairDisplay");
-  const safeScale = Math.max(0.75, Math.min(1.35, productScale));
+  const safeScale = Math.max(0.8, Math.min(1.4, productScale));
 
   // Auto-balance question into 2 punchy uppercase lines
   let line1 = (topLine || "").trim().toUpperCase();
@@ -6699,34 +6701,34 @@ export const LuxuryProductSplit: React.FC<{
   }
 
   const longest = line2.length > line1.length ? line2 : line1;
-  const qSize = fitSingleLineFontSize(longest, fontFamily, 560, 54, 88, 900);
+  const qSize = fitSingleLineFontSize(longest, fontFamily, 598, 56, 94, 900);
   const brandClean = (brandName || "").trim().toUpperCase();
-  const brandSize = brandClean ? fitSingleLineFontSize(brandClean, serifFamily, 540, 62, 114, 700) : 0;
+  const brandSize = brandClean ? fitSingleLineFontSize(brandClean, serifFamily, 588, 72, 134, 700) : 0;
 
   return (
     <AbsoluteFill
       style={{
-        background: `linear-gradient(112deg, ${bgColor} 0%, #f8fdfe 52%, #ffffff 100%)`,
+        background: `linear-gradient(108deg, ${bgColor} 0%, #f5fcfd 52%, #ffffff 100%)`,
         overflow: "hidden",
         fontFamily,
       }}
     >
-      {/* Left Half: Centered Luxury Brand Lockup + Bold 2-Line Dark Question */}
+      {/* Left Half (50%): Top-to-Bottom Balanced Luxury Brand Identity + Bold 2-Line Dark Question */}
       <div
         style={{
           position: "absolute",
-          left: 44,
-          top: 0,
-          bottom: 0,
-          width: 590,
+          left: 28,
+          top: 24,
+          bottom: 36,
+          width: 608,
           display: "flex",
           flexDirection: "column",
           alignItems: "center",
-          justifyContent: "center",
+          justifyContent: "space-between",
           zIndex: 6,
         }}
       >
-        {/* Top Brand Identity Zone (Full Lockup Logo OR Icon + Luxury Serif Wordmark) */}
+        {/* Top Brand Identity Zone (Full Lockup Logo OR Crown/Emblem + Huge Luxury Serif Wordmark) */}
         {(logoImage || brandClean) && (
           <div
             style={{
@@ -6734,20 +6736,19 @@ export const LuxuryProductSplit: React.FC<{
               flexDirection: "column",
               alignItems: "center",
               justifyContent: "center",
-              marginBottom: 34,
               width: "100%",
+              flex: 1,
             }}
           >
             {logoImage && (
               <Img
                 src={logoImage}
                 style={{
-                  maxWidth: brandClean ? 220 : 520,
-                  maxHeight: brandClean ? 168 : 265,
+                  maxWidth: brandClean ? 240 : 580,
+                  maxHeight: brandClean ? 186 : 340,
                   width: "auto",
                   height: "auto",
                   objectFit: "contain",
-                  filter: "drop-shadow(0 6px 14px rgba(10,16,24,0.08))",
                 }}
               />
             )}
@@ -6758,9 +6759,9 @@ export const LuxuryProductSplit: React.FC<{
                   fontSize: brandSize,
                   fontWeight: 700,
                   color: accentColor,
-                  letterSpacing: "0.08em",
-                  lineHeight: 0.98,
-                  marginTop: logoImage ? 14 : 0,
+                  letterSpacing: "0.06em",
+                  lineHeight: 0.94,
+                  marginTop: logoImage ? 10 : 0,
                   whiteSpace: "nowrap",
                 }}
               >
@@ -6770,13 +6771,16 @@ export const LuxuryProductSplit: React.FC<{
           </div>
         )}
 
-        {/* Bottom Bold Charcoal 2-Line Question */}
+        {/* Bottom Heavy Charcoal 2-Line Question Filling Full Left Width */}
         <div
           style={{
             display: "flex",
             flexDirection: "column",
             alignItems: "center",
             justifyContent: "center",
+            width: "100%",
+            marginTop: 14,
+            paddingBottom: 12,
           }}
         >
           <span
@@ -6787,7 +6791,7 @@ export const LuxuryProductSplit: React.FC<{
               color: "#17171a",
               textTransform: "uppercase",
               letterSpacing: "-0.025em",
-              lineHeight: 1.04,
+              lineHeight: 1.02,
               whiteSpace: "nowrap",
             }}
           >
@@ -6802,7 +6806,7 @@ export const LuxuryProductSplit: React.FC<{
                 color: "#17171a",
                 textTransform: "uppercase",
                 letterSpacing: "-0.025em",
-                lineHeight: 1.04,
+                lineHeight: 1.02,
                 marginTop: 4,
                 whiteSpace: "nowrap",
               }}
@@ -6813,17 +6817,17 @@ export const LuxuryProductSplit: React.FC<{
         </div>
       </div>
 
-      {/* Right Half: Giant Macro Hero Product Cutout Bleeding Cleanly Across Right 50% */}
+      {/* Right Half (51%..100%): MASSIVE Full-Bleed Macro Hero Product Hugging the Right Half Edge-to-Edge */}
       {productImage && (
         <div
           data-layout-role="product"
           style={{
             position: "absolute",
-            right: -18,
-            top: "50%",
-            width: 650,
-            height: 760,
-            transform: `translateY(-50%) scale(${safeScale.toFixed(2)}) rotate(${productRotateDeg}deg)`,
+            left: 652,
+            right: -36,
+            top: -54,
+            bottom: -54,
+            transform: `scale(${safeScale.toFixed(2)}) rotate(${productRotateDeg}deg)`,
             display: "flex",
             alignItems: "center",
             justifyContent: "center",
@@ -6834,12 +6838,12 @@ export const LuxuryProductSplit: React.FC<{
           <Img
             src={productImage}
             style={{
-              maxWidth: "100%",
-              maxHeight: "100%",
-              width: "auto",
-              height: "96%",
+              width: "100%",
+              height: "100%",
               objectFit: "contain",
-              filter: "contrast(1.05) saturate(1.06) drop-shadow(-20px 18px 28px rgba(10,16,24,0.22))",
+              objectPosition: "center center",
+              mixBlendMode: blendWhiteBg ? "multiply" : "normal",
+              filter: "contrast(1.05) saturate(1.05)",
             }}
           />
         </div>

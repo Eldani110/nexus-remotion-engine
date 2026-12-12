@@ -1711,7 +1711,10 @@ export async function composeDesign(params: {
     ? await importRawImageIfBase64({ asset: buildingObj, label: `${id}_building`, mediaDir, baseUrl })
     : undefined;
   const resolvedProduct = productObj
-    ? await importRawImageIfBase64({ asset: productObj, label: `${id}_product`, mediaDir, baseUrl })
+    ? template === "luxury_product_split"
+      ? (await prepareLogoAsset({ asset: recipe.productImage, mediaDir, cutoutsDir, baseUrl })) ||
+        (await importRawImageIfBase64({ asset: productObj, label: `${id}_product`, mediaDir, baseUrl }))
+      : await importRawImageIfBase64({ asset: productObj, label: `${id}_product`, mediaDir, baseUrl })
     : undefined;
   const resolvedProp = propObj
     ? await importRawImageIfBase64({ asset: propObj, label: `${id}_prop`, mediaDir, baseUrl })
