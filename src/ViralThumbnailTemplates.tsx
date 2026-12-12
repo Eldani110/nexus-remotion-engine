@@ -3841,3 +3841,209 @@ export const DocumentaryEpicCenter: React.FC<{
     </AbsoluteFill>
   );
 };
+
+// ============================================================================
+// 21. DUAL WORLD EMPIRE HOOK — Ref #21 ("ELON MUSK: / ¿CÓMO SE HIZO TAN / J*DIDAMENTE RICO?" · 2 Colliding Worlds + Centered Hero + Hand-Drawn Red Circle + 3-Line White/Yellow Hook)
+// ============================================================================
+
+export const DualWorldEmpireHook: React.FC<{
+  topLine: string; // e.g. "ELON MUSK:" (chunky bold white uppercase)
+  bottomLine1: string; // e.g. "¿CÓMO SE HIZO TAN" (chunky bold vivid yellow uppercase)
+  bottomLine2?: string; // e.g. "J*DIDAMENTE RICO?" (optional 2nd vivid yellow line)
+  subjectImage: string; // Centered hero portrait (head near top, shoulders anchored at bottom)
+  backgroundImage: string; // Left world / empire scene (e.g. Tesla / showroom / office)
+  rightBackgroundImage?: string; // Right world / empire scene (e.g. SpaceX / rocket / second venture)
+  accentColor?: string; // Default vivid electric yellow "#fdee00"
+  showRedCircle?: boolean; // Default true — organic hand-drawn red curiosity circle on right third!
+  subjectScale?: number;
+  font?: VideoFontName; // Default "Montserrat"
+}> = ({
+  topLine = "ELON MUSK:",
+  bottomLine1 = "¿CÓMO SE HIZO TAN",
+  bottomLine2 = "MULTIMILLONARIO?",
+  subjectImage,
+  backgroundImage,
+  rightBackgroundImage,
+  accentColor = "#fdee00",
+  showRedCircle = true,
+  subjectScale = 1,
+  font = "Montserrat",
+}) => {
+  const fontFamily = loadVideoFont(font);
+  const yellowLines = [bottomLine1, bottomLine2].filter((s): s is string => Boolean(s && s.trim()));
+  const longestYellow = yellowLines.reduce((a, b) => (b.length > a.length ? b : a), "");
+
+  const topSize = fitSingleLineFontSize(topLine.toUpperCase(), fontFamily, 820, 56, 82, 900);
+  const yellowSize = fitSingleLineFontSize(longestYellow.toUpperCase(), fontFamily, 1080, 52, 82, 900);
+  const safeScale = Math.max(0.75, Math.min(1.25, subjectScale));
+  const subjH = Math.round(692 * safeScale);
+
+  return (
+    <AbsoluteFill style={{ background: "#07090d", overflow: "hidden", fontFamily }}>
+      {/* Dual-World Seamless Split Backdrop (Left Empire + Right Empire colliding behind the centered hero!) */}
+      <AbsoluteFill data-layout-role="background" style={{ zIndex: 1 }}>
+        <Img
+          src={backgroundImage}
+          style={{
+            position: "absolute",
+            left: 0,
+            top: 0,
+            width: rightBackgroundImage ? "58%" : "100%",
+            height: "100%",
+            objectFit: "cover",
+            objectPosition: "center center",
+            filter: "contrast(1.12) saturate(1.18) brightness(0.92)",
+          }}
+        />
+
+        {rightBackgroundImage && (
+          <div
+            style={{
+              position: "absolute",
+              right: 0,
+              top: 0,
+              width: "58%",
+              height: "100%",
+              overflow: "hidden",
+              WebkitMaskImage:
+                "linear-gradient(to right, transparent 0%, rgba(0,0,0,1) 20%, rgba(0,0,0,1) 100%)",
+              maskImage:
+                "linear-gradient(to right, transparent 0%, rgba(0,0,0,1) 20%, rgba(0,0,0,1) 100%)",
+            }}
+          >
+            <Img
+              src={rightBackgroundImage}
+              style={{
+                width: "100%",
+                height: "100%",
+                objectFit: "cover",
+                objectPosition: "center center",
+                filter: "contrast(1.14) saturate(1.20) brightness(0.94)",
+              }}
+            />
+          </div>
+        )}
+      </AbsoluteFill>
+
+      {/* Organic Hand-Drawn Vivid Red Curiosity Circle on Right Focal Zone (optional!) */}
+      {showRedCircle && (
+        <svg
+          data-layout-ignore="true"
+          width="270"
+          height="335"
+          viewBox="0 0 270 335"
+          style={{
+            position: "absolute",
+            right: 26,
+            top: 66,
+            zIndex: 4,
+            pointerEvents: "none",
+            filter: "drop-shadow(0 6px 14px rgba(0,0,0,0.72))",
+          }}
+        >
+          <path
+            d="M 152 18 C 228 24, 258 106, 248 188 C 238 274, 182 322, 114 316 C 42 310, 14 232, 22 146 C 30 62, 92 14, 174 26"
+            fill="none"
+            stroke="#e11d1d"
+            strokeWidth="12"
+            strokeLinecap="round"
+          />
+        </svg>
+      )}
+
+      {/* Centered Dominant Hero Portrait */}
+      <div
+        style={{
+          position: "absolute",
+          left: "50%",
+          transform: "translateX(-50%)",
+          bottom: -14,
+          height: subjH,
+          display: "flex",
+          justifyContent: "center",
+          alignItems: "flex-end",
+          zIndex: 6,
+        }}
+      >
+        <Img
+          src={subjectImage}
+          style={{
+            height: "100%",
+            width: "auto",
+            maxWidth: "none",
+            display: "block",
+            filter: "contrast(1.07) saturate(1.06) drop-shadow(0 18px 40px rgba(0,0,0,0.88))",
+          }}
+        />
+      </div>
+
+      {/* Smooth Lower Dark Scrim Guaranteeing 100% Crisp Legibility on the 3-Line Curiosity Hook */}
+      <AbsoluteFill
+        data-layout-ignore="true"
+        style={{
+          zIndex: 7,
+          pointerEvents: "none",
+          background:
+            "linear-gradient(to top, rgba(4,5,8,0.96) 0%, rgba(4,5,8,0.78) 28%, rgba(4,5,8,0.22) 48%, transparent 62%)",
+        }}
+      />
+
+      {/* Centered Bottom 3-Line High-CTR Curiosity Hook (White Top + Vivid Electric Yellow Bottom!) */}
+      <div
+        style={{
+          position: "absolute",
+          left: 48,
+          right: 48,
+          bottom: 22,
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "center",
+          textAlign: "center",
+          zIndex: 10,
+        }}
+      >
+        <span
+          style={{
+            fontFamily,
+            fontSize: topSize,
+            fontWeight: 900,
+            color: "#ffffff",
+            textTransform: "uppercase",
+            letterSpacing: "-0.025em",
+            lineHeight: 0.96,
+            whiteSpace: "nowrap",
+            paintOrder: "stroke fill",
+            WebkitTextStroke: "8px rgba(0,0,0,0.92)",
+            textShadow: "0 8px 24px rgba(0,0,0,0.96)",
+          }}
+        >
+          {topLine}
+        </span>
+
+        {yellowLines.map((ln, idx) => (
+          <span
+            key={idx}
+            style={{
+              fontFamily,
+              fontSize: yellowSize,
+              fontWeight: 900,
+              color: accentColor,
+              textTransform: "uppercase",
+              letterSpacing: "-0.025em",
+              lineHeight: 0.96,
+              marginTop: idx === 0 ? 4 : 2,
+              whiteSpace: "nowrap",
+              paintOrder: "stroke fill",
+              WebkitTextStroke: "8px rgba(0,0,0,0.94)",
+              textShadow: "0 8px 26px rgba(0,0,0,0.98)",
+            }}
+          >
+            {ln}
+          </span>
+        ))}
+      </div>
+
+      <FilmGrainOverlay opacity={0.05} />
+    </AbsoluteFill>
+  );
+};

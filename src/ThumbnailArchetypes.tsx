@@ -2394,6 +2394,7 @@ export {
   NarratorBioSepia,
   FounderTragedyStone,
   DocumentaryEpicCenter,
+  DualWorldEmpireHook,
   type WhiteboardCluster,
 } from "./ViralThumbnailTemplates";
 

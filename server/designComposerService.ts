@@ -46,7 +46,8 @@ export type DesignTemplateId =
   | "podcast_stacked_bars"
   | "narrator_bio_sepia"
   | "founder_tragedy_stone"
-  | "documentary_epic_center";
+  | "documentary_epic_center"
+  | "dual_world_empire_hook";
 
 export interface DesignAssetInput {
   url?: string;
@@ -301,6 +302,13 @@ export const DESIGN_TEMPLATES_CATALOG = [
     bestFor: "Mega-documentales de biografías, multimillonarios, imperios tech o hazañas: protagonista imponente centrado de piso a techo + montaje escénico luminoso de fondo (con props opcionales izquierda/derecha) + barra vertical naranja/ámbar y 2 líneas blancas abajo a la izquierda",
     requiredFields: ["headline", "subject", "background"],
     optionalFields: ["topLine", "mainStat", "productImage", "archivePhoto", "accentColor", "subjectScale"],
+  },
+  {
+    id: "dual_world_empire_hook",
+    label: "Imperio 2 Mundos + Gancho Amarillo Inferior (Estilo 'ELON MUSK: ¿CÓMO SE HIZO TAN RICO?')",
+    bestFor: "Documentales virales de fortuna, magnates o 2 negocios/mundos de un mismo personaje: 2 fotos de fondo fusionadas suavemente izquierda/derecha detrás de un protagonista centrado + círculo rojo dibujado a mano opcional + titular gancho centrado de 3 líneas (blanco arriba + amarillo eléctrico abajo)",
+    requiredFields: ["topLine", "mainStat", "subject", "background"],
+    optionalFields: ["rightBackground", "highlightPill", "accentColor", "subjectScale"],
   },
 ] as const;
 
@@ -1026,6 +1034,41 @@ function buildArchetypeJsx(params: {
     };
   }
 
+  if (template === "dual_world_empire_hook") {
+    const topL = (recipe.topLine || (recipe.brandName ? `${recipe.brandName}:` : "ELON MUSK:")).trim();
+    const rawBottom = (recipe.mainStat || recipe.headline || "¿CÓMO SE HIZO TAN\nMULTIMILLONARIO?").trim();
+    let b1 = rawBottom;
+    let b2 = (recipe.highlightPill || "").trim();
+    if (!b2) {
+      if (rawBottom.includes("\n")) {
+        const parts = rawBottom.split(/\n+/).map((p) => p.trim()).filter(Boolean);
+        b1 = parts[0] || rawBottom;
+        b2 = parts.slice(1).join(" ");
+      } else {
+        const words = rawBottom.split(/\s+/).filter(Boolean);
+        if (words.length >= 4) {
+          const mid = Math.ceil(words.length / 2);
+          b1 = words.slice(0, mid).join(" ");
+          b2 = words.slice(mid).join(" ");
+        }
+      }
+    }
+    const rightWorld = resolvedRightBg || resolvedArchivePhoto || "";
+    return {
+      imports: ["DualWorldEmpireHook"],
+      jsx: `<DualWorldEmpireHook
+        topLine=${escapeJsStr(topL)}
+        bottomLine1=${escapeJsStr(b1)}
+        ${b2 ? `bottomLine2=${escapeJsStr(b2)}` : ""}
+        subjectImage=${escapeJsStr(resolvedSubject || resolvedLeft || "")}
+        backgroundImage=${escapeJsStr(resolvedBg || "")}
+        ${rightWorld ? `rightBackgroundImage=${escapeJsStr(rightWorld)}` : ""}
+        accentColor=${escapeJsStr(recipe.accentColor && recipe.accentColor !== "auto" ? effectiveAccent : "#fdee00")}
+        subjectScale={${singleSubjectScale}}${fontProp}
+      />`,
+    };
+  }
+
   if (template === "podcast_hero_quote") {
     const tint =
       recipe.tintColor !== undefined
@@ -1244,6 +1287,7 @@ export async function composeDesign(params: {
     narrator_bio_sepia: "history_vintage",
     founder_tragedy_stone: "dark_drama",
     documentary_epic_center: "wealth_luxury",
+    dual_world_empire_hook: "wealth_luxury",
   };
 
   const buildingObj = normalizeAssetObj(recipe.buildingImage);
@@ -1583,6 +1627,7 @@ export default ${id};
     "narrator_bio_sepia",
     "founder_tragedy_stone",
     "documentary_epic_center",
+    "dual_world_empire_hook",
     "concept_diagram_behind",
     "curve_story_grid",
     "brand_history",
