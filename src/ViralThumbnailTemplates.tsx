@@ -4482,3 +4482,311 @@ export const EditorialDuotoneLive: React.FC<{
     </AbsoluteFill>
   );
 };
+
+// ============================================================================
+// 24. ENSEMBLE CEO LINEUP — Ref #24 ("Así trabajan los CEOs" · 5-Person / 3-Person Cinematic Depth Pyramid + Dark Architectural Backdrop + Minimalist Top-Left Mark + Clean Sentence-Case Bottom-Left Headline)
+// ============================================================================
+
+export const EnsembleCeoLineup: React.FC<{
+  headline?: string; // e.g. "Así trabajan los CEOs" (sentence-case editorial typography, auto-balanced to 2 crisp lines!)
+  topLine?: string; // Optional explicit line 1 (e.g. "Así trabajan")
+  bottomLine?: string; // Optional explicit line 2 (e.g. "los CEOs")
+  highlightWord?: string; // Optional accent word tint (defaults to pure white like the reference)
+  backgroundImage: string; // Moody dark skyscrapers / corporate skyline / architectural scene
+  subjectImage: string; // Center frontmost hero (Layer 3 — largest, sharpest, front-and-center!)
+  leftSubjectImage?: string; // Inner-left figure (Layer 2 — mid depth, tucked behind center hero's left shoulder)
+  rightSubjectImage?: string; // Inner-right figure (Layer 2 — mid depth, tucked behind center hero's right shoulder)
+  farLeftSubjectImage?: string; // Outer far-left figure (Layer 1 — deepest back-left edge)
+  farRightSubjectImage?: string; // Outer far-right figure (Layer 1 — deepest back-right edge)
+  logoImage?: string; // Optional minimalist top-left brand icon/emblem
+  invertLogoToWhite?: boolean; // Default true for crisp white editorial corner mark
+  accentColor?: string; // Optional highlight word color (only applied if highlightWord is set)
+  subjectScale?: number; // Unified subtle scale multiplier across the ensemble (0.8..1.18)
+  backgroundBrightness?: number; // Default 1 (multiplies base moody 0.38 brightness)
+  font?: VideoFontName; // Default "Montserrat"
+}> = ({
+  headline = "Así trabajan los CEOs",
+  topLine,
+  bottomLine,
+  highlightWord,
+  backgroundImage,
+  subjectImage,
+  leftSubjectImage,
+  rightSubjectImage,
+  farLeftSubjectImage,
+  farRightSubjectImage,
+  logoImage,
+  invertLogoToWhite = false,
+  accentColor = "#98ca3f",
+  subjectScale = 1,
+  backgroundBrightness = 1,
+  font = "Montserrat",
+}) => {
+  const fontFamily = loadVideoFont(font);
+  const safeScale = Math.max(0.78, Math.min(1.18, subjectScale));
+  const bgBright = Math.max(0.18, Math.min(0.75, 0.38 * backgroundBrightness));
+
+  // Resolve crisp 2-line editorial sentence-case headline (preserving exact capitalization!)
+  let line1 = (topLine || "").trim();
+  let line2 = (bottomLine || "").trim();
+  if (!line1) {
+    const clean = (headline || "Así trabajan los CEOs").trim();
+    if (clean.includes("\n")) {
+      const parts = clean.split(/\n+/).map((p) => p.trim()).filter(Boolean);
+      line1 = parts[0] || clean;
+      line2 = parts.slice(1).join(" ");
+    } else {
+      const tokens = clean.split(/\s+/).filter(Boolean);
+      if (tokens.length >= 3) {
+        const splitIdx = Math.ceil(tokens.length / 2);
+        line1 = tokens.slice(0, splitIdx).join(" ");
+        line2 = tokens.slice(splitIdx).join(" ");
+      } else {
+        line1 = clean;
+      }
+    }
+  }
+  const longestLine = line2.length > line1.length ? line2 : line1;
+  const titleSize = fitSingleLineFontSize(longestLine, fontFamily, 430, 48, 70, 800);
+  const targetNorm = (highlightWord || "").trim().toLowerCase();
+
+  const renderLineTokens = (text: string) => {
+    const words = text.split(/\s+/).filter(Boolean);
+    return words.map((w, idx) => {
+      const cleanToken = w.replace(/[¿?¡!.,;:]/g, "").toLowerCase();
+      const isMatch = Boolean(targetNorm) && (cleanToken === targetNorm || targetNorm.split(/\s+/).includes(cleanToken));
+      return (
+        <React.Fragment key={idx}>
+          <span style={{ color: isMatch ? accentColor : "#ffffff" }}>{w}</span>
+          {idx < words.length - 1 ? " " : ""}
+        </React.Fragment>
+      );
+    });
+  };
+
+  // Detect 5-person vs 3-person pyramid so horizontal rhythm stays balanced either way!
+  const hasOuterPair = Boolean(farLeftSubjectImage || farRightSubjectImage);
+  const farLeftH = Math.round(552 * safeScale);
+  const farRightH = Math.round(548 * safeScale);
+  const innerLeftH = Math.round((hasOuterPair ? 580 : 604) * safeScale);
+  const innerRightH = Math.round((hasOuterPair ? 576 : 600) * safeScale);
+  const centerH = Math.round(644 * safeScale);
+
+  const innerLeftCenterX = hasOuterPair ? 378 : 288;
+  const innerRightCenterX = hasOuterPair ? 902 : 992;
+
+  // Helper to anchor each portrait by exact face horizontal center regardless of cutout aspect ratio
+  const renderAnchoredPerson = (opts: {
+    src: string;
+    centerX: number;
+    height: number;
+    bottom: number;
+    zIndex: number;
+    filter: string;
+    role: string;
+  }) => {
+    const boxW = 640;
+    return (
+      <div
+        data-layout-role={opts.role}
+        style={{
+          position: "absolute",
+          left: Math.round(opts.centerX - boxW / 2),
+          bottom: opts.bottom,
+          width: boxW,
+          height: opts.height,
+          display: "flex",
+          justifyContent: "center",
+          alignItems: "flex-end",
+          zIndex: opts.zIndex,
+          pointerEvents: "none",
+        }}
+      >
+        <Img
+          src={opts.src}
+          style={{
+            height: "100%",
+            width: "auto",
+            maxWidth: "none",
+            objectFit: "contain",
+            objectPosition: "bottom center",
+            filter: opts.filter,
+          }}
+        />
+      </div>
+    );
+  };
+
+  return (
+    <AbsoluteFill style={{ background: "#080b0f", overflow: "hidden", fontFamily }}>
+      {/* Moody Dark Architectural / City Skyline Backdrop */}
+      <AbsoluteFill data-layout-role="background" style={{ zIndex: 1 }}>
+        {backgroundImage && (
+          <Img
+            src={backgroundImage}
+            style={{
+              width: "100%",
+              height: "100%",
+              objectFit: "cover",
+              objectPosition: "50% 40%",
+              filter: `grayscale(0.72) contrast(1.22) brightness(${bgBright.toFixed(2)}) blur(1.4px)`,
+            }}
+          />
+        )}
+      </AbsoluteFill>
+
+      {/* Atmospheric Mist + Subtle Top-Center Studio Rim Backlight behind the pyramid */}
+      <AbsoluteFill
+        data-layout-ignore="true"
+        style={{
+          zIndex: 2,
+          pointerEvents: "none",
+          background:
+            "radial-gradient(ellipse 68% 56% at 50% 26%, rgba(108,118,130,0.28) 0%, rgba(44,52,60,0.14) 48%, rgba(5,7,10,0.78) 100%), linear-gradient(90deg, rgba(4,6,9,0.68) 0%, transparent 18%, transparent 82%, rgba(4,6,9,0.68) 100%)",
+        }}
+      />
+
+      {/* Layer 1 (Back Row): Outer Far-Left & Far-Right Figures */}
+      {farLeftSubjectImage &&
+        renderAnchoredPerson({
+          src: farLeftSubjectImage,
+          centerX: 146,
+          height: farLeftH,
+          bottom: -14,
+          zIndex: 3,
+          filter: "brightness(0.76) contrast(1.06) saturate(0.80) drop-shadow(10px 8px 22px rgba(0,0,0,0.80))",
+          role: "subject-far-left",
+        })}
+      {farRightSubjectImage &&
+        renderAnchoredPerson({
+          src: farRightSubjectImage,
+          centerX: 1136,
+          height: farRightH,
+          bottom: -14,
+          zIndex: 3,
+          filter: "brightness(0.76) contrast(1.06) saturate(0.80) drop-shadow(-10px 8px 22px rgba(0,0,0,0.80))",
+          role: "subject-far-right",
+        })}
+
+      {/* Layer 2 (Mid Row): Inner-Left & Inner-Right Figures tucked behind center hero */}
+      {leftSubjectImage &&
+        renderAnchoredPerson({
+          src: leftSubjectImage,
+          centerX: innerLeftCenterX,
+          height: innerLeftH,
+          bottom: -14,
+          zIndex: 4,
+          filter: "brightness(0.88) contrast(1.07) saturate(0.90) drop-shadow(12px 10px 26px rgba(0,0,0,0.86))",
+          role: "subject-left",
+        })}
+      {rightSubjectImage &&
+        renderAnchoredPerson({
+          src: rightSubjectImage,
+          centerX: innerRightCenterX,
+          height: innerRightH,
+          bottom: -14,
+          zIndex: 4,
+          filter: "brightness(0.88) contrast(1.07) saturate(0.90) drop-shadow(-12px 10px 26px rgba(0,0,0,0.86))",
+          role: "subject-right",
+        })}
+
+      {/* Layer 3 (Frontmost Star): Center Hero anchoring the V-Pyramid */}
+      {subjectImage &&
+        renderAnchoredPerson({
+          src: subjectImage,
+          centerX: 640,
+          height: centerH,
+          bottom: -16,
+          zIndex: 6,
+          filter: "brightness(1.04) contrast(1.07) saturate(1.05) drop-shadow(0 16px 38px rgba(0,0,0,0.95))",
+          role: "subject",
+        })}
+
+      {/* Targeted Bottom-Left & Lower-Edge Editorial Shadow Scrim (guarantees razor-sharp white text over any outfit) */}
+      <AbsoluteFill
+        data-layout-ignore="true"
+        style={{
+          zIndex: 8,
+          pointerEvents: "none",
+          background:
+            "radial-gradient(ellipse 46% 38% at 18% 86%, rgba(4,6,10,0.90) 0%, rgba(4,6,10,0.58) 54%, transparent 100%), linear-gradient(to top, rgba(4,6,10,0.80) 0%, rgba(4,6,10,0.24) 18%, transparent 34%)",
+        }}
+      />
+
+      {/* Optional Minimalist Top-Left Brand Emblem */}
+      {logoImage && (
+        <div
+          style={{
+            position: "absolute",
+            top: 44,
+            left: 78,
+            zIndex: 10,
+            display: "flex",
+            alignItems: "center",
+          }}
+        >
+          <Img
+            src={logoImage}
+            style={{
+              height: 60,
+              width: "auto",
+              maxWidth: 112,
+              objectFit: "contain",
+              filter: invertLogoToWhite
+                ? "brightness(0) invert(1) drop-shadow(0 4px 14px rgba(0,0,0,0.72))"
+                : "drop-shadow(0 4px 14px rgba(0,0,0,0.72))",
+            }}
+          />
+        </div>
+      )}
+
+      {/* Clean Bottom-Left Editorial Sentence-Case Headline (Overlaps Left Blazers Naturally) */}
+      <div
+        style={{
+          position: "absolute",
+          left: 76,
+          bottom: 54,
+          maxWidth: 580,
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "flex-start",
+          zIndex: 10,
+        }}
+      >
+        <span
+          style={{
+            fontFamily,
+            fontSize: titleSize,
+            fontWeight: 800,
+            color: "#ffffff",
+            lineHeight: 1.06,
+            letterSpacing: "-0.025em",
+            whiteSpace: "nowrap",
+            textShadow: "0 8px 26px rgba(0,0,0,0.90), 0 2px 6px rgba(0,0,0,0.95)",
+          }}
+        >
+          {renderLineTokens(line1)}
+        </span>
+        {line2 && (
+          <span
+            style={{
+              fontFamily,
+              fontSize: titleSize,
+              fontWeight: 800,
+              color: "#ffffff",
+              lineHeight: 1.06,
+              letterSpacing: "-0.025em",
+              whiteSpace: "nowrap",
+              marginTop: 2,
+              textShadow: "0 8px 26px rgba(0,0,0,0.90), 0 2px 6px rgba(0,0,0,0.95)",
+            }}
+          >
+            {renderLineTokens(line2)}
+          </span>
+        )}
+      </div>
+
+      <FilmGrainOverlay opacity={0.045} />
+    </AbsoluteFill>
+  );
+};

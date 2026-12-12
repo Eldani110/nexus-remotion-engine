@@ -49,7 +49,8 @@ export type DesignTemplateId =
   | "documentary_epic_center"
   | "dual_world_empire_hook"
   | "brand_liquid_emblem"
-  | "editorial_duotone_live";
+  | "editorial_duotone_live"
+  | "ensemble_ceo_lineup";
 
 export interface DesignAssetInput {
   url?: string;
@@ -75,6 +76,7 @@ export interface ComposeDesignRecipe {
   prefixText?: string;
   brandName?: string;
   headline?: string;
+  subtitle?: string;
   topLine?: string;
   mainStat?: string;
   highlightPill?: string;
@@ -114,6 +116,8 @@ export interface ComposeDesignRecipe {
   subject?: AssetInputOrString;
   leftSubject?: AssetInputOrString;
   rightSubject?: AssetInputOrString;
+  farLeftSubject?: AssetInputOrString;
+  farRightSubject?: AssetInputOrString;
   logo?: AssetInputOrString;
   productImage?: AssetInputOrString;
   propImage?: AssetInputOrString;
@@ -325,6 +329,13 @@ export const DESIGN_TEMPLATES_CATALOG = [
     bestFor: "Clases en vivo, finanzas, economía, tecnología, análisis corporativos o webinars SIN persona encima: foto simbólica pura en duotono del color de marca a sangre completa + marca y etiqueta 'LIVE' arriba izquierda + titular editorial en oración con 1 palabra resaltada en color vibrante sin caja",
     requiredFields: ["headline", "background"],
     optionalFields: ["highlightWord", "brandBadge", "subBadge", "accentColor", "tintColor"],
+  },
+  {
+    id: "ensemble_ceo_lineup",
+    label: "Pirámide de Líderes / Elenco de 3 o 5 CEOs (Estilo 'Así trabajan los CEOs')",
+    bestFor: "Videos de liderazgo, rankings, hábitos de CEOs, equipos directivos, industrias, mesas redondas o análisis de varios protagonistas: pirámide cinematográfica en 3 planos de profundidad (1 protagonista central en primer plano + 2 figuras medias + 2 figuras exteriores opcionales) sobre rascacielos/ciudad oscura con neblina + logo minimalista opcional arriba izquierda + titular limpio en oración abajo izquierda",
+    requiredFields: ["headline", "subject", "leftSubject", "rightSubject", "background"],
+    optionalFields: ["farLeftSubject", "farRightSubject", "topLine", "bottomHook", "highlightWord", "logo", "invertLogoToWhite", "accentColor", "subjectScale", "backgroundBrightness"],
   },
 ] as const;
 
@@ -638,6 +649,8 @@ function buildArchetypeJsx(params: {
   resolvedSubject?: string;
   resolvedLeft?: string;
   resolvedRight?: string;
+  resolvedFarLeft?: string;
+  resolvedFarRight?: string;
   resolvedLogo?: string;
   resolvedProduct?: string;
   resolvedProp?: string;
@@ -657,6 +670,8 @@ function buildArchetypeJsx(params: {
     resolvedSubject,
     resolvedLeft,
     resolvedRight,
+    resolvedFarLeft,
+    resolvedFarRight,
     resolvedLogo,
     resolvedProduct,
     resolvedProp,
@@ -840,7 +855,7 @@ function buildArchetypeJsx(params: {
         backgroundImage=${escapeJsStr(resolvedBg || "")}
         ${resolvedSubject ? `subjectImage=${escapeJsStr(resolvedSubject)}` : ""}
         glowColor=${escapeJsStr(rawGlow)}
-        subjectScale={${subjScale}}
+        subjectScale={${singleSubjectScale}}
         ${recipe.subjectOffsetX ? `subjectOffsetX={${recipe.subjectOffsetX}}` : ""}
         ${recipe.subjectOffsetY ? `subjectOffsetY={${recipe.subjectOffsetY}}` : ""}
         backgroundBrightness={${bgBrightNum}}
@@ -905,7 +920,7 @@ function buildArchetypeJsx(params: {
         ${speaker ? `speakerName=${escapeJsStr(speaker)}` : ""}
         subjectImage=${escapeJsStr(resolvedSubject || resolvedLeft || "")}
         accentColor=${escapeJsStr(recipe.accentColor && recipe.accentColor !== "auto" ? effectiveAccent : "#38a7f8")}
-        subjectScale={${subjScale}}
+        subjectScale={${singleSubjectScale}}
         ${recipe.subjectOffsetX ? `subjectOffsetX={${recipe.subjectOffsetX}}` : ""}${fontProp}
       />`,
     };
@@ -935,7 +950,7 @@ function buildArchetypeJsx(params: {
         backgroundImage=${escapeJsStr(resolvedBg || "")}
         subjectImage=${escapeJsStr(resolvedSubject || resolvedRight || "")}
         accentColor=${escapeJsStr(recipe.accentColor && recipe.accentColor !== "auto" ? effectiveAccent : "#facc15")}
-        subjectScale={${subjScale}}
+        subjectScale={${singleSubjectScale}}
         ${recipe.subjectOffsetX ? `subjectOffsetX={${recipe.subjectOffsetX}}` : ""}${fontProp}
       />`,
     };
@@ -1116,6 +1131,31 @@ function buildArchetypeJsx(params: {
         ${recipe.subBadge ? `tagText=${escapeJsStr(recipe.subBadge)}` : ""}
         baseColor=${escapeJsStr(baseC)}
         accentColor=${escapeJsStr(accC)}${fontProp}
+      />`,
+    };
+  }
+
+  if (template === "ensemble_ceo_lineup") {
+    const hlWord = (recipe.highlightWord || "").trim();
+    const bottomL = (recipe.bottomHook || recipe.mainStat || "").trim();
+    return {
+      imports: ["EnsembleCeoLineup"],
+      jsx: `<EnsembleCeoLineup
+        headline=${escapeJsStr(recipe.headline || "Así trabajan los CEOs")}
+        ${recipe.topLine ? `topLine=${escapeJsStr(recipe.topLine)}` : ""}
+        ${bottomL ? `bottomLine=${escapeJsStr(bottomL)}` : ""}
+        ${hlWord ? `highlightWord=${escapeJsStr(hlWord)}` : ""}
+        backgroundImage=${escapeJsStr(resolvedBg || "")}
+        subjectImage=${escapeJsStr(resolvedSubject || "")}
+        ${resolvedLeft ? `leftSubjectImage=${escapeJsStr(resolvedLeft)}` : ""}
+        ${resolvedRight ? `rightSubjectImage=${escapeJsStr(resolvedRight)}` : ""}
+        ${resolvedFarLeft ? `farLeftSubjectImage=${escapeJsStr(resolvedFarLeft)}` : ""}
+        ${resolvedFarRight ? `farRightSubjectImage=${escapeJsStr(resolvedFarRight)}` : ""}
+        ${resolvedLogo ? `logoImage=${escapeJsStr(resolvedLogo)}` : ""}
+        ${recipe.invertLogoToWhite !== undefined ? `invertLogoToWhite={${Boolean(recipe.invertLogoToWhite)}}` : ""}
+        accentColor=${escapeJsStr(effectiveAccent)}
+        subjectScale={${singleSubjectScale}}
+        backgroundBrightness={${bgBrightNum}}${fontProp}
       />`,
     };
   }
@@ -1341,6 +1381,7 @@ export async function composeDesign(params: {
     dual_world_empire_hook: "wealth_luxury",
     brand_liquid_emblem: "minimal_clean",
     editorial_duotone_live: "finance_market",
+    ensemble_ceo_lineup: "dark_drama",
   };
 
   const buildingObj = normalizeAssetObj(recipe.buildingImage);
@@ -1417,7 +1458,7 @@ export async function composeDesign(params: {
 
   // 4. Prepare & bust-normalize subjects in parallel
   const defaultTone = recipe.tone || (template === "brand_history" ? "warm_sepia" : "natural");
-  const [subjRes, leftRes, rightRes] = await Promise.all([
+  const [subjRes, leftRes, rightRes, farLeftRes, farRightRes] = await Promise.all([
     prepareSubjectAsset({
       asset: recipe.subject,
       label: `${id}_subject`,
@@ -1441,6 +1482,26 @@ export async function composeDesign(params: {
     prepareSubjectAsset({
       asset: recipe.rightSubject,
       label: `${id}_right`,
+      defaultTone,
+      defaultRimColor: accentColor,
+      defaultRimSide: "left",
+      mediaDir,
+      cutoutsDir,
+      baseUrl,
+    }),
+    prepareSubjectAsset({
+      asset: recipe.farLeftSubject,
+      label: `${id}_far_left`,
+      defaultTone,
+      defaultRimColor: highlightColor,
+      defaultRimSide: "right",
+      mediaDir,
+      cutoutsDir,
+      baseUrl,
+    }),
+    prepareSubjectAsset({
+      asset: recipe.farRightSubject,
+      label: `${id}_far_right`,
       defaultTone,
       defaultRimColor: accentColor,
       defaultRimSide: "left",
@@ -1485,6 +1546,8 @@ export async function composeDesign(params: {
     resolvedSubject: subjRes?.url,
     resolvedLeft: leftRes?.url,
     resolvedRight: rightRes?.url,
+    resolvedFarLeft: farLeftRes?.url,
+    resolvedFarRight: farRightRes?.url,
     resolvedLogo,
     resolvedProduct,
     resolvedProp,
@@ -1527,6 +1590,8 @@ export async function composeDesign(params: {
       resolvedSubject: subjRes?.url,
       resolvedLeft: leftRes?.url,
       resolvedRight: rightRes?.url,
+      resolvedFarLeft: farLeftRes?.url,
+      resolvedFarRight: farRightRes?.url,
       resolvedLogo,
       resolvedProduct,
       resolvedProp,
@@ -1546,6 +1611,8 @@ export async function composeDesign(params: {
       resolvedSubject: subjRes?.url,
       resolvedLeft: leftRes?.url,
       resolvedRight: rightRes?.url,
+      resolvedFarLeft: farLeftRes?.url,
+      resolvedFarRight: farRightRes?.url,
       resolvedLogo,
       resolvedProduct,
       resolvedProp,

@@ -2397,6 +2397,7 @@ export {
   DualWorldEmpireHook,
   BrandLiquidEmblem,
   EditorialDuotoneLive,
+  EnsembleCeoLineup,
   type WhiteboardCluster,
 } from "./ViralThumbnailTemplates";
 
