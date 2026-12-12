@@ -2410,3 +2410,11 @@ export {
   type WhiteboardCluster,
 } from "./ViralThumbnailTemplates";
 
+export {
+  DesignLayerStage,
+  type LayerTransformOverride,
+  type ExtraDesignLayer,
+  type DesignLayerStageProps,
+} from "./DesignLayerStage";
+
+

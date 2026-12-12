@@ -111,10 +111,15 @@ import {
 import {
   composeDesign,
   DESIGN_TEMPLATES_CATALOG,
+  editDesignLayers,
   refineDesign,
+  rollbackDesign,
   type ComposeDesignRecipe,
   type DesignTemplateId,
+  type SemanticLayerAction,
 } from "./designComposerService";
+import { inspectDesignLayers } from "./spatialLayerService";
+import sharp from "sharp";
 import {
   AI_BACKGROUND_CATEGORIES,
   getAiBackgroundsDir,
@@ -746,9 +751,12 @@ function buildCapabilitiesPayload() {
         searchAiBackgrounds: "GET /ai-backgrounds/search?category=editorial_office|podcast_studio|rivalry_vs|wealth_luxury|tech_cyber|finance_market|history_vintage|dark_drama|studio_spotlight|abstract_energy|space_epic|mystery_crime|minimal_clean&q=... (busca fondos TEMÁTICOS de alta calidad en Fotografía Editorial HD + Pixabay AI + Wallhaven 16:9 + Bóveda filtrada por tema, con Hoja Visual #01..#09 para inspección)",
         selectAiBackground: "POST /ai-backgrounds/select (descarga/cachea localmente en 16:9 HD un fondo del Banco de Fondos IA listo para compose_design o PhotoBackdrop)",
         importAiBackground: "POST /ai-backgrounds/import (guarda tus propios fondos hechos con Midjourney/Flux/Leonardo desde el chat attachmentIndex, URL o localPath en la bóveda permanente)",
-        composeDesign: "POST /design/compose (MOTOR ESTUDIO DE 36 PLANTILLAS VIRALES CALIBRADAS — elige la plantilla exacta según el tipo de video: empire_origin, narrator_bio_sepia, founder_tragedy_stone, documentary_epic_center, dual_world_empire_hook, brand_liquid_emblem, editorial_duotone_live, ensemble_ceo_lineup, editorial_split_question, podcast_guest_truth, creator_white_props, keynote_stage_gold, speaker_yellow_box, creator_arc_workflow, icon_swarm_banner, brand_crown_growth, luxury_product_split, monochrome_brand_drama, downfall_arrow_logo, origin_product_vintage, rivalry_dual, brand_history, podcast_hero_quote, podcast_faceoff_bold, dark_studio_podcast, debate_hero_column, podcast_stacked_bars, intimate_glow_portrait, editorial_bw_highlight, mentor_keynote_waves, geopolitics_news_split, concept_diagram_behind, curve_story_grid, editorial_collage, split_compare, before_after_clean; genera TSX 100% editable en src/custom/ que puedes pulir con refine_design o patch_composition + render_design)",
-        refineDesign: "POST /design/refine (atajo semántico para retocar una composición creada con compose_design; para cambios creativos libres edita directo el TSX con patch_composition + render_design)",
-        listDesignTemplates: "GET /design/templates (lista las 20 plantillas virales calibradas de YouTube y sus campos JSON exactos)",
+        composeDesign: "POST /design/compose (MOTOR ESTUDIO DE 36 PLANTILLAS VIRALES CALIBRADAS — elige la plantilla exacta según el tipo de video: empire_origin, narrator_bio_sepia, founder_tragedy_stone, documentary_epic_center, dual_world_empire_hook, brand_liquid_emblem, editorial_duotone_live, ensemble_ceo_lineup, editorial_split_question, podcast_guest_truth, creator_white_props, keynote_stage_gold, speaker_yellow_box, creator_arc_workflow, icon_swarm_banner, brand_crown_growth, luxury_product_split, monochrome_brand_drama, downfall_arrow_logo, origin_product_vintage, rivalry_dual, brand_history, podcast_hero_quote, podcast_faceoff_bold, dark_studio_podcast, debate_hero_column, podcast_stacked_bars, intimate_glow_portrait, editorial_bw_highlight, mentor_keynote_waves, geopolitics_news_split, concept_diagram_behind, curve_story_grid, editorial_collage, split_compare, before_after_clean; genera TSX envuelto en <DesignLayerStage> editable por capas + Rayos X Espaciales reales + snapshot v1 para rollback)",
+        refineDesign: "POST /design/refine (atajo semántico para cambiar textos, colores, escala global o reemplazar fotos/fondos de un diseño creado con compose_design)",
+        inspectLayers: "POST /design/inspect-layers (INSPECTOR ESPACIAL REAL DE CAPAS EN CHROMIUM 1:1 + SHARP ALFA: mide cajas visibles reales visibleBox sin transparencia, zIndex, eyeLineY y faceDangerBox de cada persona, matriz de colisiones/solapes, zonas libres freeZones y genera Rayos X reales con coordenadas en 1280x720)",
+        editLayers: "POST /design/edit-layers (MANIPULACIÓN QUIRÚRGICA DE CAPAS + SOLVERS SEMÁNTICOS: mueve dx/dy, escala, voltea flipX, rota, reordena zIndex, oculta visible:false, iguala iluminación brightness/contrast/saturate/warmth, agrega/elimina capas extra image/text/glow/arrow o ejecuta semanticActions: align_eye_lines, fix_overlaps, put_text_behind_subject, put_text_in_front, connect_arrow)",
+        rollbackDesign: "POST /design/rollback (HISTORIAL & UNDO: revierte al instante un diseño a su versión anterior vN si una iteración empeoró la composición)",
+        listDesignTemplates: "GET /design/templates (lista las 36 plantillas virales calibradas de YouTube y sus campos JSON exactos)",
         renderDesign: "POST /design/render (MOTOR PRINCIPAL DE ESTUDIO LIBRE — renderiza cualquier composición TSX personalizada de miniatura, post, infografía o flyer en PNG/JPG/WebP a resolución completa en ~2s + ejecuta Auditoría DOM Rayos X en Chromium 1:1 + Contraste Local WCAG detrás de cada texto + Mapa de Peso Visual por Cuadrantes + test 240px móvil + control automático de hombros)",
         analyzeReference: "POST /design/analyze-reference (Reference Blueprint Extractor: analiza cualquier imagen de referencia —URL, localPath o chat attachmentIndex— y devuelve dimensiones/preset, paleta HEX real, temperatura de luz, mapa de peso visual por cuadrantes y receta de grilla/SmartPortrait para clonar su arquitectura profesional con tu contenido)",
         auditDesign: "POST /design/audit (auditoría matemática + TSX de un diseño/miniatura ya creado o renderizado: score 0-100, visualBalance por cuadrantes, darkPixelPct, contrastSpread, zona 14:25 y defectos accionables)",
@@ -2749,6 +2757,165 @@ apiRouter.post("/design/refine", async (req, res) => {
     const result = await refineDesign({
       designId,
       changes: changes as Partial<ComposeDesignRecipe> & { swapSubjects?: boolean },
+      projectRoot: PROJECT_ROOT,
+      mediaDir: MEDIA_DIR,
+      cutoutsDir: CUTOUTS_DIR,
+      designsDir: DESIGNS_DIR,
+      baseUrl: getBaseUrl(req),
+      ensureBundle,
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+apiRouter.post("/design/inspect-layers", async (req, res) => {
+  try {
+    const body = flattenDesignRequestBody(req.body);
+    const compositionId = String(body.designId || body.compositionId || body.composition || body.id || "").trim();
+    if (!compositionId) {
+      res.status(400).json({ error: "Debes indicar 'designId' (o 'compositionId') para inspeccionar sus capas reales." });
+      return;
+    }
+    const frame = typeof body.frame === "number" && Number.isFinite(body.frame) ? Math.max(0, Math.round(body.frame)) : 0;
+    const serveUrl = await ensureBundle(false);
+    const baseUrl = getBaseUrl(req);
+    fs.mkdirSync(DESIGNS_DIR, { recursive: true });
+
+    let renderedImagePath: string | undefined;
+    try {
+      const candidates = fs
+        .readdirSync(DESIGNS_DIR)
+        .filter((f) => f.startsWith(`${compositionId}_`) && /\.(png|jpe?g|webp)$/i.test(f) && !f.includes("_xray_"))
+        .map((f) => ({ f, mtime: fs.statSync(path.join(DESIGNS_DIR, f)).mtimeMs }))
+        .sort((a, b) => b.mtime - a.mtime);
+      if (candidates.length > 0) {
+        renderedImagePath = path.join(DESIGNS_DIR, candidates[0].f);
+      }
+    } catch {
+      // ignore
+    }
+    if (!renderedImagePath) {
+      const quickOut = path.join(DESIGNS_DIR, `${compositionId}_inspect_${Date.now()}.png`);
+      const comp = await selectComposition({ serveUrl, id: compositionId, inputProps: {} });
+      await renderStill({
+        composition: comp,
+        serveUrl,
+        output: quickOut,
+        frame,
+        imageFormat: "png",
+      });
+      renderedImagePath = quickOut;
+    }
+
+    const xrayName = `${compositionId}_xray_${Date.now()}.jpg`;
+    const xrayPath = path.join(DESIGNS_DIR, xrayName);
+    const inspection = await inspectDesignLayers({
+      serveUrl,
+      compositionId,
+      frame,
+      mediaDir: MEDIA_DIR,
+      renderedImagePath,
+      outXrayPath: xrayPath,
+      baseUrl,
+    });
+
+    const stills: Array<Record<string, unknown>> = [];
+    let xRayUrl: string | undefined;
+    if (inspection.xrayImagePath && fs.existsSync(inspection.xrayImagePath)) {
+      const resizedBuf = await sharp(inspection.xrayImagePath)
+        .resize({ width: 1024, withoutEnlargement: true })
+        .jpeg({ quality: 86, mozjpeg: true })
+        .toBuffer();
+      const meta = await sharp(resizedBuf).metadata();
+      xRayUrl = `${baseUrl}/media/designs/${encodeURIComponent(xrayName)}`;
+      inspection.xrayImageUrl = xRayUrl;
+      stills.push({
+        label: `Inspector Espacial de Capas — "${compositionId}" (${inspection.layers.length} capas, ${inspection.errorCount} errores)`,
+        compositionId,
+        width: meta.width || 1024,
+        height: meta.height || 576,
+        imageFormat: "jpeg",
+        downloadUrl: xRayUrl,
+        base64: `data:image/jpeg;base64,${resizedBuf.toString("base64")}`,
+      });
+    }
+
+    res.json({
+      kind: "spatial_layer_inspection",
+      designId: compositionId,
+      ...inspection,
+      xRayUrl,
+      stills,
+      howToEdit: `Usa 'edit_layers' ({ "designId": "${compositionId}", "layerUpdates": { "<layerId>": { "dx": 0, "dy": 0, "scale": 1, "flipX": false, "zIndex": 10, "brightness": 1 } }, "semanticActions": [{ "type": "align_eye_lines" }, { "type": "fix_overlaps" }, { "type": "connect_arrow", "fromLayer": "...", "toLayer": "..." }] }) para corregir con precisión quirúrgica.`,
+    });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+apiRouter.post("/design/edit-layers", async (req, res) => {
+  try {
+    const body = flattenDesignRequestBody(req.body);
+    const designId = String(body.designId || body.id || body.compositionId || body.composition || "").trim();
+    if (!designId) {
+      res.status(400).json({ error: "Debes indicar 'designId' para editar capas con 'edit_layers'." });
+      return;
+    }
+    const layerUpdates =
+      (body.layerUpdates && typeof body.layerUpdates === "object" ? body.layerUpdates : undefined) ||
+      (body.overrides && typeof body.overrides === "object" ? body.overrides : undefined) ||
+      (body.layers && typeof body.layers === "object" && !Array.isArray(body.layers) ? body.layers : undefined);
+    const semanticActions = (Array.isArray(body.semanticActions)
+      ? body.semanticActions
+      : Array.isArray(body.actions)
+        ? body.actions
+        : undefined) as SemanticLayerAction[] | undefined;
+    const addLayers = Array.isArray(body.addLayers)
+      ? body.addLayers
+      : Array.isArray(body.extraLayers)
+        ? body.extraLayers
+        : undefined;
+    const removeExtraLayers = Array.isArray(body.removeExtraLayers)
+      ? body.removeExtraLayers.map(String)
+      : Array.isArray(body.removeLayers)
+        ? body.removeLayers.map(String)
+        : undefined;
+
+    const result = await editDesignLayers({
+      designId,
+      layerUpdates: layerUpdates as Record<string, any> | undefined,
+      semanticActions,
+      addLayers,
+      removeExtraLayers,
+      resetAllOverrides: Boolean(body.resetAllOverrides),
+      projectRoot: PROJECT_ROOT,
+      mediaDir: MEDIA_DIR,
+      cutoutsDir: CUTOUTS_DIR,
+      designsDir: DESIGNS_DIR,
+      baseUrl: getBaseUrl(req),
+      ensureBundle,
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+apiRouter.post("/design/rollback", async (req, res) => {
+  try {
+    const body = flattenDesignRequestBody(req.body);
+    const designId = String(body.designId || body.id || body.compositionId || body.composition || "").trim();
+    if (!designId) {
+      res.status(400).json({ error: "Debes indicar 'designId' para revertir a una versión anterior." });
+      return;
+    }
+    const version =
+      body.version !== undefined && Number.isFinite(Number(body.version)) ? Number(body.version) : undefined;
+    const result = await rollbackDesign({
+      designId,
+      version,
       projectRoot: PROJECT_ROOT,
       mediaDir: MEDIA_DIR,
       cutoutsDir: CUTOUTS_DIR,

@@ -22,6 +22,14 @@ import {
 } from "./graphicDesignService";
 import { selectAiBackground } from "./aiBackgroundBankService";
 import { isWatermarkedDomain } from "./webImageService";
+import {
+  inspectDesignLayers,
+  type SpatialLayerInspectionResult,
+} from "./spatialLayerService";
+import type {
+  ExtraDesignLayer,
+  LayerTransformOverride,
+} from "../src/DesignLayerStage";
 
 export type DesignTemplateId =
   | "podcast_hero_quote"
@@ -155,6 +163,9 @@ export interface ComposeDesignRecipe {
   backgroundBlur?: number;
   variants?: boolean;
   imageFormat?: "png" | "jpeg" | "webp";
+  // Universal Spatial Layer Overrides & Extra Layers (powered by DesignLayerStage v2.2.0)
+  layerOverrides?: Record<string, LayerTransformOverride>;
+  extraLayers?: ExtraDesignLayer[];
 }
 
 export const DESIGN_TEMPLATES_CATALOG = [
@@ -1849,6 +1860,47 @@ export async function composeDesign(params: {
     }
   }
 
+  // 5b. Normalize optional extraLayers (resolve base64/remote image srcs cleanly into mediaDir!)
+  const normalizedExtraLayers: ExtraDesignLayer[] = [];
+  if (Array.isArray(recipe.extraLayers)) {
+    for (let i = 0; i < recipe.extraLayers.length; i++) {
+      const layer = recipe.extraLayers[i];
+      if (!layer || typeof layer !== "object" || !layer.id || !layer.type) continue;
+      if (layer.type === "image") {
+        const rawSrc = (layer as any).base64 || layer.src;
+        const obj = normalizeAssetObj(rawSrc);
+        const resolvedSrc = obj
+          ? await importRawImageIfBase64({
+              asset: obj,
+              label: `${id}_extra_${i + 1}`,
+              mediaDir,
+              baseUrl,
+            })
+          : layer.src;
+        const { base64: _dropB64, ...cleanLayer } = layer as any;
+        normalizedExtraLayers.push({ ...cleanLayer, src: resolvedSrc });
+      } else {
+        normalizedExtraLayers.push({ ...layer });
+      }
+    }
+  }
+  const normalizedOverrides: Record<string, LayerTransformOverride> | undefined =
+    recipe.layerOverrides && Object.keys(recipe.layerOverrides).length > 0
+      ? recipe.layerOverrides
+      : undefined;
+
+  const wrapWithLayerStage = (innerJsx: string): string => {
+    const propsParts: string[] = [];
+    if (normalizedOverrides) {
+      propsParts.push(`overrides={${JSON.stringify(normalizedOverrides)}}`);
+    }
+    if (normalizedExtraLayers.length > 0) {
+      propsParts.push(`extraLayers={${JSON.stringify(normalizedExtraLayers)}}`);
+    }
+    const openTag = propsParts.length > 0 ? `<DesignLayerStage ${propsParts.join(" ")}>` : `<DesignLayerStage>`;
+    return `${openTag}\n    ${innerJsx}\n  </DesignLayerStage>`;
+  };
+
   // 6. Emit clean declarative Remotion Studio TSX (single frame OR 3 A/B/C variants!)
   const wantsVariants = Boolean(recipe.variants);
   const primaryBuilt = buildArchetypeJsx({
@@ -1940,7 +1992,9 @@ export async function composeDesign(params: {
       rightScale,
       variantOverride: 2,
     });
-    const allImports = Array.from(new Set([...primaryBuilt.imports, ...builtB.imports, ...builtC.imports]));
+    const allImports = Array.from(
+      new Set(["DesignLayerStage", ...primaryBuilt.imports, ...builtB.imports, ...builtC.imports]),
+    );
     variantLabels = [
       `A · ${template}`,
       altTemplate !== template ? `B · ${altTemplate}` : `B · Limpia`,
@@ -1955,35 +2009,36 @@ export const ${id}: React.FC = () => {
   const frame = useCurrentFrame();
   if (frame === 1) {
     return (
-      ${builtB.jsx}
+      ${wrapWithLayerStage(builtB.jsx)}
     );
   }
   if (frame === 2) {
     return (
-      ${builtC.jsx}
+      ${wrapWithLayerStage(builtC.jsx)}
     );
   }
   return (
-    ${primaryBuilt.jsx}
+    ${wrapWithLayerStage(primaryBuilt.jsx)}
   );
 };
 
 export default ${id};
 `;
   } else {
+    const singleImports = Array.from(new Set(["DesignLayerStage", ...primaryBuilt.imports]));
     tsxCode = `/* @nexus-design-composer template="${template}" */
 import React from "react";
-import { ${primaryBuilt.imports.join(", ")} } from "../ThumbnailArchetypes";
+import { ${singleImports.join(", ")} } from "../ThumbnailArchetypes";
 
 export const ${id}: React.FC = () => (
-  ${primaryBuilt.jsx}
+  ${wrapWithLayerStage(primaryBuilt.jsx)}
 );
 
 export default ${id};
 `;
   }
 
-  // Persist normalized recipe so `refine_design` can tweak any semantic field cleanly!
+  // Persist normalized recipe so `refine_design`, `edit_layers`, and `rollback_design` work cleanly!
   const persistedRecipe: ComposeDesignRecipe = {
     ...recipe,
     id,
@@ -1999,10 +2054,15 @@ export default ${id};
     subject: subjRes?.url ?? recipe.subject,
     leftSubject: leftRes?.url ?? recipe.leftSubject,
     rightSubject: rightRes?.url ?? recipe.rightSubject,
+    farLeftSubject: farLeftRes?.url ?? recipe.farLeftSubject,
+    farRightSubject: farRightRes?.url ?? recipe.farRightSubject,
     logo: resolvedLogo ?? recipe.logo,
     productImage: resolvedProduct ?? recipe.productImage,
     propImage: resolvedProp ?? recipe.propImage,
+    propImages: resolvedProps ?? recipe.propImages,
     archivePhoto: resolvedArchivePhoto ?? recipe.archivePhoto,
+    layerOverrides: normalizedOverrides,
+    extraLayers: normalizedExtraLayers.length > 0 ? normalizedExtraLayers : undefined,
   };
   const recipePath = path.join(designsDir, `${id}.design.json`);
   fs.writeFileSync(recipePath, JSON.stringify(persistedRecipe, null, 2), "utf8");
@@ -2191,6 +2251,91 @@ export default ${id};
       audit.score >= 92 ? "S" : audit.score >= 84 ? "A" : audit.score >= 74 ? "B" : audit.score >= 60 ? "C" : "F";
   };
 
+  // Helper: record version history snapshot for safe `rollback_design`
+  const recordHistorySnapshot = (score: number, renderUrl?: string, note = "compose_design"): number => {
+    const histPath = path.join(designsDir, `${id}.history.json`);
+    let history: DesignVersionSnapshot[] = [];
+    if (fs.existsSync(histPath)) {
+      try {
+        const parsed = JSON.parse(fs.readFileSync(histPath, "utf8"));
+        if (Array.isArray(parsed)) history = parsed;
+      } catch {
+        history = [];
+      }
+    }
+    const nextVersion = history.length > 0 ? (history[history.length - 1].version || history.length) + 1 : 1;
+    history.push({
+      version: nextVersion,
+      timestamp: new Date().toISOString(),
+      note,
+      score,
+      renderUrl,
+      recipe: persistedRecipe,
+    });
+    if (history.length > 10) {
+      history = history.slice(history.length - 10);
+    }
+    fs.writeFileSync(histPath, JSON.stringify(history, null, 2), "utf8");
+    return nextVersion;
+  };
+
+  // Helper: run Real Spatial Layer Inspection & build Dynamic Real Layer X-Ray Blueprint (falls back to static X-Ray if needed)
+  const buildRealSpatialXRay = async (renderedDiskPath: string, audit: DesignAuditReport): Promise<{
+    xRayUrl: string;
+    xrayBase64: string;
+    xrayWidth: number;
+    xrayHeight: number;
+    spatial?: SpatialLayerInspectionResult;
+  }> => {
+    const xrayName = `${id}_xray_${Date.now()}.jpg`;
+    const xrayPath = path.join(designsDir, xrayName);
+    const xRayUrl = `${baseUrl}/media/designs/${encodeURIComponent(xrayName)}`;
+    try {
+      const spatial = await inspectDesignLayers({
+        serveUrl,
+        compositionId: id,
+        frame: 0,
+        mediaDir,
+        renderedImagePath: renderedDiskPath,
+        outXrayPath: xrayPath,
+        baseUrl,
+      });
+      if (spatial.xrayImagePath && fs.existsSync(spatial.xrayImagePath)) {
+        const resizedBuf = await sharp(spatial.xrayImagePath)
+          .resize({ width: 1024, withoutEnlargement: true })
+          .jpeg({ quality: 86, mozjpeg: true })
+          .toBuffer();
+        const meta = await sharp(resizedBuf).metadata();
+        spatial.xrayImageUrl = xRayUrl;
+        return {
+          xRayUrl,
+          xrayBase64: `data:image/jpeg;base64,${resizedBuf.toString("base64")}`,
+          xrayWidth: meta.width || 1024,
+          xrayHeight: meta.height || 576,
+          spatial,
+        };
+      }
+    } catch {
+      // Fall back cleanly to legacy template X-Ray sheet
+    }
+    const fallback = await buildDesignXRaySheet({
+      imagePath: renderedDiskPath,
+      outPath: xrayPath,
+      template,
+      audit,
+      leftHeadPct: leftRes?.metrics?.headHeightPct,
+      rightHeadPct: rightRes?.metrics?.headHeightPct,
+    });
+    return {
+      xRayUrl,
+      xrayBase64: fallback.base64,
+      xrayWidth: fallback.width,
+      xrayHeight: fallback.height,
+    };
+  };
+
+  const spatialRefinementHint = `Puedes inspeccionar capas reales con 'inspect_layers' ({ "designId": "${id}" }), mover/escalar/voltear/iluminar/reordenar capas o trazar flechas con 'edit_layers' ({ "designId": "${id}", "layerUpdates": {...}, "semanticActions": [...] }), revertir cambios con 'rollback_design' ({ "designId": "${id}" }) o cambiar textos/activos con 'refine_design'.`;
+
   // 7. Render single design OR 3 A/B/C YouTube Feed Simulator variants
   if (wantsVariants) {
     const varRes = await renderThumbnailVariants({
@@ -2209,46 +2354,59 @@ export default ${id};
       for (const da of varRes.designAudits) applyAssetIntegrityGates(da);
     }
 
-    // Also attach X-Ray Blueprint QA of Variant A!
     const primaryVariant = varRes.variants[0];
     const primaryAudit = varRes.designAudits?.[0];
     let xRayUrl: string | undefined;
+    let spatial: SpatialLayerInspectionResult | undefined;
     if (primaryVariant && primaryAudit) {
-      const xrayName = `${id}_xray_${Date.now()}.jpg`;
-      const xrayPath = path.join(designsDir, xrayName);
-      const xray = await buildDesignXRaySheet({
-        imagePath: path.join(designsDir, primaryVariant.fileName),
-        outPath: xrayPath,
-        template,
-        audit: primaryAudit,
-        leftHeadPct: leftRes?.metrics?.headHeightPct,
-        rightHeadPct: rightRes?.metrics?.headHeightPct,
-      });
-      xRayUrl = `${baseUrl}/media/designs/${encodeURIComponent(xrayName)}`;
+      const xrayRes = await buildRealSpatialXRay(path.join(designsDir, primaryVariant.fileName), primaryAudit);
+      xRayUrl = xrayRes.xRayUrl;
+      spatial = xrayRes.spatial;
       varRes.stills.push({
-        label: `Diseño gráfico — Vista Rayos X de Director de Arte (Variante A · ${primaryAudit.score}/100)`,
+        label: `Diseño gráfico — Rayos X de Capas Reales (Variante A · ${primaryAudit.score}/100)`,
         compositionId: id,
-        width: xray.width,
-        height: xray.height,
+        width: xrayRes.xrayWidth,
+        height: xrayRes.xrayHeight,
         imageFormat: "jpeg",
         downloadUrl: xRayUrl,
-        base64: xray.base64,
+        base64: xrayRes.xrayBase64,
       });
     }
+    const version = recordHistorySnapshot(primaryAudit?.score ?? 80, primaryVariant?.downloadUrl, `variants:${template}`);
 
     return {
       ...varRes,
       kind: "composed_design_variants",
       designId: id,
       template,
+      version,
       xRayUrl,
+      spatialLayers: spatial
+        ? {
+            passedSpatialCheck: spatial.passedSpatialCheck,
+            errorCount: spatial.errorCount,
+            warningCount: spatial.warningCount,
+            layers: spatial.layers.map((l) => ({
+              id: l.id,
+              kind: l.kind,
+              zIndex: l.zIndex,
+              visible: l.visible,
+              visibleBox: l.visibleBox,
+              eyeLineY: l.landmarks?.eyeLineY,
+              textPreview: l.textPreview,
+            })),
+            overlaps: spatial.overlaps,
+            freeZones: spatial.freeZones,
+            summaryText: spatial.summaryText,
+          }
+        : undefined,
       appliedPalette: { accentColor, highlightColor },
       portraitMetrics: {
         subject: subjRes?.metrics ? { headHeightPct: subjRes.metrics.headHeightPct, shouldersHeightPct: subjRes.metrics.shouldersHeightPct, hasVisibleShoulders: subjRes.metrics.hasVisibleShoulders, hasCleanShoulderEdges: subjRes.metrics.hasCleanShoulderEdges, leftEdgeClippedPct: subjRes.metrics.leftEdgeClippedPct, rightEdgeClippedPct: subjRes.metrics.rightEdgeClippedPct, eyeLinePct: subjRes.metrics.eyeLinePct, scaleApplied: baseScale } : undefined,
         left: leftRes?.metrics ? { headHeightPct: leftRes.metrics.headHeightPct, shouldersHeightPct: leftRes.metrics.shouldersHeightPct, hasVisibleShoulders: leftRes.metrics.hasVisibleShoulders, hasCleanShoulderEdges: leftRes.metrics.hasCleanShoulderEdges, leftEdgeClippedPct: leftRes.metrics.leftEdgeClippedPct, rightEdgeClippedPct: leftRes.metrics.rightEdgeClippedPct, eyeLinePct: leftRes.metrics.eyeLinePct, scaleApplied: leftScale } : undefined,
         right: rightRes?.metrics ? { headHeightPct: rightRes.metrics.headHeightPct, shouldersHeightPct: rightRes.metrics.shouldersHeightPct, hasVisibleShoulders: rightRes.metrics.hasVisibleShoulders, hasCleanShoulderEdges: rightRes.metrics.hasCleanShoulderEdges, leftEdgeClippedPct: rightRes.metrics.leftEdgeClippedPct, rightEdgeClippedPct: rightRes.metrics.rightEdgeClippedPct, eyeLinePct: rightRes.metrics.eyeLinePct, scaleApplied: rightScale } : undefined,
       },
-      howToRefine: `Puedes hacer ajustes rápidos con 'refine_design' ({ "designId": "${id}", ... }) O editar directamente el TSX libre de '${id}' con 'patch_composition' + 'render_design' para libertad creativa total (capas personalizadas, iluminación, collages, flechas, tipografía a medida).`,
+      howToRefine: spatialRefinementHint,
     };
   }
 
@@ -2267,43 +2425,81 @@ export default ${id};
   });
   applyAssetIntegrityGates(singleRes.designAudit);
 
-  // Generate X-Ray Blueprint QA Sheet so the LLM sees exact spatial lanes & telemetry!
-  const xrayName = `${id}_xray_${Date.now()}.jpg`;
-  const xrayPath = path.join(designsDir, xrayName);
   const renderedDiskPath = path.join(designsDir, singleRes.fileName);
-  const xray = await buildDesignXRaySheet({
-    imagePath: renderedDiskPath,
-    outPath: xrayPath,
-    template,
-    audit: singleRes.designAudit,
-    leftHeadPct: leftRes?.metrics?.headHeightPct,
-    rightHeadPct: rightRes?.metrics?.headHeightPct,
-  });
-  const xRayUrl = `${baseUrl}/media/designs/${encodeURIComponent(xrayName)}`;
+  const xrayRes = await buildRealSpatialXRay(renderedDiskPath, singleRes.designAudit);
+  const xRayUrl = xrayRes.xRayUrl;
+  const spatial = xrayRes.spatial;
   singleRes.stills.push({
-    label: `Diseño gráfico — Vista Rayos X de Director de Arte ("${id}" · ${singleRes.designAudit.score}/100)`,
+    label: `Diseño gráfico — Rayos X de Capas Reales ("${id}" · ${singleRes.designAudit.score}/100)`,
     compositionId: id,
-    width: xray.width,
-    height: xray.height,
+    width: xrayRes.xrayWidth,
+    height: xrayRes.xrayHeight,
     imageFormat: "jpeg",
     downloadUrl: xRayUrl,
-    base64: xray.base64,
+    base64: xrayRes.xrayBase64,
   });
+  const version = recordHistorySnapshot(singleRes.designAudit.score, singleRes.downloadUrl, `render:${template}`);
 
   return {
     ...singleRes,
     kind: "composed_design",
     designId: id,
     template,
+    version,
     xRayUrl,
+    spatialLayers: spatial
+      ? {
+          passedSpatialCheck: spatial.passedSpatialCheck,
+          errorCount: spatial.errorCount,
+          warningCount: spatial.warningCount,
+          layers: spatial.layers.map((l) => ({
+            id: l.id,
+            kind: l.kind,
+            zIndex: l.zIndex,
+            visible: l.visible,
+            visibleBox: l.visibleBox,
+            eyeLineY: l.landmarks?.eyeLineY,
+            textPreview: l.textPreview,
+          })),
+          overlaps: spatial.overlaps,
+          freeZones: spatial.freeZones,
+          summaryText: spatial.summaryText,
+        }
+      : undefined,
     appliedPalette: { accentColor, highlightColor },
     portraitMetrics: {
       subject: subjRes?.metrics ? { headHeightPct: subjRes.metrics.headHeightPct, shouldersHeightPct: subjRes.metrics.shouldersHeightPct, hasVisibleShoulders: subjRes.metrics.hasVisibleShoulders, hasCleanShoulderEdges: subjRes.metrics.hasCleanShoulderEdges, leftEdgeClippedPct: subjRes.metrics.leftEdgeClippedPct, rightEdgeClippedPct: subjRes.metrics.rightEdgeClippedPct, eyeLinePct: subjRes.metrics.eyeLinePct, scaleApplied: baseScale } : undefined,
       left: leftRes?.metrics ? { headHeightPct: leftRes.metrics.headHeightPct, shouldersHeightPct: leftRes.metrics.shouldersHeightPct, hasVisibleShoulders: leftRes.metrics.hasVisibleShoulders, hasCleanShoulderEdges: leftRes.metrics.hasCleanShoulderEdges, leftEdgeClippedPct: leftRes.metrics.leftEdgeClippedPct, rightEdgeClippedPct: leftRes.metrics.rightEdgeClippedPct, eyeLinePct: leftRes.metrics.eyeLinePct, scaleApplied: leftScale } : undefined,
       right: rightRes?.metrics ? { headHeightPct: rightRes.metrics.headHeightPct, shouldersHeightPct: rightRes.metrics.shouldersHeightPct, hasVisibleShoulders: rightRes.metrics.hasVisibleShoulders, hasCleanShoulderEdges: rightRes.metrics.hasCleanShoulderEdges, leftEdgeClippedPct: rightRes.metrics.leftEdgeClippedPct, rightEdgeClippedPct: rightRes.metrics.rightEdgeClippedPct, eyeLinePct: rightRes.metrics.eyeLinePct, scaleApplied: rightScale } : undefined,
     },
-    howToRefine: `Puedes hacer ajustes rápidos con 'refine_design' ({ "designId": "${id}", ... }) O editar directamente el TSX libre de '${id}' con 'patch_composition' + 'render_design' para libertad creativa total (capas personalizadas, iluminación, collages, flechas, tipografía a medida).`,
+    howToRefine: spatialRefinementHint,
   };
+}
+
+export interface DesignVersionSnapshot {
+  version: number;
+  timestamp: string;
+  note: string;
+  score: number;
+  renderUrl?: string;
+  recipe: ComposeDesignRecipe;
+}
+
+export interface SemanticLayerAction {
+  type:
+    | "align_eye_lines"
+    | "fix_overlaps"
+    | "put_text_behind_subject"
+    | "put_text_in_front"
+    | "connect_arrow";
+  fromLayer?: string;
+  toLayer?: string;
+  arrowId?: string;
+  color?: string;
+  strokeWidth?: number;
+  curveBend?: number;
+  textLayer?: string;
+  subjectLayer?: string;
 }
 
 /**
@@ -2375,4 +2571,284 @@ export async function refineDesign(params: {
     baseUrl: params.baseUrl,
     ensureBundle: params.ensureBundle,
   });
+}
+
+/**
+ * Direct Layer Manipulation + Semantic Spatial Solvers (`edit_layers`):
+ * Move/scale/flip/rotate/re-order/re-light ANY layer by ID, add/remove extra layers
+ * (images, text badges, radial glows, curved arrows), or run semantic solvers
+ * (`align_eye_lines`, `fix_overlaps`, `put_text_behind_subject`, `put_text_in_front`, `connect_arrow`)
+ * computed from live 1:1 Chromium + Sharp visible-pixel measurements!
+ */
+export async function editDesignLayers(params: {
+  designId: string;
+  layerUpdates?: Record<string, LayerTransformOverride | null>;
+  semanticActions?: SemanticLayerAction[];
+  addLayers?: ExtraDesignLayer[];
+  removeExtraLayers?: string[];
+  resetAllOverrides?: boolean;
+  projectRoot: string;
+  mediaDir: string;
+  cutoutsDir: string;
+  designsDir: string;
+  baseUrl: string;
+  ensureBundle: (force?: boolean) => Promise<string>;
+}) {
+  const id = sanitizeId(params.designId);
+  const recipePath = path.join(params.designsDir, `${id}.design.json`);
+  if (!fs.existsSync(recipePath)) {
+    throw new Error(
+      `No se encontró la receta '${id}.design.json'. Primero genera el diseño con 'compose_design' antes de usar 'edit_layers'.`,
+    );
+  }
+
+  const prev: ComposeDesignRecipe = JSON.parse(fs.readFileSync(recipePath, "utf8"));
+  const nextOverrides: Record<string, LayerTransformOverride> = params.resetAllOverrides
+    ? {}
+    : { ...(prev.layerOverrides || {}) };
+  let nextExtraLayers: ExtraDesignLayer[] = Array.isArray(prev.extraLayers)
+    ? prev.extraLayers.map((l) => ({ ...l }))
+    : [];
+
+  const appliedActions: string[] = [];
+
+  // 1. Apply semantic spatial solvers first using REAL live Chromium+Sharp layer boxes
+  const actions = Array.isArray(params.semanticActions) ? params.semanticActions : [];
+  if (actions.length > 0) {
+    const serveUrl = await params.ensureBundle(false);
+    const inspection = await inspectDesignLayers({
+      serveUrl,
+      compositionId: id,
+      frame: 0,
+      mediaDir: params.mediaDir,
+    });
+
+    const mergeOverride = (layerId: string, patch: Partial<LayerTransformOverride>, additiveDelta = false) => {
+      const cur = nextOverrides[layerId] || {};
+      const next: LayerTransformOverride = { ...cur, ...patch };
+      if (additiveDelta) {
+        if (typeof patch.dx === "number") next.dx = Math.round((cur.dx || 0) + patch.dx);
+        if (typeof patch.dy === "number") next.dy = Math.round((cur.dy || 0) + patch.dy);
+      }
+      nextOverrides[layerId] = next;
+    };
+
+    for (const act of actions) {
+      if (!act || !act.type) continue;
+
+      if (act.type === "align_eye_lines") {
+        const subjects = inspection.layers.filter((l) => l.visible && l.kind === "subject" && l.landmarks);
+        if (subjects.length >= 2) {
+          const avgEyeY = Math.round(
+            subjects.reduce((acc, s) => acc + (s.landmarks?.eyeLineY ?? 260), 0) / subjects.length,
+          );
+          for (const s of subjects) {
+            const deltaY = Math.max(-110, Math.min(110, avgEyeY - s.landmarks!.eyeLineY));
+            if (Math.abs(deltaY) >= 4) {
+              mergeOverride(s.id, { dy: deltaY }, true);
+              appliedActions.push(`align_eye_lines: ${s.id} dy=${deltaY >= 0 ? "+" : ""}${deltaY}px (meta y=${avgEyeY})`);
+            }
+          }
+        }
+      } else if (act.type === "fix_overlaps") {
+        for (const ov of inspection.overlaps) {
+          if (ov.severity === "info" || !ov.suggestedFix) continue;
+          const fix = ov.suggestedFix;
+          if (fix.semanticAction === "align_eye_lines") continue;
+          const patch: Partial<LayerTransformOverride> = {};
+          if (typeof fix.dx === "number" && fix.dx !== 0) patch.dx = Math.max(-180, Math.min(180, fix.dx));
+          if (typeof fix.dy === "number" && fix.dy !== 0) patch.dy = Math.max(-160, Math.min(160, fix.dy));
+          if (typeof fix.zIndex === "number") patch.zIndex = fix.zIndex;
+          if (Object.keys(patch).length > 0) {
+            mergeOverride(fix.targetLayer, patch, true);
+            appliedActions.push(`fix_overlaps (${ov.type}): ${fix.targetLayer} ${JSON.stringify(patch)}`);
+          }
+        }
+      } else if (act.type === "put_text_behind_subject") {
+        const textId =
+          act.textLayer || inspection.layers.find((l) => l.kind === "headline")?.id || "headline";
+        const subjLayers = act.subjectLayer
+          ? inspection.layers.filter((l) => l.id === act.subjectLayer)
+          : inspection.layers.filter((l) => l.kind === "subject");
+        const targetTextZ = 4;
+        const targetSubjZ = 10;
+        mergeOverride(textId, { zIndex: targetTextZ });
+        for (const s of subjLayers) {
+          mergeOverride(s.id, { zIndex: Math.max(targetSubjZ, s.zIndex) });
+        }
+        appliedActions.push(`put_text_behind_subject: ${textId} (z:${targetTextZ}) detrás de sujetos (z:${targetSubjZ})`);
+      } else if (act.type === "put_text_in_front") {
+        const textId =
+          act.textLayer || inspection.layers.find((l) => l.kind === "headline")?.id || "headline";
+        const maxZ = inspection.layers.reduce((m, l) => Math.max(m, l.zIndex), 10);
+        mergeOverride(textId, { zIndex: Math.max(25, maxZ + 6) });
+        appliedActions.push(`put_text_in_front: ${textId} -> z:${Math.max(25, maxZ + 6)}`);
+      } else if (act.type === "connect_arrow" && act.fromLayer && act.toLayer) {
+        const fromL = inspection.layers.find((l) => l.id === act.fromLayer);
+        const toL = inspection.layers.find((l) => l.id === act.toLayer);
+        if (fromL && toL) {
+          const fb = fromL.visibleBox;
+          const tb = toL.visibleBox;
+          const fcx = fb.x + fb.w / 2;
+          const fcy = fb.y + fb.h / 2;
+          const tcx = tb.x + tb.w / 2;
+          const tcy = tb.y + tb.h / 2;
+          const horizDominant = Math.abs(tcx - fcx) >= Math.abs(tcy - fcy);
+          let fromX: number;
+          let fromY: number;
+          let toX: number;
+          let toY: number;
+          if (horizDominant) {
+            const goingRight = tcx >= fcx;
+            fromX = goingRight ? fb.x + fb.w + 14 : fb.x - 14;
+            fromY = Math.round(fb.y + fb.h * 0.42);
+            toX = goingRight ? tb.x - 14 : tb.x + tb.w + 14;
+            toY = Math.round(tb.y + tb.h * 0.42);
+          } else {
+            const goingDown = tcy >= fcy;
+            fromX = Math.round(fcx);
+            fromY = goingDown ? fb.y + fb.h + 14 : fb.y - 14;
+            toX = Math.round(tcx);
+            toY = goingDown ? tb.y - 14 : tb.y + tb.h + 14;
+          }
+          const arrowId = (act.arrowId || `arrow_${fromL.id}_to_${toL.id}`).replace(/[^a-zA-Z0-9_-]/g, "_");
+          const arrowLayer: ExtraDesignLayer = {
+            id: arrowId,
+            type: "arrow",
+            fromX: Math.max(20, Math.min(1260, Math.round(fromX))),
+            fromY: Math.max(20, Math.min(700, Math.round(fromY))),
+            toX: Math.max(20, Math.min(1260, Math.round(toX))),
+            toY: Math.max(20, Math.min(700, Math.round(toY))),
+            color: act.color || "#ef233c",
+            strokeWidth: act.strokeWidth ?? 10,
+            curveBend: act.curveBend ?? -58,
+            zIndex: 28,
+          };
+          nextExtraLayers = [...nextExtraLayers.filter((l) => l.id !== arrowId), arrowLayer];
+          appliedActions.push(
+            `connect_arrow (${arrowId}): (${arrowLayer.fromX},${arrowLayer.fromY}) -> (${arrowLayer.toX},${arrowLayer.toY})`,
+          );
+        }
+      }
+    }
+  }
+
+  // 2. Apply explicit per-layer overrides (`null` resets that layer!)
+  if (params.layerUpdates && typeof params.layerUpdates === "object") {
+    for (const [layerId, ov] of Object.entries(params.layerUpdates)) {
+      const cleanId = layerId.trim();
+      if (!cleanId) continue;
+      if (ov === null) {
+        delete nextOverrides[cleanId];
+        appliedActions.push(`reset layer "${cleanId}"`);
+      } else if (typeof ov === "object") {
+        nextOverrides[cleanId] = { ...(nextOverrides[cleanId] || {}), ...ov };
+        appliedActions.push(`update "${cleanId}": ${JSON.stringify(ov)}`);
+      }
+    }
+  }
+
+  // 3. Remove extra layers by id (or "*" to clear all)
+  if (Array.isArray(params.removeExtraLayers) && params.removeExtraLayers.length > 0) {
+    if (params.removeExtraLayers.includes("*")) {
+      nextExtraLayers = [];
+      appliedActions.push("cleared all extraLayers");
+    } else {
+      const toRemove = new Set(params.removeExtraLayers);
+      nextExtraLayers = nextExtraLayers.filter((l) => !toRemove.has(l.id));
+      appliedActions.push(`removed extraLayers: ${params.removeExtraLayers.join(", ")}`);
+    }
+  }
+
+  // 4. Add/upsert extra layers
+  if (Array.isArray(params.addLayers) && params.addLayers.length > 0) {
+    for (const rawLayer of params.addLayers) {
+      if (!rawLayer || typeof rawLayer !== "object" || !rawLayer.type) continue;
+      const layerId = (rawLayer.id || `extra_${rawLayer.type}_${Date.now().toString().slice(-4)}`).trim();
+      const layerCopy: ExtraDesignLayer = { ...rawLayer, id: layerId };
+      nextExtraLayers = [...nextExtraLayers.filter((l) => l.id !== layerId), layerCopy];
+      appliedActions.push(`upsert extraLayer "${layerId}" (${rawLayer.type})`);
+    }
+  }
+
+  const merged: ComposeDesignRecipe = {
+    ...prev,
+    id,
+    variants: false,
+    layerOverrides: Object.keys(nextOverrides).length > 0 ? nextOverrides : undefined,
+    extraLayers: nextExtraLayers.length > 0 ? nextExtraLayers : undefined,
+  };
+
+  const rendered = await composeDesign({
+    recipe: merged,
+    projectRoot: params.projectRoot,
+    mediaDir: params.mediaDir,
+    cutoutsDir: params.cutoutsDir,
+    designsDir: params.designsDir,
+    baseUrl: params.baseUrl,
+    ensureBundle: params.ensureBundle,
+  });
+
+  return {
+    ...rendered,
+    appliedLayerActions: appliedActions,
+  };
+}
+
+/**
+ * Restores a previous version snapshot of a composed design from `<id>.history.json`!
+ * If `version` is omitted, automatically reverts to the immediately preceding version (undo).
+ */
+export async function rollbackDesign(params: {
+  designId: string;
+  version?: number;
+  projectRoot: string;
+  mediaDir: string;
+  cutoutsDir: string;
+  designsDir: string;
+  baseUrl: string;
+  ensureBundle: (force?: boolean) => Promise<string>;
+}) {
+  const id = sanitizeId(params.designId);
+  const histPath = path.join(params.designsDir, `${id}.history.json`);
+  if (!fs.existsSync(histPath)) {
+    throw new Error(`No existe historial de versiones para '${id}'.`);
+  }
+  const history: DesignVersionSnapshot[] = JSON.parse(fs.readFileSync(histPath, "utf8"));
+  if (!Array.isArray(history) || history.length === 0) {
+    throw new Error(`El historial de '${id}' está vacío.`);
+  }
+
+  let target: DesignVersionSnapshot | undefined;
+  if (typeof params.version === "number" && Number.isFinite(params.version)) {
+    target = history.find((h) => h.version === params.version);
+    if (!target) {
+      const avail = history.map((h) => h.version).join(", ");
+      throw new Error(`Versión v${params.version} no encontrada para '${id}'. Versiones disponibles: ${avail}.`);
+    }
+  } else {
+    // Default undo: restore the second-to-last version (or the only one if length === 1)
+    target = history.length >= 2 ? history[history.length - 2] : history[0];
+  }
+
+  const rendered = await composeDesign({
+    recipe: { ...target.recipe, id, variants: false },
+    projectRoot: params.projectRoot,
+    mediaDir: params.mediaDir,
+    cutoutsDir: params.cutoutsDir,
+    designsDir: params.designsDir,
+    baseUrl: params.baseUrl,
+    ensureBundle: params.ensureBundle,
+  });
+
+  return {
+    ...rendered,
+    rolledBackToVersion: target.version,
+    availableVersions: history.map((h) => ({
+      version: h.version,
+      timestamp: h.timestamp,
+      note: h.note,
+      score: h.score,
+    })),
+  };
 }
