@@ -1793,8 +1793,8 @@ async function buildLiveCompositionFeedback(params: {
   const { verified, serveUrl, baseUrl, defaultProps, tsxCode, tsxSourcePath } = params;
   const tPrev = Date.now();
   try {
-    // Case A: Static graphic design / thumbnail (<= 5 frames) -> instant JPEG preview (< 1.5s)
-    if (verified.durationInFrames <= 5) {
+    // Case A: Static graphic design / thumbnail / flyer / infographic / carousel (<= 10 frames) -> instant JPEG preview (< 1.5s)
+    if (verified.durationInFrames <= 10) {
       if (!fs.existsSync(DESIGNS_DIR)) fs.mkdirSync(DESIGNS_DIR, { recursive: true });
       const prevFile = `${verified.id}_live_${tPrev}.jpg`;
       const prevPath = path.join(DESIGNS_DIR, prevFile);
@@ -3202,8 +3202,10 @@ apiRouter.post("/image/enhance-subject", async (req, res) => {
     const tone: "natural" | "warm_sepia" | "cinematic_warm" | "noir" =
       toneRaw === "warm_sepia" || toneRaw === "cinematic_warm" || toneRaw === "noir" ? toneRaw : "natural";
     const framingRaw = String(body.framing || "bust").toLowerCase();
-    const framing: "bust" | "head_shoulders" | "full" | "original" =
-      framingRaw === "head_shoulders" || framingRaw === "full" || framingRaw === "original" ? framingRaw : "bust";
+    const framing: "bust" | "head_shoulders" | "full" | "original" | "product" =
+      framingRaw === "head_shoulders" || framingRaw === "full" || framingRaw === "original" || framingRaw === "product"
+        ? framingRaw
+        : "bust";
     const result = await enhanceSubjectPhoto({
       base64: typeof body.base64 === "string" ? body.base64 : typeof body.imageBase64 === "string" ? body.imageBase64 : typeof body.dataUrl === "string" ? body.dataUrl : undefined,
       url: typeof body.url === "string" ? body.url : typeof body.imageUrl === "string" ? body.imageUrl : undefined,

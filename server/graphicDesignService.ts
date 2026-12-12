@@ -24,13 +24,18 @@ export interface DesignPresetDefinition {
 export const SERVER_DESIGN_PRESETS: Record<string, DesignPresetDefinition> = {
   youtube_thumbnail: { id: "youtube_thumbnail", label: "Miniatura YouTube 720p", width: 1280, height: 720, aspectRatio: "16:9", isThumbnail: true },
   youtube_thumbnail_hd: { id: "youtube_thumbnail_hd", label: "Miniatura YouTube 1080p", width: 1920, height: 1080, aspectRatio: "16:9", isThumbnail: true },
+  flyer_portrait: { id: "flyer_portrait", label: "Flyer Comercial 4:5 (Instagram/WhatsApp)", width: 1080, height: 1350, aspectRatio: "4:5" },
+  flyer_square: { id: "flyer_square", label: "Flyer Cuadrado 1:1", width: 1080, height: 1080, aspectRatio: "1:1" },
+  flyer_story: { id: "flyer_story", label: "Flyer Story / Estado 9:16", width: 1080, height: 1920, aspectRatio: "9:16" },
+  flyer_a4: { id: "flyer_a4", label: "Flyer Vertical A4 Imprimible", width: 1240, height: 1754, aspectRatio: "1:1.414" },
+  infographic_vertical: { id: "infographic_vertical", label: "Infografía Vertical 1:2", width: 1080, height: 2160, aspectRatio: "1:2" },
+  infographic_tall: { id: "infographic_tall", label: "Infografía Larga", width: 1080, height: 3200, aspectRatio: "9:27" },
+  infographic_wide: { id: "infographic_wide", label: "Infografía Horizontal / Slide 16:9", width: 1920, height: 1080, aspectRatio: "16:9" },
+  carousel_slide: { id: "carousel_slide", label: "Lámina Carrusel 4:5", width: 1080, height: 1350, aspectRatio: "4:5" },
   instagram_post: { id: "instagram_post", label: "Post Cuadrado 1:1", width: 1080, height: 1080, aspectRatio: "1:1" },
   instagram_portrait: { id: "instagram_portrait", label: "Post / Carrusel 4:5", width: 1080, height: 1350, aspectRatio: "4:5" },
   story_cover: { id: "story_cover", label: "Portada Reel / Story 9:16", width: 1080, height: 1920, aspectRatio: "9:16" },
-  infographic_vertical: { id: "infographic_vertical", label: "Infografía Vertical", width: 1080, height: 2160, aspectRatio: "1:2" },
-  infographic_tall: { id: "infographic_tall", label: "Infografía Larga", width: 1080, height: 3200, aspectRatio: "9:27" },
   twitter_card: { id: "twitter_card", label: "Card X / LinkedIn", width: 1600, height: 900, aspectRatio: "16:9" },
-  flyer_a4: { id: "flyer_a4", label: "Flyer Vertical A4", width: 1240, height: 1754, aspectRatio: "1:1.414" },
 };
 
 function sanitizeStem(raw: string, fallback: string): string {
@@ -1776,7 +1781,7 @@ export async function enhanceSubjectPhoto(params: {
   fileName?: string;
   removeBg?: boolean;
   autoUpscale?: boolean; // default true: automatically runs Waifu2x 2x (alpha-safe) if cutout < 950px!
-  framing?: "bust" | "head_shoulders" | "full" | "original";
+  framing?: "bust" | "head_shoulders" | "full" | "original" | "product";
   clarity?: number; // 0..1.5 (default 0.7)
   tone?: "natural" | "warm_sepia" | "cinematic_warm" | "noir";
   rimColor?: string; // e.g. "#38bdf8" or "#facc15"
@@ -1850,17 +1855,81 @@ export async function enhanceSubjectPhoto(params: {
     }
   }
 
+  const isProductFraming = framing === "product";
   if (needsBgRemoval) {
-    const inputBlob = new Blob([new Uint8Array(workingPng)], { type: "image/png" });
-    const resultBlob = await removeBackground(inputBlob, {
-      output: { format: "image/png", quality: 1 },
-    });
-    workingPng = Buffer.from(await resultBlob.arrayBuffer());
+    // Fast clean flood-fill white-background removal for catalog/e-commerce product shots on uniform white!
+    let usedWhiteStrip = false;
+    if (isProductFraming) {
+      try {
+        const { data: rawRgba, info: rawInfo } = await sharp(workingPng)
+          .ensureAlpha()
+          .raw()
+          .toBuffer({ resolveWithObject: true });
+        const w = rawInfo.width;
+        const h = rawInfo.height;
+        let borderTotal = 0;
+        let borderWhite = 0;
+        const isNearWhite = (off: number) =>
+          rawRgba[off] >= 238 && rawRgba[off + 1] >= 238 && rawRgba[off + 2] >= 238 && rawRgba[off + 3] >= 240;
+        for (let x = 0; x < w; x += 2) {
+          borderTotal += 2;
+          if (isNearWhite(x * 4)) borderWhite++;
+          if (isNearWhite(((h - 1) * w + x) * 4)) borderWhite++;
+        }
+        for (let y = 0; y < h; y += 2) {
+          borderTotal += 2;
+          if (isNearWhite((y * w) * 4)) borderWhite++;
+          if (isNearWhite((y * w + (w - 1)) * 4)) borderWhite++;
+        }
+        if (borderWhite / Math.max(1, borderTotal) >= 0.84) {
+          // BFS flood-fill from image border so inner white highlights on appliances/watches stay 100% intact!
+          const visited = new Uint8Array(w * h);
+          const queue = new Int32Array(w * h);
+          let head = 0;
+          let tail = 0;
+          const enqueueIfBg = (px: number, py: number) => {
+            const idx = py * w + px;
+            if (visited[idx]) return;
+            const off = idx * 4;
+            const r = rawRgba[off], g = rawRgba[off + 1], b = rawRgba[off + 2];
+            const minC = Math.min(r, g, b);
+            const maxC = Math.max(r, g, b);
+            if (minC >= 224 && maxC - minC <= 22) {
+              visited[idx] = 1;
+              queue[tail++] = idx;
+            }
+          };
+          for (let x = 0; x < w; x++) { enqueueIfBg(x, 0); enqueueIfBg(x, h - 1); }
+          for (let y = 0; y < h; y++) { enqueueIfBg(0, y); enqueueIfBg(w - 1, y); }
+          while (head < tail) {
+            const cur = queue[head++];
+            const cx = cur % w;
+            const cy = (cur - cx) / w;
+            rawRgba[cur * 4 + 3] = 0;
+            if (cx > 0) enqueueIfBg(cx - 1, cy);
+            if (cx + 1 < w) enqueueIfBg(cx + 1, cy);
+            if (cy > 0) enqueueIfBg(cx, cy - 1);
+            if (cy + 1 < h) enqueueIfBg(cx, cy + 1);
+          }
+          if (tail > w * h * 0.12 && tail < w * h * 0.96) {
+            workingPng = await sharp(rawRgba, { raw: { width: w, height: h, channels: 4 } }).png().toBuffer();
+            usedWhiteStrip = true;
+          }
+        }
+      } catch {}
+    }
+    if (!usedWhiteStrip) {
+      const inputBlob = new Blob([new Uint8Array(workingPng)], { type: "image/png" });
+      const resultBlob = await removeBackground(inputBlob, {
+        output: { format: "image/png", quality: 1 },
+      });
+      workingPng = Buffer.from(await resultBlob.arrayBuffer());
+    }
   }
 
   // Auto-clean disconnected floating islands (stray logos/badges/background scraps next to a portrait)
   const isLikelyLogoOrIconFile = /(logo|brand|icon|badge|text|wordmark|vector|stamp|product)/i.test(sourceLabel);
-  if (!isLikelyLogoOrIconFile && framing !== "original") {
+  if (!isLikelyLogoOrIconFile && !isProductFraming && framing !== "original") {
     const islandClean = await cleanDisconnectedCutoutIslands(workingPng);
     workingPng = islandClean.buffer;
   }
