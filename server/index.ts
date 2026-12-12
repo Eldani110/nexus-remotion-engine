@@ -1746,7 +1746,7 @@ async function handleUpsertCustomComposition(req: Request, res: Response) {
               baseUrl,
               defaultProps: newMeta.defaultProps,
               tsxCode: codeCheck.code,
-              tsxSourcePath: filePath,
+              tsxSourcePath: path.join(getCustomDir(PROJECT_ROOT), fileName),
             });
       res.json({
         status: "ready",
@@ -2035,7 +2035,7 @@ async function handlePatchCustomComposition(req: Request, res: Response) {
               baseUrl,
               defaultProps: updatedMeta.defaultProps,
               tsxCode: codeCheck.code,
-              tsxSourcePath: filePath,
+              tsxSourcePath: path.join(getCustomDir(PROJECT_ROOT), fileName),
             });
 
       res.json({
