@@ -57,7 +57,7 @@ export function snapTiming(durationInFrames = 11): TransitionTiming {
 /** Silky documentary / storytelling timing (~0.73s at 30fps). */
 export function cinematicTiming(durationInFrames = 22): TransitionTiming {
   return linearTiming({
-    durationInFrames: Math.max(10, Math.round(durationInFrames)),
+    durationInFrames: Math.max(6, Math.round(durationInFrames)),
     easing: Easing.inOut(Easing.quad),
   });
 }
@@ -65,7 +65,7 @@ export function cinematicTiming(durationInFrames = 22): TransitionTiming {
 /** Physical spring impact timing with crisp settle (~0.53s at 30fps). */
 export function impactSpringTiming(durationInFrames = 16): TransitionTiming {
   return springTiming({
-    durationInFrames: Math.max(8, Math.round(durationInFrames)),
+    durationInFrames: Math.max(6, Math.round(durationInFrames)),
     config: {
       damping: 22,
       stiffness: 210,
