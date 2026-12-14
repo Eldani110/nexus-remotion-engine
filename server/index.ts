@@ -2403,6 +2403,23 @@ apiRouter.post("/youtube-video/build", async (req, res) => {
     res.status(400).json({ error: "Debes proporcionar 'id' (PascalCase, ej: VideoRecesion2026)." });
     return;
   }
+  const preIdCheck = validateCompositionId(rawId);
+  if (!preIdCheck.ok) {
+    res.status(400).json({ error: preIdCheck.error });
+    return;
+  }
+  // HARD SURGICAL GUARD #1: Never allow accidentally rebuilding an existing modular YouTube video from scratch!
+  const existingProject = loadYouTubeProject(MEDIA_DIR, preIdCheck.id);
+  if (existingProject && body.allowOverwrite !== true) {
+    res.status(409).json({
+      status: "blocked_surgical_guard",
+      code: "PROJECT_ALREADY_EXISTS_USE_UPDATE_SCENE",
+      id: preIdCheck.id,
+      existingSceneCount: existingProject.spec.scenes.length,
+      error: `El proyecto modular "${preIdCheck.id}" ya existe con ${existingProject.spec.scenes.length} escenas. PROHIBIDO reconstruirlo desde cero con build_youtube_video para hacer correcciones: usa update_youtube_scene (action: "update" + patch mínimo) únicamente sobre las escenas afectadas. Solo envía allowOverwrite: true si el usuario pidió explícitamente rehacer el video completo desde cero.`,
+    });
+    return;
+  }
   if (!Array.isArray(body.scenes) || body.scenes.length === 0) {
     res.status(400).json({ error: "Debes enviar un arreglo 'scenes' con al menos 1 escena." });
     return;
@@ -2443,6 +2460,7 @@ apiRouter.post("/youtube-video/update-scene", async (req, res) => {
     compositionId?: string;
     skipPreview?: boolean;
     autoPreview?: boolean;
+    allowBulkRewrite?: boolean;
   };
   const rawId = String(body.id || body.compositionId || "").trim();
   const idCheck = validateCompositionId(rawId);
@@ -2455,6 +2473,27 @@ apiRouter.post("/youtube-video/update-scene", async (req, res) => {
   if (!existing) {
     res.status(404).json({
       error: `No existe un proyecto modular de YouTube con ID "${idCheck.id}". Créalo primero con build_youtube_video.`,
+    });
+    return;
+  }
+
+  // HARD SURGICAL GUARD #2: Prevent runaway bulk rewrites of >25% (or >15 scenes) on an established video
+  // unless the user explicitly asked for a full restructure (`allowBulkRewrite: true`).
+  const batchOpsCount =
+    (Array.isArray(body.operations) ? body.operations.length : 0) +
+    (Array.isArray(body.updates) ? body.updates.length : 0) +
+    (Array.isArray(body.insertScenes) ? body.insertScenes.length : 0);
+  const existingCount = existing.spec.scenes.length;
+  const maxSurgicalScenes = Math.max(15, Math.ceil(existingCount * 0.25));
+  if (existingCount >= 12 && batchOpsCount > maxSurgicalScenes && body.allowBulkRewrite !== true) {
+    res.status(409).json({
+      status: "blocked_surgical_guard",
+      code: "SURGICAL_SCOPE_EXCEEDED",
+      id: idCheck.id,
+      existingSceneCount: existingCount,
+      attemptedOperations: batchOpsCount,
+      maxSurgicalOperations: maxSurgicalScenes,
+      error: `Bloqueo quirúrgico: intentaste modificar ${batchOpsCount} escenas de ${existingCount} en una sola llamada (máximo quirúrgico: ${maxSurgicalScenes}). En correcciones puntuales modifica ÚNICAMENTE las escenas que mencionó el usuario usando action: "update" con patch mínimo. Solo envía allowBulkRewrite: true si el usuario pidió explícitamente reestructurar todo el video.`,
     });
     return;
   }
