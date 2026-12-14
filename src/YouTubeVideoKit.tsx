@@ -265,6 +265,8 @@ export interface YouTubeCaptionItem {
   text: string;
   startSec: number;
   endSec: number;
+  /** Optional chapter index: builder auto-adds voiceSegments[voiceSegmentIndex].startSec */
+  voiceSegmentIndex?: number;
 }
 
 export interface YouTubeSceneSpec {
@@ -275,6 +277,9 @@ export interface YouTubeSceneSpec {
   durationSec?: number;
   startSec?: number;
   endSec?: number;
+  /** Optional chapter index (0-based) + chapter-local timestamp: builder auto-computes global startSec! */
+  voiceSegmentIndex?: number;
+  localStartSec?: number;
   weight?: number;
   /** Optional transition into the NEXT scene (or "none" for hard cut). */
   transition?: StudioTransitionStyle | "none";
@@ -2186,21 +2191,25 @@ const MasterAudioTrack: React.FC<{ audio?: YouTubeAudioConfig }> = ({ audio }) =
   const duckedVol = audio.duckedMusicVolume ?? 0.08;
   const hasVoice = Boolean(audio.voiceUrl) || (audio.voiceSegments && audio.voiceSegments.length > 0);
 
-  // Precompute voice segment start frames (sequential if startSec omitted)
+  // Precompute voice segment start/end frames using cumulative floating-point seconds
+  // (EXACT same boundary math as normalizeAndComputeTimeline -> 0-frame cumulative drift across 20+ chapters!)
   const resolvedVoiceSegments: Array<{ url: string; from: number; dur: number; volume: number }> = [];
   if (audio.voiceSegments && audio.voiceSegments.length > 0) {
-    let cursor = 0;
+    let cursorSec = 0;
     for (const seg of audio.voiceSegments) {
       if (!seg?.url) continue;
-      const from = typeof seg.startSec === "number" ? Math.max(0, Math.round(seg.startSec * fps)) : cursor;
-      const dur = Math.max(1, Math.round((seg.durationSec || 1) * fps));
+      const startSec = typeof seg.startSec === "number" && Number.isFinite(seg.startSec) ? Math.max(0, seg.startSec) : cursorSec;
+      const endSec = startSec + Math.max(0.1, seg.durationSec || 1);
+      const from = Math.round(startSec * fps);
+      const to = Math.round(endSec * fps);
+      const dur = Math.max(1, to - from);
       resolvedVoiceSegments.push({
         url: seg.url,
         from,
         dur,
         volume: seg.volume ?? voiceVol,
       });
-      cursor = from + dur;
+      cursorSec = endSec;
     }
   }
 

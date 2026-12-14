@@ -39,6 +39,7 @@ import {
   generateYouTubeCompositionTsx,
   loadYouTubeProject,
   normalizeAndComputeTimeline,
+  probeLocalAudioDurationSec,
   saveYouTubeProject,
   type BuildYouTubeProjectInput,
   type UpdateYouTubeSceneInput,
@@ -2273,8 +2274,9 @@ async function compileAndRespondYouTubeProject(params: {
   skipPreview?: boolean;
   focusedSceneId?: string;
   focusedSceneIndex?: number;
+  extraSyncWarnings?: string[];
 }) {
-  const { req, res, buildInput, changeSummary, skipPreview, focusedSceneId, focusedSceneIndex } = params;
+  const { req, res, buildInput, changeSummary, skipPreview, focusedSceneId, focusedSceneIndex, extraSyncWarnings } = params;
   const idCheck = validateCompositionId(buildInput.id || "");
   if (!idCheck.ok) {
     res.status(400).json({ error: idCheck.error });
@@ -2284,12 +2286,22 @@ async function compileAndRespondYouTubeProject(params: {
 
   let timeline: ReturnType<typeof normalizeAndComputeTimeline>;
   try {
-    timeline = normalizeAndComputeTimeline({ ...buildInput, id: compId });
+    timeline = normalizeAndComputeTimeline({ ...buildInput, id: compId }, { mediaDir: MEDIA_DIR });
   } catch (err) {
     res.status(400).json({
       error: err instanceof Error ? err.message : String(err),
     });
     return;
+  }
+
+  if (Array.isArray(extraSyncWarnings) && extraSyncWarnings.length > 0) {
+    const mergedWarnings = Array.from(
+      new Set([...(timeline.audioSyncReport.warnings || []), ...extraSyncWarnings]),
+    );
+    timeline.audioSyncReport = {
+      ...timeline.audioSyncReport,
+      warnings: mergedWarnings,
+    };
   }
 
   const tsxCode = generateYouTubeCompositionTsx(compId, timeline.spec, buildInput.customScenes);
@@ -2516,6 +2528,7 @@ apiRouter.post("/youtube-video/update-scene", async (req, res) => {
     skipPreview: body.skipPreview === true || body.autoPreview === false,
     focusedSceneId: mutation.focusedSceneId || body.sceneId || body.scene?.id,
     focusedSceneIndex: typeof body.sceneIndex === "number" ? body.sceneIndex : typeof body.insertAt === "number" ? body.insertAt : undefined,
+    extraSyncWarnings: mutation.syncWarnings,
   });
 });
 
@@ -2549,7 +2562,7 @@ apiRouter.get("/youtube-video/:id", (req, res) => {
     showProgressBar: existing.spec.showProgressBar,
     channelWatermark: existing.spec.channelWatermark,
     customScenes: existing.customScenes,
-  });
+  }, { mediaDir: MEDIA_DIR });
 
   // Compact by default so even 200-scene documentaries NEVER truncate in tool responses!
   // Caller can request ?sceneId=xxx, ?fromIndex=0&toIndex=30, or ?includeScenes=true for full scene objects.
@@ -2594,7 +2607,7 @@ apiRouter.get("/youtube-video/:id", (req, res) => {
         const winStart = Math.max(0, matchedMap[0].startSec - 2);
         const winEnd = matchedMap[matchedMap.length - 1].endSec + 2;
         const transcriptsDir = path.join(MEDIA_DIR, ".transcripts");
-        const voiceSegs = existing.spec.audio?.voiceSegments || [];
+        const voiceSegs = timeline.spec.audio?.voiceSegments || existing.spec.audio?.voiceSegments || [];
         const voiceItems: Array<{ fileName: string; offsetSec: number; endSec: number }> = [];
         if (voiceSegs.length > 0) {
           let cur = 0;
@@ -4177,6 +4190,7 @@ apiRouter.post("/transcribe-batch", async (req, res) => {
     }
     const capped = rawFiles.slice(0, 20);
     const results: any[] = [];
+    let cumulativeOffsetSec = 0;
     for (let i = 0; i < capped.length; i++) {
       const item = typeof capped[i] === "string" ? { fileName: capped[i] } : capped[i] || {};
       const fName = item.fileName ? path.basename(String(item.fileName)) : item.localPath ? path.basename(String(item.localPath)) : "";
@@ -4207,31 +4221,52 @@ apiRouter.post("/transcribe-batch", async (req, res) => {
           wordsPerCaption: item.wordsPerCaption !== undefined ? Number(item.wordsPerCaption) : (body.wordsPerCaption !== undefined ? Number(body.wordsPerCaption) : 8),
           force: Boolean(item.force || body.force),
         });
-        // Compact segments by default (omits giant per-word arrays so 9 chapters NEVER truncate!)
-        const compactSegments = (tr.segments || []).map((seg: any) =>
-          includeWords
-            ? seg
+        const realDurSec =
+          probeLocalAudioDurationSec(MEDIA_DIR, resolvedPath) ??
+          (typeof tr.durationSec === "number" && tr.durationSec > 0 ? tr.durationSec : 0);
+        const globalOffsetSec = Number(cumulativeOffsetSec.toFixed(3));
+        const globalEndSec = Number((cumulativeOffsetSec + realDurSec).toFixed(3));
+        // Compact segments by default with both local (s, e) AND global (gs, ge) timestamps!
+        const compactSegments = (tr.segments || []).map((seg: any) => {
+          const localS = Number(Number(seg.start ?? seg.startSec ?? 0).toFixed(2));
+          const localE = Number(Number(seg.end ?? seg.endSec ?? 0).toFixed(2));
+          const gs = Number((cumulativeOffsetSec + localS).toFixed(2));
+          const ge = Number((cumulativeOffsetSec + localE).toFixed(2));
+          return includeWords
+            ? { ...seg, gs, ge }
             : {
-                s: Number(Number(seg.start ?? seg.startSec ?? 0).toFixed(2)),
-                e: Number(Number(seg.end ?? seg.endSec ?? 0).toFixed(2)),
+                s: localS,
+                e: localE,
+                gs,
+                ge,
                 text: String(seg.text || "").trim(),
-              },
-        );
+              };
+        });
         results.push({
           index: i,
           label: item.label || fName,
           fileName: fName || path.basename(resolvedPath),
           ok: true,
           cached: Boolean(tr.cached),
-          durationSec: tr.durationSec,
+          durationSec: Number(realDurSec.toFixed(3)),
+          globalOffsetSec,
+          globalEndSec,
           segments: compactSegments,
           ...(includeCaptions ? { captions: tr.captions } : {}),
         });
+        cumulativeOffsetSec += realDurSec;
       } catch (err) {
         results.push({ index: i, fileName: fName, ok: false, error: err instanceof Error ? err.message : String(err) });
       }
     }
-    res.json({ ok: true, batch: true, count: results.length, results });
+    res.json({
+      ok: true,
+      batch: true,
+      count: results.length,
+      totalDurationSec: Number(cumulativeOffsetSec.toFixed(2)),
+      hint: "Usa 'gs' (globalStartSec) directamente como startSec en build_youtube_video, o usa voiceSegmentIndex + localStartSec ('s').",
+      results,
+    });
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
   }
@@ -6412,8 +6447,12 @@ apiRouter.post("/voice/generate-batch", async (req, res) => {
     }
     const capped = rawSegments.slice(0, 16);
     const wantsTimestamps = body.withTimestamps === true || body.autoTranscribe === true;
+    const includeWords = body.includeWords === true;
+    const includeCaptions = body.includeCaptions === true;
     const baseUrl = getBaseUrl(req);
     const results: any[] = [];
+    const voiceSegments: Array<{ url: string; startSec: number; durationSec: number; label: string }> = [];
+    let cumulativeOffsetSec = 0;
 
     for (let i = 0; i < capped.length; i++) {
       const seg = capped[i] || {};
@@ -6438,6 +6477,10 @@ apiRouter.post("/voice/generate-batch", async (req, res) => {
           mediaDir: MEDIA_DIR,
           baseUrl,
         });
+        const probedDur =
+          (vo?.localPath ? probeLocalAudioDurationSec(MEDIA_DIR, vo.localPath) : null) ??
+          (typeof vo?.durationSec === "number" && vo.durationSec > 0 ? vo.durationSec : 0);
+        let realDurSec = probedDur;
         let transcription: any = undefined;
         if (wantsTimestamps && vo?.localPath && fs.existsSync(vo.localPath)) {
           try {
@@ -6447,22 +6490,47 @@ apiRouter.post("/voice/generate-batch", async (req, res) => {
               mediaDir: MEDIA_DIR,
               workerScriptPath: WHISPER_WORKER_SCRIPT,
               language: String(seg.language || body.language || body.languageCode || "es"),
-              wordsPerCaption: body.wordsPerCaption !== undefined ? Number(body.wordsPerCaption) : 3,
+              wordsPerCaption: body.wordsPerCaption !== undefined ? Number(body.wordsPerCaption) : 8,
+            });
+            if (realDurSec <= 0 && typeof tr.durationSec === "number" && tr.durationSec > 0) {
+              realDurSec = tr.durationSec;
+            }
+            const compactSegments = (tr.segments || []).map((sItem: any) => {
+              const localS = Number(Number(sItem.start ?? sItem.startSec ?? 0).toFixed(2));
+              const localE = Number(Number(sItem.end ?? sItem.endSec ?? 0).toFixed(2));
+              const gs = Number((cumulativeOffsetSec + localS).toFixed(2));
+              const ge = Number((cumulativeOffsetSec + localE).toFixed(2));
+              return includeWords
+                ? { ...sItem, gs, ge }
+                : { s: localS, e: localE, gs, ge, text: String(sItem.text || "").trim() };
             });
             transcription = {
-              durationSec: tr.durationSec,
-              text: tr.text,
-              segments: tr.segments,
-              captions: tr.captions,
+              durationSec: Number(realDurSec.toFixed(3)),
+              segments: compactSegments,
+              ...(includeCaptions ? { captions: tr.captions } : {}),
             };
           } catch {}
+        }
+        const globalOffsetSec = Number(cumulativeOffsetSec.toFixed(3));
+        const globalEndSec = Number((cumulativeOffsetSec + realDurSec).toFixed(3));
+        if (vo?.url) {
+          voiceSegments.push({
+            url: vo.url,
+            startSec: globalOffsetSec,
+            durationSec: Number(realDurSec.toFixed(3)),
+            label,
+          });
         }
         results.push({
           index: i,
           label,
           ...vo,
+          durationSec: Number(realDurSec.toFixed(3)),
+          globalOffsetSec,
+          globalEndSec,
           ...(transcription ? { transcription } : {}),
         });
+        cumulativeOffsetSec += realDurSec;
       } catch (err) {
         results.push({ index: i, label, ok: false, error: err instanceof Error ? err.message : String(err) });
       }
@@ -6473,6 +6541,9 @@ apiRouter.post("/voice/generate-batch", async (req, res) => {
       batch: true,
       count: results.length,
       succeeded: results.filter((r) => r.ok !== false).length,
+      totalDurationSec: Number(cumulativeOffsetSec.toFixed(2)),
+      voiceSegments,
+      hint: "Pasa 'voiceSegments' directamente en audio.voiceSegments de build_youtube_video, y usa 'gs' como startSec (o voiceSegmentIndex + localStartSec 's').",
       results,
     });
   } catch (err) {

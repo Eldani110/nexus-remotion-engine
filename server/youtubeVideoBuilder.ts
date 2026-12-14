@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { execFileSync } from "node:child_process";
 import type {
   YouTubeAudioConfig,
   YouTubeBrollItem,
@@ -9,6 +10,36 @@ import type {
   YouTubeVideoSpec,
 } from "../src/YouTubeVideoKit";
 import { resolveYouTubeTheme } from "../src/YouTubeVideoKit";
+
+/**
+ * Probes exact real duration (in seconds) of a local media file under MEDIA_DIR via ffprobe (~15ms).
+ * Returns null if the URL is remote or ffprobe cannot read it.
+ */
+export function probeLocalAudioDurationSec(mediaDir: string | undefined, urlOrPath: string | undefined): number | null {
+  if (!mediaDir || !urlOrPath) return null;
+  try {
+    const clean = String(urlOrPath).split("?")[0];
+    let localPath: string | null = null;
+    const mediaIdx = clean.indexOf("/media/");
+    if (mediaIdx >= 0) {
+      const rel = decodeURIComponent(clean.slice(mediaIdx + "/media/".length));
+      const cand = path.join(mediaDir, rel);
+      if (fs.existsSync(cand)) localPath = cand;
+    } else if (fs.existsSync(clean)) {
+      localPath = clean;
+    }
+    if (!localPath) return null;
+    const out = execFileSync(
+      "ffprobe",
+      ["-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", localPath],
+      { encoding: "utf-8", timeout: 4000 },
+    ).trim();
+    const sec = Number(out);
+    return Number.isFinite(sec) && sec > 0.1 ? Number(sec.toFixed(3)) : null;
+  } catch {
+    return null;
+  }
+}
 
 export type YouTubeAspectRatio = "16:9" | "9:16" | "1:1";
 
@@ -155,16 +186,23 @@ export interface YouTubeAudioSyncReport {
   totalAudioSec: number;
   totalVideoSec: number;
   driftSec: number;
-  syncMode: "startSec_exact" | "durationSec";
+  syncMode: "startSec_exact" | "durationSec_scaled" | "durationSec";
   inSync: boolean;
+  measuredAudioViaFfprobe?: boolean;
+  scaleFactor?: number;
+  warnings?: string[];
 }
 
 /**
  * Computes exact per-scene durations in frames, accounting for TransitionSeries overlaps,
- * explicit Whisper timestamps (`startSec` — even without `endSec`!), explicit `durationSec`,
- * or proportional `targetDurationSec` so cumulative audio-video drift is GUARANTEED 0.00s!
+ * real ffprobe audio durations (single voiceUrl OR voiceSegments[]), chapter-local `voiceSegmentIndex` + `localStartSec`,
+ * explicit Whisper `startSec` (even without `endSec`!), strict non-monotonic validation,
+ * and automatic audio-length scaling in `durationSec` mode so audio-video drift is GUARANTEED 0.00s!
  */
-export function normalizeAndComputeTimeline(input: BuildYouTubeProjectInput): {
+export function normalizeAndComputeTimeline(
+  input: BuildYouTubeProjectInput,
+  options?: { mediaDir?: string; autoFitToAudio?: boolean },
+): {
   spec: YouTubeVideoSpec;
   aspectRatio: YouTubeAspectRatio;
   totalDurationInFrames: number;
@@ -175,31 +213,85 @@ export function normalizeAndComputeTimeline(input: BuildYouTubeProjectInput): {
   const fps = Math.max(24, Math.min(60, Math.round(input.fps || 30)));
   const dims = resolveDimensions(input.aspectRatio, input.width, input.height);
   const theme = resolveYouTubeTheme(input.theme);
+  const mediaDir = options?.mediaDir;
+  const syncWarnings: string[] = [];
 
-  const rawScenes = Array.isArray(input.scenes) ? input.scenes : [];
+  const rawScenes = Array.isArray(input.scenes) ? input.scenes.map((s) => ({ ...s })) : [];
   if (rawScenes.length === 0) {
     throw new Error("El proyecto de YouTube requiere al menos 1 escena en 'scenes'.");
   }
 
-  // Derive total audio duration from voiceSegments sum or explicit targetDurationSec
+  // 1) Measure REAL audio duration via ffprobe for voiceSegments[] AND single voiceUrl!
+  let measuredAudioViaFfprobe = false;
   let totalVoiceSec = 0;
-  if (input.audio?.voiceSegments && input.audio.voiceSegments.length > 0) {
+  const normalizedAudio: YouTubeAudioConfig | undefined = input.audio ? { ...input.audio } : undefined;
+  const voiceSegmentOffsets: number[] = [];
+
+  if (normalizedAudio?.voiceSegments && normalizedAudio.voiceSegments.length > 0) {
     let maxEnd = 0;
     let cursor = 0;
-    for (const seg of input.audio.voiceSegments) {
-      const start = typeof seg.startSec === "number" ? seg.startSec : cursor;
-      const end = start + Math.max(0.5, seg.durationSec || 0);
+    normalizedAudio.voiceSegments = normalizedAudio.voiceSegments.map((seg) => {
+      const probed = probeLocalAudioDurationSec(mediaDir, seg.url);
+      if (probed !== null) measuredAudioViaFfprobe = true;
+      const realDur = probed ?? Math.max(0.5, seg.durationSec || 0);
+      const start = typeof seg.startSec === "number" && Number.isFinite(seg.startSec) ? seg.startSec : Number(cursor.toFixed(3));
+      voiceSegmentOffsets.push(start);
+      const end = start + realDur;
       if (end > maxEnd) maxEnd = end;
       cursor = end;
-    }
+      return {
+        ...seg,
+        startSec: Number(start.toFixed(3)),
+        durationSec: Number(realDur.toFixed(3)),
+      };
+    });
     totalVoiceSec = maxEnd;
+  } else if (normalizedAudio?.voiceUrl) {
+    const probed = probeLocalAudioDurationSec(mediaDir, normalizedAudio.voiceUrl);
+    if (probed !== null) {
+      measuredAudioViaFfprobe = true;
+      totalVoiceSec = probed;
+    }
   }
-  const inferredTargetSec =
-    typeof input.targetDurationSec === "number" && input.targetDurationSec > 0
-      ? input.targetDurationSec
-      : totalVoiceSec;
 
-  // Detect if the timeline is anchored by global Whisper `startSec` timestamps (>= 50% scenes have startSec)
+  const inferredTargetSec =
+    totalVoiceSec > 0
+      ? totalVoiceSec
+      : typeof input.targetDurationSec === "number" && input.targetDurationSec > 0
+        ? input.targetDurationSec
+        : 0;
+
+  // 2) Auto-resolve `voiceSegmentIndex` + `localStartSec` into global `startSec` (eliminates manual offset math!)
+  for (const sc of rawScenes) {
+    if (
+      typeof sc.voiceSegmentIndex === "number" &&
+      sc.voiceSegmentIndex >= 0 &&
+      sc.voiceSegmentIndex < voiceSegmentOffsets.length &&
+      typeof sc.localStartSec === "number" &&
+      Number.isFinite(sc.localStartSec)
+    ) {
+      sc.startSec = Number((voiceSegmentOffsets[sc.voiceSegmentIndex] + Math.max(0, sc.localStartSec)).toFixed(2));
+    }
+  }
+
+  // Auto-resolve chapter-offset captions when caption carries voiceSegmentIndex
+  const normalizedCaptions = (input.captions || []).map((c) => {
+    if (
+      typeof c.voiceSegmentIndex === "number" &&
+      c.voiceSegmentIndex >= 0 &&
+      c.voiceSegmentIndex < voiceSegmentOffsets.length
+    ) {
+      const off = voiceSegmentOffsets[c.voiceSegmentIndex];
+      return {
+        text: c.text,
+        startSec: Number((off + c.startSec).toFixed(2)),
+        endSec: Number((off + c.endSec).toFixed(2)),
+      };
+    }
+    return c;
+  });
+
+  // 3) Detect if timeline is anchored by global Whisper `startSec` timestamps (>= 50% scenes have startSec)
   const scenesWithStartSec = rawScenes.filter((s) => typeof s.startSec === "number" && Number.isFinite(s.startSec) && s.startSec >= 0).length;
   const useStartSecTimeline = rawScenes.length >= 2 && scenesWithStartSec >= Math.ceil(rawScenes.length * 0.5);
 
@@ -209,13 +301,30 @@ export function normalizeAndComputeTimeline(input: BuildYouTubeProjectInput): {
     return 6.0;
   };
 
-  let syncMode: "startSec_exact" | "durationSec" = "durationSec";
+  let syncMode: "startSec_exact" | "durationSec_scaled" | "durationSec" = "durationSec";
+  let scaleFactor: number | undefined;
   let netFramesPerScene: number[] = [];
   let netSecPerScene: number[] = [];
 
   if (useStartSecTimeline) {
     syncMode = "startSec_exact";
-    // 1) Resolve monotonic startSec for every scene (interpolating any missing entries cleanly)
+    // Reject obvious inverted/non-monotonic startSec typos instead of silently pushing all scenes out of sync!
+    let lastExplicitStart = -1;
+    let lastExplicitId = "";
+    for (let i = 0; i < rawScenes.length; i++) {
+      const st = rawScenes[i].startSec;
+      if (typeof st === "number" && Number.isFinite(st)) {
+        if (lastExplicitStart >= 0 && st < lastExplicitStart - 0.15) {
+          throw new Error(
+            `NON_MONOTONIC_START_SEC: la escena "${rawScenes[i].id || `scene_${i}`}" (#${i}) tiene startSec=${st}s, que es menor que la escena anterior "${lastExplicitId}" (${lastExplicitStart}s). Si usaste tiempos locales de un capítulo, pasa 'voiceSegmentIndex' + 'localStartSec' o suma el 'globalOffsetSec'; si querías reubicarla, usa action: "move".`,
+          );
+        }
+        lastExplicitStart = st;
+        lastExplicitId = rawScenes[i].id || `scene_${i}`;
+      }
+    }
+
+    // Resolve monotonic startSec for every scene (interpolating any missing entries cleanly)
     const starts: Array<number | null> = rawScenes.map((s) =>
       typeof s.startSec === "number" && Number.isFinite(s.startSec) && s.startSec >= 0 ? s.startSec : null,
     );
@@ -233,20 +342,18 @@ export function normalizeAndComputeTimeline(input: BuildYouTubeProjectInput): {
       if (nextIdx > i) {
         const nextVal = starts[nextIdx] as number;
         const steps = nextIdx - (i - 1);
-        const stepSize = Math.max(1.0, (nextVal - prevVal) / steps);
+        const stepSize = Math.max(0.8, (nextVal - prevVal) / steps);
         starts[i] = Number((prevVal + stepSize).toFixed(2));
       } else {
         starts[i] = Number((prevVal + (rawScenes[i - 1].durationSec || 5)).toFixed(2));
       }
     }
-    // Enforce strict monotonic non-decreasing timestamps (minimum 0.8s per scene)
     const resolvedStarts: number[] = [Math.max(0, starts[0] ?? 0)];
     for (let i = 1; i < starts.length; i++) {
       const prev = resolvedStarts[i - 1];
       const raw = starts[i] ?? prev + 3;
-      resolvedStarts.push(raw > prev + 0.6 ? raw : Number((prev + 0.8).toFixed(2)));
+      resolvedStarts.push(raw > prev + 0.6 ? raw : Number((prev + 0.65).toFixed(2)));
     }
-    // Anchor total end to totalAudioSec (when available and beyond last start)
     const lastStart = resolvedStarts[resolvedStarts.length - 1];
     const lastExplicitEnd =
       typeof rawScenes[rawScenes.length - 1].endSec === "number" &&
@@ -256,7 +363,6 @@ export function normalizeAndComputeTimeline(input: BuildYouTubeProjectInput): {
           ? inferredTargetSec
           : lastStart + Math.max(2, rawScenes[rawScenes.length - 1].durationSec || 6);
 
-    // Exact frame boundaries -> ZERO cumulative rounding error across 200+ scenes!
     const targetEndFrameTotal = Math.round(lastExplicitEnd * fps);
     const startFrames = resolvedStarts.map((s) => Math.round(s * fps));
     startFrames[0] = 0;
@@ -308,7 +414,32 @@ export function normalizeAndComputeTimeline(input: BuildYouTubeProjectInput): {
       }
       return Number(sec.toFixed(2));
     });
-    netFramesPerScene = netSecPerScene.map((sec) => Math.max(18, Math.round(sec * fps)));
+
+    // Fix #5: When real audio duration exists and sum of scene durationSec drifts > 0.5s,
+    // proportionally scale scene durations to match the exact audio duration (zero dead silence / zero cut voice!)
+    const rawTotalSec = netSecPerScene.reduce((a, b) => a + b, 0);
+    if (options?.autoFitToAudio !== false && inferredTargetSec > 1 && rawTotalSec > 0 && Math.abs(rawTotalSec - inferredTargetSec) > 0.5) {
+      const factor = inferredTargetSec / rawTotalSec;
+      syncMode = "durationSec_scaled";
+      scaleFactor = Number(factor.toFixed(4));
+      const targetFrames = Math.round(inferredTargetSec * fps);
+      let accSec = 0;
+      let prevF = 0;
+      netFramesPerScene = [];
+      netSecPerScene = netSecPerScene.map((sec, i) => {
+        accSec += sec * factor;
+        const endF = i === rawScenes.length - 1 ? Math.max(prevF + 18, targetFrames) : Math.max(prevF + 18, Math.round(accSec * fps));
+        const nf = Math.max(18, endF - prevF);
+        prevF = endF;
+        netFramesPerScene.push(nf);
+        return Number((nf / fps).toFixed(2));
+      });
+      syncWarnings.push(
+        `Auto-ajuste a audio aplicado (${rawTotalSec.toFixed(1)}s -> ${inferredTargetSec.toFixed(1)}s, factor ${scaleFactor}x). Para sincronía palabra por palabra, pasa 'startSec' (o 'voiceSegmentIndex' + 'localStartSec') en cada escena.`,
+      );
+    } else {
+      netFramesPerScene = netSecPerScene.map((sec) => Math.max(18, Math.round(sec * fps)));
+    }
   }
 
   const normalizedScenes: YouTubeSceneSpec[] = rawScenes.map((scene, idx) => {
@@ -377,11 +508,11 @@ export function normalizeAndComputeTimeline(input: BuildYouTubeProjectInput): {
     width: dims.width,
     height: dims.height,
     theme: input.theme,
-    audio: input.audio,
+    audio: normalizedAudio,
     brollPool: input.brollPool || [],
     scenes: normalizedScenes,
-    captions: input.captions || [],
-    showCaptions: input.showCaptions ?? (Array.isArray(input.captions) && input.captions.length > 0),
+    captions: normalizedCaptions,
+    showCaptions: input.showCaptions ?? normalizedCaptions.length > 0,
     showProgressBar: input.showProgressBar ?? true,
     channelWatermark: input.channelWatermark,
   };
@@ -398,6 +529,9 @@ export function normalizeAndComputeTimeline(input: BuildYouTubeProjectInput): {
       driftSec,
       syncMode,
       inSync: audioRefSec === 0 || Math.abs(driftSec) <= 0.5,
+      measuredAudioViaFfprobe,
+      ...(scaleFactor !== undefined ? { scaleFactor } : {}),
+      ...(syncWarnings.length > 0 ? { warnings: syncWarnings } : {}),
     },
   };
 }
@@ -474,10 +608,19 @@ export default ${compId};
 export function applyYouTubeSceneMutation(
   existing: YouTubeProjectRecord,
   req: UpdateYouTubeSceneInput,
-): { updatedInput: BuildYouTubeProjectInput; changeSummary: string; focusedSceneId?: string } {
+): { updatedInput: BuildYouTubeProjectInput; changeSummary: string; focusedSceneId?: string; syncWarnings: string[] } {
   const scenes = existing.spec.scenes.map((s) => ({ ...s }));
   const changes: string[] = [];
+  const syncWarnings: string[] = [];
   let focusedSceneId: string | undefined;
+
+  // Detect whether the project currently runs in `startSec_exact` mode (2+ scenes anchored by startSec)
+  const existingStartSecCount = existing.spec.scenes.filter(
+    (s) => typeof s.startSec === "number" && Number.isFinite(s.startSec),
+  ).length;
+  const isStartSecExactProject = existingStartSecCount >= 2;
+  const durationPatchedWithoutStartMove: Array<{ id: string; requestedDurationSec: number }> = [];
+  const startSecTouchedIds = new Set<string>();
 
   const findSceneIdx = (sceneId?: string, sceneIndex?: number): number => {
     if (sceneId) {
@@ -538,10 +681,23 @@ export function applyYouTubeSceneMutation(
         );
       }
       const patchObj: Partial<YouTubeSceneSpec> = { ...(op.patch || {}) };
+      const touchedStartOrEnd =
+        typeof patchObj.startSec === "number" ||
+        typeof patchObj.endSec === "number" ||
+        typeof patchObj.localStartSec === "number";
+      if (touchedStartOrEnd) {
+        startSecTouchedIds.add(scenes[idx].id);
+      } else if (isStartSecExactProject && typeof patchObj.durationSec === "number") {
+        durationPatchedWithoutStartMove.push({
+          id: scenes[idx].id,
+          requestedDurationSec: patchObj.durationSec,
+        });
+      }
       if (
         (typeof patchObj.durationSec === "number" ||
           typeof patchObj.startSec === "number" ||
-          typeof patchObj.endSec === "number") &&
+          typeof patchObj.endSec === "number" ||
+          typeof patchObj.localStartSec === "number") &&
         typeof patchObj.durationInFrames !== "number"
       ) {
         delete scenes[idx].durationInFrames;
@@ -555,6 +711,9 @@ export function applyYouTubeSceneMutation(
         throw new Error("Para 'replace' debes indicar sceneId/sceneIndex válido y el objeto 'scene'.");
       }
       const nextScene: YouTubeSceneSpec = { ...op.scene, id: op.scene.id || scenes[idx].id };
+      if (typeof nextScene.startSec === "number" || typeof nextScene.localStartSec === "number") {
+        startSecTouchedIds.add(nextScene.id);
+      }
       delete nextScene.durationInFrames;
       if (typeof op.scene.durationInFrames === "number") {
         nextScene.durationInFrames = op.scene.durationInFrames;
@@ -568,6 +727,9 @@ export function applyYouTubeSceneMutation(
       }
       const insertIdx = resolveTargetIndex(op, op.scene.startSec);
       const newScene = { ...op.scene, id: op.scene.id || `scene_${Date.now().toString(36)}_${scenes.length}` };
+      if (typeof newScene.startSec === "number" || typeof newScene.localStartSec === "number") {
+        startSecTouchedIds.add(newScene.id);
+      }
       scenes.splice(insertIdx, 0, newScene);
       if (!focusedSceneId) focusedSceneId = newScene.id;
       changes.push(`"${newScene.id}" insertada en #${insertIdx}`);
@@ -624,17 +786,26 @@ export function applyYouTubeSceneMutation(
     applyOneOp(op);
   }
 
-  // 2) Batch insertScenes[] shortcut
+  // 2) Batch insertScenes[] shortcut — respects afterSceneId/beforeSceneId/insertAt/index OR chronological startSec!
   if (Array.isArray(req.insertScenes) && req.insertScenes.length > 0) {
-    let cursorIdx =
-      typeof req.insertAt === "number"
-        ? Math.max(0, Math.min(scenes.length, req.insertAt))
-        : scenes.length;
-    for (const sc of req.insertScenes) {
-      const newScene = { ...sc, id: sc.id || `scene_${Date.now().toString(36)}_${cursorIdx}` };
-      scenes.splice(cursorIdx, 0, newScene);
+    const hasExplicitAnchor =
+      Boolean(req.afterSceneId) ||
+      Boolean(req.beforeSceneId) ||
+      typeof req.insertAt === "number" ||
+      typeof req.index === "number" ||
+      typeof req.toIndex === "number";
+    let cursorIdx = hasExplicitAnchor ? resolveTargetIndex(req) : -1;
+    for (let i = 0; i < req.insertScenes.length; i++) {
+      const sc = req.insertScenes[i];
+      const newScene = { ...sc, id: sc.id || `scene_${Date.now().toString(36)}_${i}_${scenes.length}` };
+      const targetIdx = hasExplicitAnchor
+        ? cursorIdx++
+        : resolveTargetIndex({}, newScene.startSec);
+      if (typeof newScene.startSec === "number" || typeof newScene.localStartSec === "number") {
+        startSecTouchedIds.add(newScene.id);
+      }
+      scenes.splice(targetIdx, 0, newScene);
       if (!focusedSceneId) focusedSceneId = newScene.id;
-      cursorIdx++;
     }
     changes.push(`${req.insertScenes.length} escenas insertadas en lote`);
   }
@@ -697,6 +868,23 @@ export function applyYouTubeSceneMutation(
     customScenes: mergedCustomScenes,
   };
 
+  // Fix #6: Warn loudly when durationSec was patched in startSec_exact mode without shifting the next scene's startSec
+  for (const item of durationPatchedWithoutStartMove) {
+    const finalIdx = scenes.findIndex((s) => s.id === item.id);
+    if (finalIdx >= 0 && finalIdx + 1 < scenes.length) {
+      const nextScene = scenes[finalIdx + 1];
+      if (
+        typeof nextScene.startSec === "number" &&
+        Number.isFinite(nextScene.startSec) &&
+        !startSecTouchedIds.has(nextScene.id)
+      ) {
+        syncWarnings.push(
+          `Modo startSec_exact activo: cambiaste durationSec=${item.requestedDurationSec}s en "${item.id}", pero su duración real está anclada por el startSec de la siguiente escena ("${nextScene.id}" en ${nextScene.startSec}s). Para cambiar su duración sin desincronizar el audio, mueve el startSec de "${nextScene.id}" (o de "${item.id}") al timestamp exacto de Whisper.`,
+        );
+      }
+    }
+  }
+
   return {
     updatedInput,
     changeSummary:
@@ -706,5 +894,6 @@ export function applyYouTubeSceneMutation(
           ? changes.join("; ")
           : "proyecto recompilado",
     focusedSceneId,
+    syncWarnings,
   };
 }
