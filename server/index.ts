@@ -2582,6 +2582,64 @@ apiRouter.get("/youtube-video/:id", (req, res) => {
     selectedScenes = existing.spec.scenes;
   }
 
+  // When inspecting specific scene(s) (`sceneId` or `fromIndex`/`toIndex`), also attach exact word-level
+  // Whisper timestamps from existing `.transcripts/` cache for that narrow window (0ms, ~400 bytes!) so
+  // surgical audio-sync edits hit the exact spoken word to the tenth of a second without calling /transcribe!
+  let windowAudioWords: string | undefined;
+  if (selectedScenes && selectedScenes.length > 0 && selectedScenes.length <= 25) {
+    try {
+      const selIds = new Set(selectedScenes.map((s) => s.id));
+      const matchedMap = timeline.sceneMap.filter((sm) => selIds.has(sm.id));
+      if (matchedMap.length > 0) {
+        const winStart = Math.max(0, matchedMap[0].startSec - 2);
+        const winEnd = matchedMap[matchedMap.length - 1].endSec + 2;
+        const transcriptsDir = path.join(MEDIA_DIR, ".transcripts");
+        const voiceSegs = existing.spec.audio?.voiceSegments || [];
+        const voiceItems: Array<{ fileName: string; offsetSec: number; endSec: number }> = [];
+        if (voiceSegs.length > 0) {
+          let cur = 0;
+          for (const vs of voiceSegs) {
+            const st = typeof vs.startSec === "number" ? vs.startSec : cur;
+            const en = st + Math.max(0.5, vs.durationSec || 0);
+            voiceItems.push({ fileName: path.basename(String(vs.url || "").split("?")[0]), offsetSec: st, endSec: en });
+            cur = en;
+          }
+        } else if (existing.spec.audio?.voiceUrl) {
+          voiceItems.push({
+            fileName: path.basename(String(existing.spec.audio.voiceUrl).split("?")[0]),
+            offsetSec: 0,
+            endSec: timeline.totalDurationSec + 5,
+          });
+        }
+        const wordTokens: string[] = [];
+        if (fs.existsSync(transcriptsDir)) {
+          const allCacheFiles = fs.readdirSync(transcriptsDir);
+          for (const vi of voiceItems) {
+            if (vi.endSec < winStart || vi.offsetSec > winEnd) continue;
+            const matchFile =
+              allCacheFiles.find((f) => f.startsWith(`${vi.fileName}.large-v3-turbo`)) ||
+              allCacheFiles.find((f) => f.startsWith(`${vi.fileName}.`));
+            if (!matchFile) continue;
+            const trJson = JSON.parse(fs.readFileSync(path.join(transcriptsDir, matchFile), "utf-8"));
+            if (Array.isArray(trJson?.words)) {
+              for (const w of trJson.words) {
+                const gs = vi.offsetSec + Number(w.startSec ?? w.start ?? 0);
+                if (gs >= winStart && gs <= winEnd) {
+                  wordTokens.push(`${gs.toFixed(2)}:${String(w.word || "").trim()}`);
+                }
+              }
+            }
+          }
+        }
+        if (wordTokens.length > 0) {
+          windowAudioWords = wordTokens.slice(0, 260).join(" ");
+        }
+      }
+    } catch {
+      // Non-fatal
+    }
+  }
+
   // Compact single-line scene index ("0:i01|portrait_card|0-5.2s|Mark Zuckerberg...") so 200 scenes fit in ~10KB!
   const compactSceneIndex = timeline.sceneMap.map(
     (s) => `${s.index}:${s.id}|${s.type}|${s.startSec}-${s.endSec}s|${String(s.title || "").slice(0, 48)}`,
@@ -2608,7 +2666,8 @@ apiRouter.get("/youtube-video/:id", (req, res) => {
     customSceneKeys: Object.keys(existing.customScenes || {}),
     updatedAt: existing.updatedAt,
     sceneIndex: compactSceneIndex,
-    ...(selectedScenes ? { scenes: selectedScenes } : { hint: "Para inspeccionar el JSON completo de escenas puntuales usa sceneId o fromIndex/toIndex (ej. fromIndex: 0, toIndex: 25). Para editar varias escenas en 1 sola llamada usa update_youtube_scene con operations: [...]." }),
+    ...(windowAudioWords ? { windowAudioWords } : {}),
+    ...(selectedScenes ? { scenes: selectedScenes } : { hint: "Para inspeccionar el JSON completo de escenas puntuales (con timestamps palabra por palabra del audio) usa sceneId o fromIndex/toIndex (ej. fromIndex: 20, toIndex: 30). Para insertar usa afterSceneId/beforeSceneId/insertAt; para mover usa action: 'move'; para editar varias escenas en 1 sola llamada usa update_youtube_scene con operations: [...]." }),
   });
 });
 

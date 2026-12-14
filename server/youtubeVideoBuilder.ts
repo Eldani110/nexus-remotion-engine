@@ -53,23 +53,35 @@ export interface BuildYouTubeProjectInput {
 }
 
 export interface YouTubeSceneOperation {
-  action?: "update" | "replace" | "insert" | "delete" | "reorder";
+  action?: "update" | "replace" | "insert" | "delete" | "reorder" | "move";
   sceneId?: string;
   sceneIndex?: number;
   patch?: Partial<YouTubeSceneSpec>;
   scene?: YouTubeSceneSpec;
   insertAt?: number;
+  /** Alias for insertAt / target index when moving or inserting */
+  index?: number;
+  /** Alias for target index when moving */
+  toIndex?: number;
+  /** Insert or move immediately AFTER this sceneId */
+  afterSceneId?: string;
+  /** Insert or move immediately BEFORE this sceneId */
+  beforeSceneId?: string;
   sceneOrder?: string[];
 }
 
 export interface UpdateYouTubeSceneInput {
   id: string;
-  action?: "update" | "replace" | "insert" | "delete" | "reorder" | "patch_project" | "batch";
+  action?: "update" | "replace" | "insert" | "delete" | "reorder" | "move" | "patch_project" | "batch";
   sceneId?: string;
   sceneIndex?: number;
   patch?: Partial<YouTubeSceneSpec>;
   scene?: YouTubeSceneSpec;
   insertAt?: number;
+  index?: number;
+  toIndex?: number;
+  afterSceneId?: string;
+  beforeSceneId?: string;
   sceneOrder?: string[];
   /** Batch operations: update/replace/insert/delete multiple scenes in 1 single API call! */
   operations?: YouTubeSceneOperation[];
@@ -478,6 +490,42 @@ export function applyYouTubeSceneMutation(
     return -1;
   };
 
+  const resolveTargetIndex = (op: YouTubeSceneOperation, fallbackStartSec?: number): number => {
+    if (op.afterSceneId) {
+      const idx = scenes.findIndex((s) => s.id === op.afterSceneId);
+      if (idx < 0) {
+        throw new Error(`No se encontró afterSceneId="${op.afterSceneId}" en el proyecto.`);
+      }
+      return idx + 1;
+    }
+    if (op.beforeSceneId) {
+      const idx = scenes.findIndex((s) => s.id === op.beforeSceneId);
+      if (idx < 0) {
+        throw new Error(`No se encontró beforeSceneId="${op.beforeSceneId}" en el proyecto.`);
+      }
+      return idx;
+    }
+    const rawNum =
+      typeof op.insertAt === "number"
+        ? op.insertAt
+        : typeof op.index === "number"
+          ? op.index
+          : typeof op.toIndex === "number"
+            ? op.toIndex
+            : undefined;
+    if (typeof rawNum === "number" && Number.isFinite(rawNum)) {
+      return Math.max(0, Math.min(scenes.length, Math.round(rawNum)));
+    }
+    // Smart fallback: if inserting a scene with `startSec` and no explicit position, place it chronologically!
+    if (typeof fallbackStartSec === "number" && Number.isFinite(fallbackStartSec)) {
+      const chronoIdx = scenes.findIndex(
+        (s) => typeof s.startSec === "number" && Number.isFinite(s.startSec) && s.startSec > fallbackStartSec,
+      );
+      if (chronoIdx >= 0) return chronoIdx;
+    }
+    return scenes.length;
+  };
+
   const applyOneOp = (op: YouTubeSceneOperation) => {
     const opAction = op.action || (op.patch ? "update" : op.scene ? "insert" : undefined);
     if (!opAction) return;
@@ -492,7 +540,8 @@ export function applyYouTubeSceneMutation(
       const patchObj: Partial<YouTubeSceneSpec> = { ...(op.patch || {}) };
       if (
         (typeof patchObj.durationSec === "number" ||
-          (typeof patchObj.startSec === "number" && typeof patchObj.endSec === "number")) &&
+          typeof patchObj.startSec === "number" ||
+          typeof patchObj.endSec === "number") &&
         typeof patchObj.durationInFrames !== "number"
       ) {
         delete scenes[idx].durationInFrames;
@@ -517,14 +566,23 @@ export function applyYouTubeSceneMutation(
       if (!op.scene) {
         throw new Error("Para 'insert' debes enviar el objeto 'scene'.");
       }
-      const insertIdx =
-        typeof op.insertAt === "number"
-          ? Math.max(0, Math.min(scenes.length, op.insertAt))
-          : scenes.length;
+      const insertIdx = resolveTargetIndex(op, op.scene.startSec);
       const newScene = { ...op.scene, id: op.scene.id || `scene_${Date.now().toString(36)}_${scenes.length}` };
       scenes.splice(insertIdx, 0, newScene);
       if (!focusedSceneId) focusedSceneId = newScene.id;
       changes.push(`"${newScene.id}" insertada en #${insertIdx}`);
+    } else if (opAction === "move") {
+      const fromIdx = findSceneIdx(op.sceneId, op.sceneIndex);
+      if (fromIdx < 0) {
+        throw new Error(
+          `No se encontró la escena a mover (sceneId=${op.sceneId ?? "N/A"}, sceneIndex=${op.sceneIndex ?? "N/A"}).`,
+        );
+      }
+      const [moved] = scenes.splice(fromIdx, 1);
+      const targetIdx = resolveTargetIndex(op, moved.startSec);
+      scenes.splice(targetIdx, 0, moved);
+      if (!focusedSceneId) focusedSceneId = moved.id;
+      changes.push(`"${moved.id}" movida de #${fromIdx} a #${targetIdx}`);
     } else if (opAction === "delete") {
       const idx = findSceneIdx(op.sceneId, op.sceneIndex);
       if (idx < 0) {
@@ -550,6 +608,10 @@ export function applyYouTubeSceneMutation(
         scenes.splice(0, scenes.length, ...ordered);
         changes.push("orden de escenas actualizado");
       }
+    } else {
+      throw new Error(
+        `Acción desconocida "${opAction}" en operations[]. Usa: "update", "replace", "insert", "move", "delete" o "reorder".`,
+      );
     }
   };
 
@@ -590,6 +652,10 @@ export function applyYouTubeSceneMutation(
       patch: req.patch,
       scene: req.scene,
       insertAt: req.insertAt,
+      index: req.index,
+      toIndex: req.toIndex,
+      afterSceneId: req.afterSceneId,
+      beforeSceneId: req.beforeSceneId,
       sceneOrder: req.sceneOrder,
     });
   }
