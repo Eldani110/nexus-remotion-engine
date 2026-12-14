@@ -466,14 +466,19 @@ function buildGlobalShotPlan(
       continue;
     }
 
-    const numShots = Math.max(1, Math.ceil(totalFrames / paceFrames));
+    // CRITICAL: If this scene only has 1 available video/image candidate, NEVER slice it into multiple
+    // <Sequence> chunks — play that single clip smoothly for the entire scene without restarting at 0:00!
+    const rawNumShots =
+      candidates.length <= 1 ? 1 : Math.max(1, Math.ceil(totalFrames / paceFrames));
+    const minTailFrames = Math.round(1.5 * fps);
     const shots: AllocatedShot[] = [];
     let offset = 0;
 
-    for (let k = 0; k < numShots; k++) {
+    for (let k = 0; k < rawNumShots; k++) {
       const remaining = totalFrames - offset;
       if (remaining <= 0) break;
-      const shotDur = k === numShots - 1 ? remaining : Math.min(paceFrames, remaining);
+      const isLast = k === rawNumShots - 1 || remaining - paceFrames < minTailFrames;
+      const shotDur = isLast ? remaining : Math.min(paceFrames, remaining);
 
       let chosen = candidates[(globalCursor + k) % candidates.length];
       if (candidates.length > 1 && chosen.url === lastUsedUrl) {
@@ -491,6 +496,7 @@ function buildGlobalShotPlan(
         kenBurnsDir: (sIdx + k) % 4,
       });
       offset += shotDur;
+      if (isLast) break;
     }
 
     result.set(scene.id || `scene_${sIdx}`, shots);

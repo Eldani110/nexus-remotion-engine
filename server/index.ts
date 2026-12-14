@@ -2474,7 +2474,7 @@ apiRouter.post("/youtube-video/update-scene", async (req, res) => {
     buildInput: mutation.updatedInput,
     changeSummary: mutation.changeSummary,
     skipPreview: body.skipPreview === true || body.autoPreview === false,
-    focusedSceneId: body.sceneId || body.scene?.id,
+    focusedSceneId: mutation.focusedSceneId || body.sceneId || body.scene?.id,
     focusedSceneIndex: typeof body.sceneIndex === "number" ? body.sceneIndex : typeof body.insertAt === "number" ? body.insertAt : undefined,
   });
 });
@@ -2511,6 +2511,42 @@ apiRouter.get("/youtube-video/:id", (req, res) => {
     customScenes: existing.customScenes,
   });
 
+  // Compact by default so even 200-scene documentaries NEVER truncate in tool responses!
+  // Caller can request ?sceneId=xxx, ?fromIndex=0&toIndex=30, or ?includeScenes=true for full scene objects.
+  const qSceneId = typeof req.query.sceneId === "string" ? req.query.sceneId.trim() : "";
+  const qFrom = req.query.fromIndex !== undefined ? Math.max(0, Number(req.query.fromIndex)) : undefined;
+  const qTo = req.query.toIndex !== undefined ? Math.max(0, Number(req.query.toIndex)) : undefined;
+  const includeScenes = String(req.query.includeScenes || "").toLowerCase() === "true";
+
+  // Collect all unique media URLs already referenced in scenes + brollPool so the agent reuses them instead of re-downloading
+  const usedBrollUrls = new Set<string>();
+  const usedPortraitUrls = new Set<string>();
+  const usedMediaUrls = new Set<string>();
+  for (const item of existing.spec.brollPool || []) {
+    if (item?.url) usedBrollUrls.add(item.url);
+  }
+  for (const sc of existing.spec.scenes || []) {
+    if (Array.isArray(sc.brollUrls)) sc.brollUrls.forEach((u) => u && usedBrollUrls.add(u));
+    if (sc.portraitUrl) usedPortraitUrls.add(sc.portraitUrl);
+    if (sc.mediaUrl) usedMediaUrls.add(sc.mediaUrl);
+  }
+
+  let selectedScenes: typeof existing.spec.scenes | undefined;
+  if (qSceneId) {
+    selectedScenes = existing.spec.scenes.filter((s) => s.id === qSceneId);
+  } else if (qFrom !== undefined || qTo !== undefined) {
+    const start = Number.isFinite(qFrom) ? (qFrom as number) : 0;
+    const end = Number.isFinite(qTo) ? (qTo as number) + 1 : Math.min(existing.spec.scenes.length, start + 30);
+    selectedScenes = existing.spec.scenes.slice(start, end);
+  } else if (includeScenes) {
+    selectedScenes = existing.spec.scenes;
+  }
+
+  // Compact single-line scene index ("0:i01|portrait_card|0-5.2s|Mark Zuckerberg...") so 200 scenes fit in ~10KB!
+  const compactSceneIndex = timeline.sceneMap.map(
+    (s) => `${s.index}:${s.id}|${s.type}|${s.startSec}-${s.endSec}s|${String(s.title || "").slice(0, 48)}`,
+  );
+
   res.json({
     id: existing.id,
     engine: "youtube_video_modular",
@@ -2518,14 +2554,20 @@ apiRouter.get("/youtube-video/:id", (req, res) => {
     totalDurationSec: timeline.totalDurationSec,
     totalDurationInFrames: timeline.totalDurationInFrames,
     sceneCount: timeline.sceneMap.length,
-    sceneMap: timeline.sceneMap,
     theme: existing.spec.theme || {},
     audio: existing.spec.audio || {},
     brollCount: (existing.spec.brollPool || []).length,
+    brollPool: (existing.spec.brollPool || []).map((b) => ({ url: b.url, tags: b.tags })),
+    reusableAssets: {
+      brollUrls: Array.from(usedBrollUrls),
+      portraitUrls: Array.from(usedPortraitUrls),
+      mediaUrls: Array.from(usedMediaUrls),
+    },
     captionCount: (existing.spec.captions || []).length,
     customSceneKeys: Object.keys(existing.customScenes || {}),
     updatedAt: existing.updatedAt,
-    scenes: existing.spec.scenes,
+    sceneIndex: compactSceneIndex,
+    ...(selectedScenes ? { scenes: selectedScenes } : { hint: "Para inspeccionar el JSON completo de escenas puntuales usa sceneId o fromIndex/toIndex (ej. fromIndex: 0, toIndex: 25). Para editar varias escenas en 1 sola llamada usa update_youtube_scene con operations: [...]." }),
   });
 });
 
@@ -4053,6 +4095,8 @@ apiRouter.post("/transcribe-batch", async (req, res) => {
         continue;
       }
       try {
+        const includeWords = Boolean(item.includeWords ?? body.includeWords ?? false);
+        const includeCaptions = Boolean(item.includeCaptions ?? body.includeCaptions ?? false);
         const tr = await transcribeMediaFile({
           filePath: resolvedPath,
           fileName: fName || path.basename(resolvedPath),
@@ -4060,9 +4104,19 @@ apiRouter.post("/transcribe-batch", async (req, res) => {
           workerScriptPath: WHISPER_WORKER_SCRIPT,
           model: item.model || body.model ? String(item.model || body.model) : undefined,
           language: String(item.language || body.language || "es"),
-          wordsPerCaption: item.wordsPerCaption !== undefined ? Number(item.wordsPerCaption) : (body.wordsPerCaption !== undefined ? Number(body.wordsPerCaption) : 3),
+          wordsPerCaption: item.wordsPerCaption !== undefined ? Number(item.wordsPerCaption) : (body.wordsPerCaption !== undefined ? Number(body.wordsPerCaption) : 8),
           force: Boolean(item.force || body.force),
         });
+        // Compact segments by default (omits giant per-word arrays so 9 chapters NEVER truncate!)
+        const compactSegments = (tr.segments || []).map((seg: any) =>
+          includeWords
+            ? seg
+            : {
+                s: Number(Number(seg.start ?? seg.startSec ?? 0).toFixed(2)),
+                e: Number(Number(seg.end ?? seg.endSec ?? 0).toFixed(2)),
+                text: String(seg.text || "").trim(),
+              },
+        );
         results.push({
           index: i,
           label: item.label || fName,
@@ -4070,9 +4124,8 @@ apiRouter.post("/transcribe-batch", async (req, res) => {
           ok: true,
           cached: Boolean(tr.cached),
           durationSec: tr.durationSec,
-          text: tr.text,
-          segments: tr.segments,
-          captions: tr.captions,
+          segments: compactSegments,
+          ...(includeCaptions ? { captions: tr.captions } : {}),
         });
       } catch (err) {
         results.push({ index: i, fileName: fName, ok: false, error: err instanceof Error ? err.message : String(err) });

@@ -52,15 +52,31 @@ export interface BuildYouTubeProjectInput {
   customScenes?: Record<string, string>;
 }
 
-export interface UpdateYouTubeSceneInput {
-  id: string;
-  action?: "update" | "replace" | "insert" | "delete" | "reorder" | "patch_project";
+export interface YouTubeSceneOperation {
+  action?: "update" | "replace" | "insert" | "delete" | "reorder";
   sceneId?: string;
   sceneIndex?: number;
   patch?: Partial<YouTubeSceneSpec>;
   scene?: YouTubeSceneSpec;
   insertAt?: number;
   sceneOrder?: string[];
+}
+
+export interface UpdateYouTubeSceneInput {
+  id: string;
+  action?: "update" | "replace" | "insert" | "delete" | "reorder" | "patch_project" | "batch";
+  sceneId?: string;
+  sceneIndex?: number;
+  patch?: Partial<YouTubeSceneSpec>;
+  scene?: YouTubeSceneSpec;
+  insertAt?: number;
+  sceneOrder?: string[];
+  /** Batch operations: update/replace/insert/delete multiple scenes in 1 single API call! */
+  operations?: YouTubeSceneOperation[];
+  /** Alias for operations[] */
+  updates?: YouTubeSceneOperation[];
+  /** Shortcut: insert multiple scenes at once (at insertAt or appended at the end) */
+  insertScenes?: YouTubeSceneSpec[];
   /** Optional project-level updates applied alongside or instead of a scene edit */
   title?: string;
   aspectRatio?: YouTubeAspectRatio;
@@ -346,89 +362,141 @@ export default ${compId};
 }
 
 /**
- * Applies a surgical scene/theme/audio/broll update to a saved YouTubeProjectRecord.
+ * Applies single OR batch surgical scene/theme/audio/broll updates to a saved YouTubeProjectRecord.
  */
 export function applyYouTubeSceneMutation(
   existing: YouTubeProjectRecord,
   req: UpdateYouTubeSceneInput,
-): { updatedInput: BuildYouTubeProjectInput; changeSummary: string } {
+): { updatedInput: BuildYouTubeProjectInput; changeSummary: string; focusedSceneId?: string } {
   const scenes = existing.spec.scenes.map((s) => ({ ...s }));
   const changes: string[] = [];
+  let focusedSceneId: string | undefined;
 
-  const findSceneIdx = (): number => {
-    if (req.sceneId) {
-      const idx = scenes.findIndex((s) => s.id === req.sceneId);
+  const findSceneIdx = (sceneId?: string, sceneIndex?: number): number => {
+    if (sceneId) {
+      const idx = scenes.findIndex((s) => s.id === sceneId);
       if (idx >= 0) return idx;
     }
-    if (typeof req.sceneIndex === "number" && req.sceneIndex >= 0 && req.sceneIndex < scenes.length) {
-      return req.sceneIndex;
+    if (typeof sceneIndex === "number" && sceneIndex >= 0 && sceneIndex < scenes.length) {
+      return sceneIndex;
     }
     return -1;
   };
 
-  const action = req.action || (req.patch ? "update" : req.scene ? "insert" : "patch_project");
+  const applyOneOp = (op: YouTubeSceneOperation) => {
+    const opAction = op.action || (op.patch ? "update" : op.scene ? "insert" : undefined);
+    if (!opAction) return;
 
-  if (action === "update") {
-    const idx = findSceneIdx();
-    if (idx < 0) {
-      throw new Error(
-        `No se encontró la escena a actualizar (sceneId=${req.sceneId ?? "N/A"}, sceneIndex=${req.sceneIndex ?? "N/A"}). Escenas disponibles: ${scenes.map((s, i) => `[${i}] ${s.id}`).join(", ")}`,
-      );
+    if (opAction === "update") {
+      const idx = findSceneIdx(op.sceneId, op.sceneIndex);
+      if (idx < 0) {
+        throw new Error(
+          `No se encontró la escena a actualizar (sceneId=${op.sceneId ?? "N/A"}, sceneIndex=${op.sceneIndex ?? "N/A"}). Total escenas: ${scenes.length}.`,
+        );
+      }
+      const patchObj: Partial<YouTubeSceneSpec> = { ...(op.patch || {}) };
+      if (
+        (typeof patchObj.durationSec === "number" ||
+          (typeof patchObj.startSec === "number" && typeof patchObj.endSec === "number")) &&
+        typeof patchObj.durationInFrames !== "number"
+      ) {
+        delete scenes[idx].durationInFrames;
+      }
+      scenes[idx] = { ...scenes[idx], ...patchObj };
+      if (!focusedSceneId) focusedSceneId = scenes[idx].id;
+      changes.push(`"${scenes[idx].id}" (#${idx}) actualizada`);
+    } else if (opAction === "replace") {
+      const idx = findSceneIdx(op.sceneId, op.sceneIndex);
+      if (idx < 0 || !op.scene) {
+        throw new Error("Para 'replace' debes indicar sceneId/sceneIndex válido y el objeto 'scene'.");
+      }
+      const nextScene: YouTubeSceneSpec = { ...op.scene, id: op.scene.id || scenes[idx].id };
+      delete nextScene.durationInFrames;
+      if (typeof op.scene.durationInFrames === "number") {
+        nextScene.durationInFrames = op.scene.durationInFrames;
+      }
+      scenes[idx] = nextScene;
+      if (!focusedSceneId) focusedSceneId = scenes[idx].id;
+      changes.push(`"${scenes[idx].id}" (#${idx}) reemplazada`);
+    } else if (opAction === "insert") {
+      if (!op.scene) {
+        throw new Error("Para 'insert' debes enviar el objeto 'scene'.");
+      }
+      const insertIdx =
+        typeof op.insertAt === "number"
+          ? Math.max(0, Math.min(scenes.length, op.insertAt))
+          : scenes.length;
+      const newScene = { ...op.scene, id: op.scene.id || `scene_${Date.now().toString(36)}_${scenes.length}` };
+      scenes.splice(insertIdx, 0, newScene);
+      if (!focusedSceneId) focusedSceneId = newScene.id;
+      changes.push(`"${newScene.id}" insertada en #${insertIdx}`);
+    } else if (opAction === "delete") {
+      const idx = findSceneIdx(op.sceneId, op.sceneIndex);
+      if (idx < 0) {
+        throw new Error(`No se encontró la escena a eliminar (sceneId=${op.sceneId ?? "N/A"}).`);
+      }
+      if (scenes.length <= 1) {
+        throw new Error("No se puede eliminar la única escena del video.");
+      }
+      const [removed] = scenes.splice(idx, 1);
+      changes.push(`"${removed.id}" eliminada`);
+    } else if (opAction === "reorder") {
+      if (Array.isArray(op.sceneOrder) && op.sceneOrder.length > 0) {
+        const byId = new Map(scenes.map((s) => [s.id, s]));
+        const ordered: YouTubeSceneSpec[] = [];
+        for (const id of op.sceneOrder) {
+          const found = byId.get(id);
+          if (found) {
+            ordered.push(found);
+            byId.delete(id);
+          }
+        }
+        for (const leftover of byId.values()) ordered.push(leftover);
+        scenes.splice(0, scenes.length, ...ordered);
+        changes.push("orden de escenas actualizado");
+      }
     }
-    // Clear computed durationInFrames if caller updates durationSec or startSec/endSec so timeline recomputes cleanly
-    const patchObj: Partial<YouTubeSceneSpec> = { ...(req.patch || {}) };
-    if (
-      (typeof patchObj.durationSec === "number" ||
-        (typeof patchObj.startSec === "number" && typeof patchObj.endSec === "number")) &&
-      typeof patchObj.durationInFrames !== "number"
-    ) {
-      delete scenes[idx].durationInFrames;
-    }
-    scenes[idx] = { ...scenes[idx], ...patchObj };
-    changes.push(`escena "${scenes[idx].id}" (#${idx}) actualizada`);
-  } else if (action === "replace") {
-    const idx = findSceneIdx();
-    if (idx < 0 || !req.scene) {
-      throw new Error("Para 'replace' debes indicar sceneId/sceneIndex válido y el objeto 'scene'.");
-    }
-    scenes[idx] = { ...req.scene, id: req.scene.id || scenes[idx].id };
-    changes.push(`escena "${scenes[idx].id}" (#${idx}) reemplazada`);
-  } else if (action === "insert") {
-    if (!req.scene) {
-      throw new Error("Para 'insert' debes enviar el objeto 'scene'.");
-    }
-    const insertIdx =
+  };
+
+  // 1) Batch operations[] / updates[]
+  const batchOps: YouTubeSceneOperation[] = [
+    ...(Array.isArray(req.operations) ? req.operations : []),
+    ...(Array.isArray(req.updates) ? req.updates : []),
+  ];
+  for (const op of batchOps) {
+    applyOneOp(op);
+  }
+
+  // 2) Batch insertScenes[] shortcut
+  if (Array.isArray(req.insertScenes) && req.insertScenes.length > 0) {
+    let cursorIdx =
       typeof req.insertAt === "number"
         ? Math.max(0, Math.min(scenes.length, req.insertAt))
         : scenes.length;
-    const newScene = { ...req.scene, id: req.scene.id || `scene_${Date.now().toString(36)}` };
-    scenes.splice(insertIdx, 0, newScene);
-    changes.push(`escena "${newScene.id}" insertada en posición #${insertIdx}`);
-  } else if (action === "delete") {
-    const idx = findSceneIdx();
-    if (idx < 0) {
-      throw new Error("No se encontró la escena a eliminar.");
+    for (const sc of req.insertScenes) {
+      const newScene = { ...sc, id: sc.id || `scene_${Date.now().toString(36)}_${cursorIdx}` };
+      scenes.splice(cursorIdx, 0, newScene);
+      if (!focusedSceneId) focusedSceneId = newScene.id;
+      cursorIdx++;
     }
-    if (scenes.length <= 1) {
-      throw new Error("No se puede eliminar la única escena del video.");
-    }
-    const [removed] = scenes.splice(idx, 1);
-    changes.push(`escena "${removed.id}" eliminada`);
-  } else if (action === "reorder") {
-    if (Array.isArray(req.sceneOrder) && req.sceneOrder.length > 0) {
-      const byId = new Map(scenes.map((s) => [s.id, s]));
-      const ordered: YouTubeSceneSpec[] = [];
-      for (const id of req.sceneOrder) {
-        const found = byId.get(id);
-        if (found) {
-          ordered.push(found);
-          byId.delete(id);
-        }
-      }
-      for (const leftover of byId.values()) ordered.push(leftover);
-      scenes.splice(0, scenes.length, ...ordered);
-      changes.push("orden de escenas actualizado");
-    }
+    changes.push(`${req.insertScenes.length} escenas insertadas en lote`);
+  }
+
+  // 3) Single-scene top-level operation (backwards-compatible)
+  const topAction =
+    req.action === "batch" || req.action === "patch_project"
+      ? undefined
+      : req.action || (req.patch ? "update" : req.scene ? "insert" : undefined);
+  if (topAction) {
+    applyOneOp({
+      action: topAction,
+      sceneId: req.sceneId,
+      sceneIndex: req.sceneIndex,
+      patch: req.patch,
+      scene: req.scene,
+      insertAt: req.insertAt,
+      sceneOrder: req.sceneOrder,
+    });
   }
 
   const mergedTheme = req.theme ? { ...(existing.spec.theme || {}), ...req.theme } : existing.spec.theme;
@@ -470,6 +538,12 @@ export function applyYouTubeSceneMutation(
 
   return {
     updatedInput,
-    changeSummary: changes.length > 0 ? changes.join("; ") : "proyecto recompilado",
+    changeSummary:
+      changes.length > 6
+        ? `${changes.length} cambios aplicados en lote (${changes.slice(0, 4).join("; ")}…)`
+        : changes.length > 0
+          ? changes.join("; ")
+          : "proyecto recompilado",
+    focusedSceneId,
   };
 }
