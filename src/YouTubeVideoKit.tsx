@@ -4,6 +4,7 @@ import {
   Audio,
   Easing,
   Img,
+  Loop,
   OffthreadVideo,
   Sequence,
   interpolate,
@@ -239,6 +240,8 @@ export interface YouTubeBrollItem {
   tags?: string[];
   label?: string;
   playbackRate?: number;
+  /** Real video duration measured via ffprobe by the server (prevents end-of-clip freezing!) */
+  durationSec?: number;
 }
 
 export interface YouTubeVoiceSegment {
@@ -295,6 +298,8 @@ export interface YouTubeSceneSpec {
   accentColor?: string;
   /** Background / B-roll controls */
   brollUrls?: string[];
+  /** Auto-populated by youtubeVideoBuilder via ffprobe: real clip durations so short clips never freeze on their last frame! */
+  brollClipDurationsSec?: Record<string, number>;
   brollTags?: string[];
   cutPaceSec?: number;
   overlayOpacity?: number;
@@ -413,6 +418,8 @@ interface AllocatedShot {
   fromFrame: number;
   durationInFrames: number;
   kenBurnsDir: number;
+  /** When a video clip is much shorter than the shot even at 0.62x slow-mo, wrap in <Loop> of this length so it NEVER freezes! */
+  loopDurationInFrames?: number;
 }
 
 function hashSceneKey(key: string): number {
@@ -511,13 +518,43 @@ export function buildGlobalShotPlan(
       }
       lastUsedUrl = chosen.url;
 
+      const shotMediaType = isVideoUrl(chosen.url, chosen.mediaType) ? "video" : "image";
+      let resolvedRate = chosen.playbackRate ?? 1;
+      let loopDurationInFrames: number | undefined;
+
+      // ANTI-FREEZE B-ROLL DURATION MATCHER:
+      // <OffthreadVideo> freezes on its final frame if the clip ends before `shotDur`.
+      // Using real ffprobe clip duration:
+      // 1) Up to ~38% shorter -> silky cinematic slow-motion (0.62x..0.99x) reaching the exact last frame with 0 freeze & 0 jump!
+      // 2) Much shorter (<0.62x) -> gentle 0.78x slow-mo wrapped in <Loop> so it NEVER freezes!
+      if (shotMediaType === "video") {
+        const clipDurSec = scene.brollClipDurationsSec?.[chosen.url] ?? chosen.durationSec;
+        const shotDurSec = shotDur / Math.max(1, fps);
+        if (typeof clipDurSec === "number" && Number.isFinite(clipDurSec) && clipDurSec > 0.4) {
+          const usableClipSec = Math.max(0.35, clipDurSec - 0.12);
+          if (usableClipSec / resolvedRate < shotDurSec) {
+            const neededRate = usableClipSec / shotDurSec;
+            if (neededRate >= 0.62) {
+              resolvedRate = Number(Math.max(0.62, Math.min(1, neededRate)).toFixed(3));
+            } else {
+              resolvedRate = 0.78;
+              const loopFrames = Math.max(24, Math.floor((usableClipSec / resolvedRate) * fps));
+              if (loopFrames < shotDur) {
+                loopDurationInFrames = loopFrames;
+              }
+            }
+          }
+        }
+      }
+
       shots.push({
         url: chosen.url,
-        mediaType: isVideoUrl(chosen.url, chosen.mediaType) ? "video" : "image",
-        playbackRate: chosen.playbackRate ?? 1,
+        mediaType: shotMediaType,
+        playbackRate: resolvedRate,
         fromFrame: offset,
         durationInFrames: shotDur,
         kenBurnsDir: (sceneHash + k) % 4,
+        ...(loopDurationInFrames ? { loopDurationInFrames } : {}),
       });
       offset += shotDur;
       if (isLast) break;
@@ -624,19 +661,28 @@ const BrollShotLayer: React.FC<{ shot: AllocatedShot }> = ({ shot }) => {
         : 0;
 
   if (shot.mediaType === "video") {
+    const videoEl = (
+      <OffthreadVideo
+        src={shot.url}
+        muted
+        playbackRate={shot.playbackRate}
+        style={{
+          width: "100%",
+          height: "100%",
+          objectFit: "cover",
+          transform: `scale(${1 + (scale - 1) * 0.45})`,
+        }}
+      />
+    );
     return (
       <AbsoluteFill style={{ overflow: "hidden" }}>
-        <OffthreadVideo
-          src={shot.url}
-          muted
-          playbackRate={shot.playbackRate}
-          style={{
-            width: "100%",
-            height: "100%",
-            objectFit: "cover",
-            transform: `scale(${1 + (scale - 1) * 0.45})`,
-          }}
-        />
+        {shot.loopDurationInFrames && shot.loopDurationInFrames < shot.durationInFrames ? (
+          <Loop durationInFrames={shot.loopDurationInFrames} layout="none">
+            {videoEl}
+          </Loop>
+        ) : (
+          videoEl
+        )}
       </AbsoluteFill>
     );
   }

@@ -669,31 +669,74 @@ export function normalizeAndComputeTimeline(
     cursorFrames = netEndFrame;
   }
 
-  // Instant local 404 check (<1ms): flag any local `/media/...` URL in scenes that no longer exists on disk!
+  // Instant local 404 check + ffprobe B-roll video duration probing (<15ms cached):
+  // 1) Flags any missing local `/media/...` file (`MISSING_LOCAL_MEDIA_404`).
+  // 2) Populates `brollClipDurationsSec` on every scene (and `durationSec` on `brollPool` videos) so
+  //    YouTubeVideoKit automatically applies smooth cinematic slow-mo or <Loop> and NEVER freezes at clip end!
+  const probedBrollCache = new Map<string, number | null>();
+  const probeVideoClipOnce = (url: string): number | null => {
+    if (probedBrollCache.has(url)) return probedBrollCache.get(url) ?? null;
+    const isVid = /\.(mp4|webm|mov|m4v)(\?.*)?$/i.test(url);
+    const dur = isVid ? probeLocalAudioDurationSec(mediaDir, url) : null;
+    probedBrollCache.set(url, dur);
+    return dur;
+  };
+
+  let normalizedBrollPool = input.brollPool || [];
   if (mediaDir) {
     const missingItems: string[] = [];
-    const checkLocalUrl = (sceneId: string, field: string, rawUrl?: string) => {
-      if (!rawUrl || typeof rawUrl !== "string") return;
+    const checkLocalUrl = (sceneId: string, field: string, rawUrl?: string): boolean => {
+      if (!rawUrl || typeof rawUrl !== "string") return false;
       const clean = rawUrl.split("?")[0];
       const idx = clean.indexOf("/media/");
-      if (idx < 0) return;
+      if (idx < 0) return true;
       const rel = decodeURIComponent(clean.slice(idx + "/media/".length));
-      if (!rel || rel.includes("..")) return;
+      if (!rel || rel.includes("..")) return false;
       const fullPath = path.join(mediaDir, rel);
       if (!fs.existsSync(fullPath)) {
         missingItems.push(`${sceneId}.${field} (${path.basename(rel)})`);
+        return false;
       }
+      return true;
     };
+
+    const loopedScenes: string[] = [];
     for (const s of normalizedScenes) {
-      if (Array.isArray(s.brollUrls)) {
-        for (const u of s.brollUrls) checkLocalUrl(s.id, "brollUrls", u);
+      if (Array.isArray(s.brollUrls) && s.brollUrls.length > 0) {
+        const clipDurMap: Record<string, number> = {};
+        const sceneDurSec = (s.durationInFrames || Math.round((s.durationSec || 5) * fps)) / fps;
+        for (const u of s.brollUrls) {
+          if (!checkLocalUrl(s.id, "brollUrls", u)) continue;
+          const clipDur = probeVideoClipOnce(u);
+          if (clipDur !== null) {
+            clipDurMap[u] = clipDur;
+            if (s.brollUrls.length === 1 && clipDur < sceneDurSec * 0.62) {
+              loopedScenes.push(`${s.id} (${clipDur.toFixed(1)}s vs ${sceneDurSec.toFixed(1)}s)`);
+            }
+          }
+        }
+        if (Object.keys(clipDurMap).length > 0) {
+          s.brollClipDurationsSec = clipDurMap;
+        }
       }
       checkLocalUrl(s.id, "portraitUrl", s.portraitUrl);
       checkLocalUrl(s.id, "mediaUrl", s.mediaUrl);
     }
+
+    normalizedBrollPool = normalizedBrollPool.map((item) => {
+      if (!item?.url) return item;
+      const clipDur = probeVideoClipOnce(item.url);
+      return clipDur !== null ? { ...item, durationSec: clipDur } : item;
+    });
+
     if (missingItems.length > 0) {
       syncWarnings.push(
         `MISSING_LOCAL_MEDIA_404: ${missingItems.length} archivo(s) local(es) no existen en disco y producirían error al renderizar: ${missingItems.slice(0, 6).join(", ")}${missingItems.length > 6 ? "…" : ""}. Reemplázalos con update_youtube_scene.`,
+      );
+    }
+    if (loopedScenes.length > 0) {
+      syncWarnings.push(
+        `B-roll muy corto auto-protegido con <Loop> suave (sin congelamiento): ${loopedScenes.slice(0, 5).join(", ")}. Si prefieres evitar el loop, usa un clip más largo.`,
       );
     }
   }
@@ -711,7 +754,7 @@ export function normalizeAndComputeTimeline(
     height: dims.height,
     theme: input.theme,
     audio: normalizedAudio,
-    brollPool: input.brollPool || [],
+    brollPool: normalizedBrollPool,
     scenes: normalizedScenes,
     captions: normalizedCaptions,
     showCaptions: input.showCaptions ?? normalizedCaptions.length > 0,
