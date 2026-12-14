@@ -895,7 +895,7 @@ const BrollEditorialScene: React.FC<{
       {hasText && layout !== "clean" && (
         <AbsoluteFill
           style={{
-            padding: isVertical ? "120px 56px 180px" : "76px 96px 110px",
+            padding: isVertical ? "120px 64px 180px" : "96px 120px 118px",
             display: "flex",
             flexDirection: "column",
             justifyContent: layout === "centered" ? "center" : "flex-end",
@@ -978,15 +978,17 @@ const PortraitCardScene: React.FC<{
   const isVertical = height > width;
   const ac = scene.accentColor || theme.accent;
   const side = scene.portraitSide || "left";
-  const s1 = useEnterSpring(4);
-  const s2 = useEnterSpring(12);
+  const s1 = useEnterSpring(2);
+  const s2 = useEnterSpring(5);
+  const isTransparentCutout = Boolean(scene.portraitUrl && /\.png(\?.*)?$/i.test(scene.portraitUrl));
 
   const portraitBlock = (
     <div
       style={{
-        flex: isVertical ? "0 0 46%" : "0 0 40%",
-        height: isVertical ? 620 : "100%",
-        borderRadius: 28,
+        flex: isVertical ? "0 0 46%" : "0 0 44%",
+        height: isVertical ? 600 : isTransparentCutout ? "100%" : 640,
+        alignSelf: "center",
+        borderRadius: 26,
         overflow: "hidden",
         display: "flex",
         flexDirection: "column",
@@ -1009,32 +1011,42 @@ const PortraitCardScene: React.FC<{
         }}
       >
         {scene.portraitUrl ? (
-          <>
-            {/* Soft atmospheric blurred fill so there are never ugly side bars */}
+          isTransparentCutout ? (
+            <>
+              <Img
+                data-layout-ignore="true"
+                src={scene.portraitUrl}
+                style={{
+                  position: "absolute",
+                  inset: -24,
+                  width: "calc(100% + 48px)",
+                  height: "calc(100% + 48px)",
+                  objectFit: "cover",
+                  filter: "blur(26px) brightness(0.45) saturate(1.15)",
+                }}
+              />
+              <Img
+                src={scene.portraitUrl}
+                style={{
+                  position: "relative",
+                  width: "100%",
+                  height: "100%",
+                  objectFit: "contain",
+                  objectPosition: "center bottom",
+                }}
+              />
+            </>
+          ) : (
             <Img
-              data-layout-ignore="true"
               src={scene.portraitUrl}
               style={{
-                position: "absolute",
-                inset: -24,
-                width: "calc(100% + 48px)",
-                height: "calc(100% + 48px)",
-                objectFit: "cover",
-                filter: "blur(26px) brightness(0.45) saturate(1.15)",
-              }}
-            />
-            {/* Full-shoulders intact portrait: contain + anchored cleanly */}
-            <Img
-              src={scene.portraitUrl}
-              style={{
-                position: "relative",
                 width: "100%",
                 height: "100%",
-                objectFit: "contain",
-                objectPosition: "center bottom",
+                objectFit: "cover",
+                objectPosition: "50% 18%",
               }}
             />
-          </>
+          )
         ) : (
           <div
             style={{
