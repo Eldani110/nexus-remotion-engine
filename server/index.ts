@@ -34,6 +34,16 @@ import {
   type CustomCompositionMeta,
 } from "./customCompositions";
 import {
+  applyYouTubeSceneMutation,
+  deleteYouTubeProjectFile,
+  generateYouTubeCompositionTsx,
+  loadYouTubeProject,
+  normalizeAndComputeTimeline,
+  saveYouTubeProject,
+  type BuildYouTubeProjectInput,
+  type UpdateYouTubeSceneInput,
+} from "./youtubeVideoBuilder";
+import {
   ensureWhisperModelDownloaded,
   listWhisperModelsStatus,
   transcribeMediaFile,
@@ -2144,6 +2154,7 @@ apiRouter.delete("/compositions/:id", async (req, res) => {
       if (fs.existsSync(targetPath)) {
         fs.unlinkSync(targetPath);
       }
+      deleteYouTubeProjectFile(MEDIA_DIR, compId);
       const remaining = readCustomRegistry(PROJECT_ROOT).filter((c) => c.id !== compId);
       writeCustomRegistryAndIndex(PROJECT_ROOT, remaining);
       await ensureBundle(true);
@@ -2160,6 +2171,264 @@ apiRouter.delete("/compositions/:id", async (req, res) => {
         error: err instanceof Error ? err.message : String(err),
       });
     }
+  });
+});
+
+// ============================================================================
+// MODULAR YOUTUBE VIDEO ENGINE (/youtube-video/build, /update-scene, /:id)
+// ============================================================================
+
+async function compileAndRespondYouTubeProject(params: {
+  req: Request;
+  res: Response;
+  buildInput: BuildYouTubeProjectInput;
+  changeSummary?: string;
+  skipPreview?: boolean;
+}) {
+  const { req, res, buildInput, changeSummary, skipPreview } = params;
+  const idCheck = validateCompositionId(buildInput.id || "");
+  if (!idCheck.ok) {
+    res.status(400).json({ error: idCheck.error });
+    return;
+  }
+  const compId = idCheck.id;
+
+  let timeline: ReturnType<typeof normalizeAndComputeTimeline>;
+  try {
+    timeline = normalizeAndComputeTimeline({ ...buildInput, id: compId });
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : String(err),
+    });
+    return;
+  }
+
+  const tsxCode = generateYouTubeCompositionTsx(compId, timeline.spec, buildInput.customScenes);
+  const fileName = `${compId}.tsx`;
+
+  await withCustomMutationLock(async () => {
+    const prevServeUrl = currentServeUrl;
+    const snap = snapshotCustomState(PROJECT_ROOT, fileName);
+
+    try {
+      const customDir = getCustomDir(PROJECT_ROOT);
+      fs.mkdirSync(customDir, { recursive: true });
+      const tsxPath = path.join(customDir, fileName);
+      fs.writeFileSync(tsxPath, tsxCode, "utf-8");
+
+      const currentEntries = readCustomRegistry(PROJECT_ROOT).filter((item) => item.id !== compId);
+      const newMeta: CustomCompositionMeta = {
+        id: compId,
+        fileName,
+        width: timeline.spec.width || 1920,
+        height: timeline.spec.height || 1080,
+        fps: timeline.spec.fps || 30,
+        durationInFrames: timeline.totalDurationInFrames,
+        defaultProps: {},
+        description: `YouTube Video Engine: ${timeline.spec.title || compId} (${timeline.sceneMap.length} escenas, ${timeline.totalDurationSec}s)`,
+        updatedAt: new Date().toISOString(),
+      };
+      writeCustomRegistryAndIndex(PROJECT_ROOT, [...currentEntries, newMeta]);
+
+      const rebuiltServeUrl = await ensureBundle(true);
+      const comps = await getCompositions(rebuiltServeUrl, { inputProps: {} });
+      const verified = comps.find((c) => c.id === compId);
+      if (!verified) {
+        throw new Error(`El video "${compId}" compiló pero no apareció registrado en Remotion.`);
+      }
+
+      // Persist editable JSON spec only AFTER verified bundle success
+      saveYouTubeProject(MEDIA_DIR, {
+        id: compId,
+        aspectRatio: timeline.aspectRatio,
+        targetDurationSec: buildInput.targetDurationSec,
+        spec: timeline.spec,
+        customScenes: buildInput.customScenes,
+        updatedAt: newMeta.updatedAt,
+      });
+
+      const baseUrl = getBaseUrl(req);
+      const studioLinks = buildStudioUrls(baseUrl, verified.id);
+      const liveFeedback = skipPreview
+        ? {}
+        : await buildLiveCompositionFeedback({
+            verified,
+            serveUrl: rebuiltServeUrl,
+            baseUrl,
+            defaultProps: {},
+            tsxCode,
+            tsxSourcePath: tsxPath,
+          });
+
+      res.json({
+        status: "ready",
+        engine: "youtube_video_modular",
+        id: verified.id,
+        compositionId: verified.id,
+        ...(changeSummary ? { changeSummary } : {}),
+        message: changeSummary
+          ? `Video "${verified.id}" actualizado quirúrgicamente (${changeSummary}). Total: ${timeline.sceneMap.length} escenas (${timeline.totalDurationSec}s).`
+          : `Video de YouTube "${verified.id}" construido y compilado en 1 paso (${timeline.sceneMap.length} escenas, ${timeline.totalDurationSec}s). Usa update_youtube_scene para editar cualquier escena sin reescribir TSX.`,
+        ...studioLinks,
+        ...liveFeedback,
+        sceneCount: timeline.sceneMap.length,
+        sceneMap: timeline.sceneMap,
+        composition: {
+          id: verified.id,
+          width: verified.width,
+          height: verified.height,
+          fps: verified.fps,
+          durationInFrames: verified.durationInFrames,
+          durationInSeconds: Number((verified.durationInFrames / verified.fps).toFixed(2)),
+          aspectRatio: timeline.aspectRatio,
+          updatedAt: newMeta.updatedAt,
+          ...studioLinks,
+        },
+      });
+    } catch (err) {
+      restoreCustomState(PROJECT_ROOT, snap);
+      currentServeUrl = prevServeUrl;
+      serveUrlPromise = prevServeUrl ? Promise.resolve(prevServeUrl) : null;
+      const errMsg = err instanceof Error ? err.message : String(err);
+      console.warn(`[remotion-api] YouTube video "${compId}" failed to compile (rolled back):`, errMsg);
+      res.status(400).json({
+        status: "compile_error",
+        rolledBack: true,
+        error: `Error compilando el video modular "${compId}" (cambios revertidos automáticamente): ${errMsg}`,
+      });
+    }
+  });
+}
+
+apiRouter.post("/youtube-video/build", async (req, res) => {
+  const body = (req.body || {}) as Record<string, unknown>;
+  const rawId = String(body.id || body.compositionId || "").trim();
+  if (!rawId) {
+    res.status(400).json({ error: "Debes proporcionar 'id' (PascalCase, ej: VideoRecesion2026)." });
+    return;
+  }
+  if (!Array.isArray(body.scenes) || body.scenes.length === 0) {
+    res.status(400).json({ error: "Debes enviar un arreglo 'scenes' con al menos 1 escena." });
+    return;
+  }
+
+  const buildInput: BuildYouTubeProjectInput = {
+    id: rawId,
+    title: typeof body.title === "string" ? body.title : undefined,
+    aspectRatio: body.aspectRatio as BuildYouTubeProjectInput["aspectRatio"],
+    width: typeof body.width === "number" ? body.width : undefined,
+    height: typeof body.height === "number" ? body.height : undefined,
+    fps: typeof body.fps === "number" ? body.fps : 30,
+    targetDurationSec: typeof body.targetDurationSec === "number" ? body.targetDurationSec : undefined,
+    theme: body.theme as BuildYouTubeProjectInput["theme"],
+    audio: body.audio as BuildYouTubeProjectInput["audio"],
+    brollPool: Array.isArray(body.brollPool) ? (body.brollPool as BuildYouTubeProjectInput["brollPool"]) : undefined,
+    scenes: body.scenes as BuildYouTubeProjectInput["scenes"],
+    captions: Array.isArray(body.captions) ? (body.captions as BuildYouTubeProjectInput["captions"]) : undefined,
+    showCaptions: typeof body.showCaptions === "boolean" ? body.showCaptions : undefined,
+    showProgressBar: typeof body.showProgressBar === "boolean" ? body.showProgressBar : undefined,
+    channelWatermark: typeof body.channelWatermark === "string" ? body.channelWatermark : undefined,
+    customScenes:
+      body.customScenes && typeof body.customScenes === "object"
+        ? (body.customScenes as Record<string, string>)
+        : undefined,
+  };
+
+  await compileAndRespondYouTubeProject({
+    req,
+    res,
+    buildInput,
+    skipPreview: body.skipPreview === true || body.autoPreview === false,
+  });
+});
+
+apiRouter.post("/youtube-video/update-scene", async (req, res) => {
+  const body = (req.body || {}) as UpdateYouTubeSceneInput & {
+    compositionId?: string;
+    skipPreview?: boolean;
+    autoPreview?: boolean;
+  };
+  const rawId = String(body.id || body.compositionId || "").trim();
+  const idCheck = validateCompositionId(rawId);
+  if (!idCheck.ok) {
+    res.status(400).json({ error: idCheck.error });
+    return;
+  }
+
+  const existing = loadYouTubeProject(MEDIA_DIR, idCheck.id);
+  if (!existing) {
+    res.status(404).json({
+      error: `No existe un proyecto modular de YouTube con ID "${idCheck.id}". Créalo primero con build_youtube_video.`,
+    });
+    return;
+  }
+
+  let mutation: ReturnType<typeof applyYouTubeSceneMutation>;
+  try {
+    mutation = applyYouTubeSceneMutation(existing, { ...body, id: idCheck.id });
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : String(err),
+    });
+    return;
+  }
+
+  await compileAndRespondYouTubeProject({
+    req,
+    res,
+    buildInput: mutation.updatedInput,
+    changeSummary: mutation.changeSummary,
+    skipPreview: body.skipPreview === true || body.autoPreview === false,
+  });
+});
+
+apiRouter.get("/youtube-video/:id", (req, res) => {
+  const idCheck = validateCompositionId(req.params.id || "");
+  if (!idCheck.ok) {
+    res.status(400).json({ error: idCheck.error });
+    return;
+  }
+  const existing = loadYouTubeProject(MEDIA_DIR, idCheck.id);
+  if (!existing) {
+    res.status(404).json({
+      error: `No existe un proyecto modular de YouTube con ID "${idCheck.id}".`,
+    });
+    return;
+  }
+  const timeline = normalizeAndComputeTimeline({
+    id: existing.id,
+    title: existing.spec.title,
+    aspectRatio: existing.aspectRatio,
+    width: existing.spec.width,
+    height: existing.spec.height,
+    fps: existing.spec.fps,
+    targetDurationSec: existing.targetDurationSec,
+    theme: existing.spec.theme,
+    audio: existing.spec.audio,
+    brollPool: existing.spec.brollPool,
+    scenes: existing.spec.scenes,
+    captions: existing.spec.captions,
+    showCaptions: existing.spec.showCaptions,
+    showProgressBar: existing.spec.showProgressBar,
+    channelWatermark: existing.spec.channelWatermark,
+    customScenes: existing.customScenes,
+  });
+
+  res.json({
+    id: existing.id,
+    engine: "youtube_video_modular",
+    aspectRatio: existing.aspectRatio,
+    totalDurationSec: timeline.totalDurationSec,
+    totalDurationInFrames: timeline.totalDurationInFrames,
+    sceneCount: timeline.sceneMap.length,
+    sceneMap: timeline.sceneMap,
+    theme: existing.spec.theme || {},
+    audio: existing.spec.audio || {},
+    brollCount: (existing.spec.brollPool || []).length,
+    captionCount: (existing.spec.captions || []).length,
+    customSceneKeys: Object.keys(existing.customScenes || {}),
+    updatedAt: existing.updatedAt,
+    scenes: existing.spec.scenes,
   });
 });
 
