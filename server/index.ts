@@ -2027,7 +2027,7 @@ async function handlePatchCustomComposition(req: Request, res: Response) {
       const baseUrl = getBaseUrl(req);
       const studioLinks = buildStudioUrls(baseUrl, verified.id);
       const livePatchPreview =
-        req.body?.autoPreview === false
+        req.body?.autoPreview === false || req.body?.skipPreview === true
           ? {}
           : await buildLiveCompositionFeedback({
               verified,
@@ -2095,10 +2095,26 @@ apiRouter.get("/compositions/:id/source", (req, res) => {
     res.status(404).json({ error: `Archivo fuente no encontrado para "${idCheck.id}".` });
     return;
   }
-  const code = fs.readFileSync(filePath, "utf-8");
+  const fullCode = fs.readFileSync(filePath, "utf-8");
+  const allLines = fullCode.split("\n");
+  const totalLines = allLines.length;
+  const startLineRaw = Number(req.query.startLine);
+  const endLineRaw = Number(req.query.endLine);
+  const hasRange = Number.isFinite(startLineRaw) && startLineRaw >= 1;
+  const startLine = hasRange ? Math.min(Math.max(1, Math.floor(startLineRaw)), totalLines) : 1;
+  const endLine =
+    hasRange && Number.isFinite(endLineRaw) && endLineRaw >= startLine
+      ? Math.min(Math.floor(endLineRaw), totalLines)
+      : hasRange
+        ? Math.min(startLine + 240, totalLines)
+        : totalLines;
+  const code = hasRange ? allLines.slice(startLine - 1, endLine).join("\n") : fullCode;
+
   res.json({
     ...entry,
     durationInSeconds: Number((entry.durationInFrames / entry.fps).toFixed(2)),
+    totalLines,
+    ...(hasRange ? { startLine, endLine, partialRange: true } : {}),
     code,
   });
 });
@@ -3553,6 +3569,15 @@ async function handleTranscribeRequest(req: Request, res: Response) {
         ? path.basename(String(bodyFileName))
         : "";
     let targetPath = targetFileName ? path.join(MEDIA_DIR, targetFileName) : "";
+    if (targetFileName && (!targetPath || !fs.existsSync(targetPath))) {
+      for (const subDir of ["voiceovers", "stock", "music"]) {
+        const candidate = path.join(MEDIA_DIR, subDir, targetFileName);
+        if (fs.existsSync(candidate)) {
+          targetPath = candidate;
+          break;
+        }
+      }
+    }
 
     // If not already in MEDIA_DIR but caller provided localPath / url / driveFileId, auto-import seamlessly!
     if (!targetPath || !fs.existsSync(targetPath)) {
@@ -3629,6 +3654,69 @@ async function handleTranscribeRequest(req: Request, res: Response) {
 
 apiRouter.post("/media/:fileName/transcribe", handleTranscribeRequest);
 apiRouter.post("/transcribe", handleTranscribeRequest);
+
+apiRouter.post("/transcribe-batch", async (req, res) => {
+  try {
+    const body = req.body || {};
+    const rawFiles: any[] = Array.isArray(body.files)
+      ? body.files
+      : Array.isArray(body.items)
+        ? body.items
+        : [];
+    if (rawFiles.length === 0) {
+      res.status(400).json({ error: "Debes enviar 'files' (array de nombres de archivo o rutas locales)." });
+      return;
+    }
+    const capped = rawFiles.slice(0, 20);
+    const results: any[] = [];
+    for (let i = 0; i < capped.length; i++) {
+      const item = typeof capped[i] === "string" ? { fileName: capped[i] } : capped[i] || {};
+      const fName = item.fileName ? path.basename(String(item.fileName)) : item.localPath ? path.basename(String(item.localPath)) : "";
+      let resolvedPath = item.localPath && fs.existsSync(String(item.localPath)) ? String(item.localPath) : (fName ? path.join(MEDIA_DIR, fName) : "");
+      if (fName && (!resolvedPath || !fs.existsSync(resolvedPath))) {
+        for (const subDir of ["voiceovers", "stock", "music"]) {
+          const cand = path.join(MEDIA_DIR, subDir, fName);
+          if (fs.existsSync(cand)) {
+            resolvedPath = cand;
+            break;
+          }
+        }
+      }
+      if (!resolvedPath || !fs.existsSync(resolvedPath)) {
+        results.push({ index: i, fileName: fName, ok: false, error: `Archivo "${fName}" no encontrado.` });
+        continue;
+      }
+      try {
+        const tr = await transcribeMediaFile({
+          filePath: resolvedPath,
+          fileName: fName || path.basename(resolvedPath),
+          mediaDir: MEDIA_DIR,
+          workerScriptPath: WHISPER_WORKER_SCRIPT,
+          model: item.model || body.model ? String(item.model || body.model) : undefined,
+          language: String(item.language || body.language || "es"),
+          wordsPerCaption: item.wordsPerCaption !== undefined ? Number(item.wordsPerCaption) : (body.wordsPerCaption !== undefined ? Number(body.wordsPerCaption) : 3),
+          force: Boolean(item.force || body.force),
+        });
+        results.push({
+          index: i,
+          label: item.label || fName,
+          fileName: fName || path.basename(resolvedPath),
+          ok: true,
+          cached: Boolean(tr.cached),
+          durationSec: tr.durationSec,
+          text: tr.text,
+          segments: tr.segments,
+          captions: tr.captions,
+        });
+      } catch (err) {
+        results.push({ index: i, fileName: fName, ok: false, error: err instanceof Error ? err.message : String(err) });
+      }
+    }
+    res.json({ ok: true, batch: true, count: results.length, results });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
 
 // Royalty-Free / CC0 Music Vault & Search Endpoints (local media/music/ + Openverse CC0)
 apiRouter.get("/music", async (req, res) => {
@@ -3844,6 +3932,161 @@ apiRouter.get("/stock/search", async (req, res) => {
               "Inspecciona la hoja visual de resultados (#01..#N) y elige el candidato que realmente encaje visualmente (puedes descargarlo exacto pasando remoteUrl + title en select_stock).",
           }
         : {}),
+    });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+// Batch Stock Search: ejecuta hasta 12 búsquedas de Pexels/Pixabay en 1 sola petición (reduce ~80% llamadas LLM)
+apiRouter.post("/stock/search-batch", async (req, res) => {
+  try {
+    const body = req.body || {};
+    const rawQueries: any[] = Array.isArray(body.queries)
+      ? body.queries
+      : Array.isArray(body.requests)
+        ? body.requests
+        : [];
+    if (rawQueries.length === 0) {
+      res.status(400).json({ error: "Debes enviar 'queries' (array de hasta 12 búsquedas, ej. [{ q: 'city night', label: 'Intro' }])." });
+      return;
+    }
+    const capped = rawQueries.slice(0, 12);
+    const defaultMediaType: StockMediaFilter =
+      body.mediaType === "image" || body.mediaType === "video" ? body.mediaType : "video";
+    const defaultOrientation: StockOrientation =
+      body.orientation === "landscape" || body.orientation === "portrait" || body.orientation === "square"
+        ? body.orientation
+        : "landscape";
+    const defaultSource: StockSourceFilter =
+      body.source === "pexels" || body.source === "pixabay" || body.source === "openverse"
+        ? body.source
+        : "all";
+    const defaultLimit = Math.max(1, Math.min(Number(body.limit) || 5, 8));
+
+    const results: Array<{
+      index: number;
+      label: string;
+      query: string;
+      count: number;
+      candidates: Array<{
+        index: number;
+        title: string;
+        source: string;
+        mediaType: string;
+        remoteUrl: string;
+        previewUrl?: string;
+        durationSec?: number;
+        width?: number;
+        height?: number;
+      }>;
+      error?: string;
+    }> = new Array(capped.length);
+
+    const CONCURRENCY = 4;
+    for (let start = 0; start < capped.length; start += CONCURRENCY) {
+      const slice = capped.slice(start, start + CONCURRENCY);
+      await Promise.all(
+        slice.map(async (item: any, offset: number) => {
+          const idx = start + offset;
+          const q = typeof item === "string" ? item.trim() : String(item?.q || item?.query || "").trim();
+          const label = typeof item === "string" ? q : String(item?.label || q || `Escena ${idx + 1}`).trim();
+          if (!q) {
+            results[idx] = { index: idx, label, query: "", count: 0, candidates: [], error: "Query vacía" };
+            return;
+          }
+          const mType: StockMediaFilter =
+            item?.mediaType === "image" || item?.mediaType === "video" || item?.mediaType === "both"
+              ? item.mediaType
+              : defaultMediaType;
+          const orient: StockOrientation =
+            item?.orientation === "landscape" || item?.orientation === "portrait" || item?.orientation === "square"
+              ? item.orientation
+              : defaultOrientation;
+          const src: StockSourceFilter =
+            item?.source === "pexels" || item?.source === "pixabay" || item?.source === "openverse"
+              ? item.source
+              : defaultSource;
+          const lim = Math.max(1, Math.min(Number(item?.limit) || defaultLimit, 8));
+          try {
+            const sr = await searchStockMedia({
+              query: q,
+              mediaType: mType,
+              orientation: orient,
+              source: src,
+              limit: lim,
+            });
+            const candidates = (sr.results || []).slice(0, lim).map((c: any, cIdx: number) => ({
+              index: cIdx + 1,
+              title: c.title || q,
+              source: c.source || "stock",
+              mediaType: c.mediaType || mType,
+              remoteUrl: c.remoteUrl || c.url,
+              previewUrl: c.previewUrl || c.thumbnailUrl,
+              durationSec: c.durationSec,
+              width: c.width,
+              height: c.height,
+            }));
+            results[idx] = {
+              index: idx,
+              label,
+              query: q,
+              count: candidates.length,
+              candidates,
+            };
+          } catch (err) {
+            results[idx] = {
+              index: idx,
+              label,
+              query: q,
+              count: 0,
+              candidates: [],
+              error: err instanceof Error ? err.message : String(err),
+            };
+          }
+        }),
+      );
+    }
+
+    // Build 1 compact combined visual sheet (top 2 candidates per query, up to 24 tiles) if requested
+    let stills: unknown[] = [];
+    if (body.returnVisualSheet !== false) {
+      const previewInputs: VisualAssetPreviewInput[] = [];
+      for (const r of results) {
+        if (!r || !Array.isArray(r.candidates)) continue;
+        for (const c of r.candidates.slice(0, 2)) {
+          if (!c?.previewUrl && !c?.remoteUrl) continue;
+          previewInputs.push({
+            index: previewInputs.length + 1,
+            label: `${r.label.slice(0, 18)} #${c.index}`,
+            mediaType: c.mediaType === "video" ? "video" : "image",
+            previewUrl: c.previewUrl || c.remoteUrl,
+            durationSec: c.durationSec,
+          });
+        }
+      }
+      if (previewInputs.length > 0) {
+        stills = await buildAssetVisualContactSheet({
+          items: previewInputs,
+          stillsDir: STILLS_DIR,
+          baseUrl: getBaseUrl(req),
+          sheetPrefix: "stock_batch",
+          sheetTitle: `Búsqueda Stock en Lote (${results.length} escenas)`,
+          orientation: defaultOrientation,
+          maxItems: 24,
+          returnBase64: body.returnBase64 !== false,
+        });
+      }
+    }
+
+    res.json({
+      ok: true,
+      batch: true,
+      queriesCount: results.length,
+      results,
+      ...(stills.length > 0 ? { stills } : {}),
+      nextStepHint:
+        "Descarga TODOS los clips ganadores en UNA SOLA llamada a 'select_stock' pasando { requests: [{ label, remoteUrl, title, mediaType }] }.",
     });
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
@@ -5593,6 +5836,39 @@ async function handleGenerateVoiceover(req: Request, res: Response) {
       baseUrl: getBaseUrl(req),
     });
 
+    // Optional instant auto-transcription in the SAME request (avoids separate /transcribe LLM round-trips!)
+    const wantsTimestamps = body.withTimestamps === true || body.autoTranscribe === true;
+    if (wantsTimestamps && result?.localPath && fs.existsSync(result.localPath)) {
+      try {
+        const tr = await transcribeMediaFile({
+          filePath: result.localPath,
+          fileName: result.fileName || path.basename(result.localPath),
+          mediaDir: MEDIA_DIR,
+          workerScriptPath: WHISPER_WORKER_SCRIPT,
+          language: String(body.language || body.languageCode || "es"),
+          wordsPerCaption: body.wordsPerCaption !== undefined ? Number(body.wordsPerCaption) : 3,
+        });
+        res.json({
+          ...result,
+          transcription: {
+            ok: true,
+            cached: Boolean(tr.cached),
+            durationSec: tr.durationSec,
+            text: tr.text,
+            segments: tr.segments,
+            captions: tr.captions,
+          },
+        });
+        return;
+      } catch (trErr) {
+        res.json({
+          ...result,
+          transcriptionWarning: trErr instanceof Error ? trErr.message : String(trErr),
+        });
+        return;
+      }
+    }
+
     res.json(result);
   } catch (err) {
     res.status(500).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
@@ -5601,6 +5877,89 @@ async function handleGenerateVoiceover(req: Request, res: Response) {
 
 apiRouter.post("/voice/generate", handleGenerateVoiceover);
 apiRouter.post("/voice/tts", handleGenerateVoiceover);
+
+// Batch Voiceover Generation (+ optional auto-transcribe): genera hasta 16 bloques de voz en 1 sola llamada
+apiRouter.post("/voice/generate-batch", async (req, res) => {
+  try {
+    const body = req.body && typeof req.body === "object" ? req.body : {};
+    const rawSegments: any[] = Array.isArray(body.segments)
+      ? body.segments
+      : Array.isArray(body.requests)
+        ? body.requests
+        : [];
+    if (rawSegments.length === 0) {
+      res.status(400).json({ error: "Debes enviar 'segments' (array de hasta 16 bloques con { label, text, fileName? })." });
+      return;
+    }
+    const capped = rawSegments.slice(0, 16);
+    const wantsTimestamps = body.withTimestamps === true || body.autoTranscribe === true;
+    const baseUrl = getBaseUrl(req);
+    const results: any[] = [];
+
+    for (let i = 0; i < capped.length; i++) {
+      const seg = capped[i] || {};
+      const segText = String(seg.text || seg.script || seg.narration || "").trim();
+      const label = String(seg.label || `bloque_${i + 1}`).trim();
+      if (!segText) {
+        results.push({ index: i, label, ok: false, error: "Texto vacío" });
+        continue;
+      }
+      try {
+        const vo = await generateVoiceover({
+          provider: typeof (seg.provider || body.provider) === "string" ? (seg.provider || body.provider) : undefined,
+          text: segText,
+          voiceId: seg.voiceId || seg.reference_id || body.voiceId || body.reference_id || undefined,
+          model: seg.model || body.model || undefined,
+          format: (seg.format || body.format) === "wav" ? "wav" : (seg.format || body.format) === "mp3" ? "mp3" : undefined,
+          languageCode: seg.languageCode || seg.language || body.languageCode || body.language || undefined,
+          speed: seg.speed !== undefined ? Number(seg.speed) : (body.speed !== undefined ? Number(body.speed) : undefined),
+          normalizeLufs: seg.normalizeLufs !== false && body.normalizeLufs !== false,
+          fileName: typeof seg.fileName === "string" ? seg.fileName : undefined,
+          apiKey: typeof (seg.apiKey || body.apiKey) === "string" ? (seg.apiKey || body.apiKey) : undefined,
+          mediaDir: MEDIA_DIR,
+          baseUrl,
+        });
+        let transcription: any = undefined;
+        if (wantsTimestamps && vo?.localPath && fs.existsSync(vo.localPath)) {
+          try {
+            const tr = await transcribeMediaFile({
+              filePath: vo.localPath,
+              fileName: vo.fileName || path.basename(vo.localPath),
+              mediaDir: MEDIA_DIR,
+              workerScriptPath: WHISPER_WORKER_SCRIPT,
+              language: String(seg.language || body.language || body.languageCode || "es"),
+              wordsPerCaption: body.wordsPerCaption !== undefined ? Number(body.wordsPerCaption) : 3,
+            });
+            transcription = {
+              durationSec: tr.durationSec,
+              text: tr.text,
+              segments: tr.segments,
+              captions: tr.captions,
+            };
+          } catch {}
+        }
+        results.push({
+          index: i,
+          label,
+          ...vo,
+          ...(transcription ? { transcription } : {}),
+        });
+      } catch (err) {
+        results.push({ index: i, label, ok: false, error: err instanceof Error ? err.message : String(err) });
+      }
+    }
+
+    res.json({
+      ok: true,
+      batch: true,
+      count: results.length,
+      succeeded: results.filter((r) => r.ok !== false).length,
+      results,
+    });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+  }
+});
 
 apiRouter.get("/voice/list", (req, res) => {
   try {
@@ -5665,6 +6024,86 @@ apiRouter.post("/vectors/select", async (req, res) => {
       baseUrl: getBaseUrl(req),
     });
     res.json(result);
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+// Batch Vectors Search + Select: busca y descarga hasta 20 logos/iconos Iconify en 1 sola llamada
+apiRouter.post("/vectors/batch", async (req, res) => {
+  try {
+    const body = req.body || {};
+    const rawItems: any[] = Array.isArray(body.items)
+      ? body.items
+      : Array.isArray(body.requests)
+        ? body.requests
+        : Array.isArray(body.queries)
+          ? body.queries
+          : [];
+    if (rawItems.length === 0) {
+      res.status(400).json({ error: "Debes enviar 'items' (array de hasta 20 logos/vectores con { query | id, label?, style?, color?, size? })." });
+      return;
+    }
+    const capped = rawItems.slice(0, 20);
+    const baseUrl = getBaseUrl(req);
+    const results: any[] = new Array(capped.length);
+
+    const CONCURRENCY = 5;
+    for (let start = 0; start < capped.length; start += CONCURRENCY) {
+      const slice = capped.slice(start, start + CONCURRENCY);
+      await Promise.all(
+        slice.map(async (raw: any, offset: number) => {
+          const idx = start + offset;
+          const item = typeof raw === "string" ? { query: raw } : raw || {};
+          const label = String(item.label || item.id || item.query || `vector_${idx + 1}`).trim();
+          try {
+            let iconId = String(item.id || item.iconId || item.vectorId || "").trim();
+            if (!iconId) {
+              const q = String(item.query || item.q || "").trim();
+              if (!q) {
+                results[idx] = { index: idx, label, ok: false, error: "Falta 'id' o 'query'" };
+                return;
+              }
+              const rawStyle = String(item.style || body.style || "all").toLowerCase();
+              const style: VectorStyleFilter =
+                rawStyle === "color" || rawStyle === "duotone" || rawStyle === "logos" || rawStyle === "outline"
+                  ? rawStyle
+                  : "all";
+              const sr: any = await searchIconifyVectors({
+                query: q,
+                style,
+                limit: 3,
+                withPreviewSheet: false,
+              });
+              const firstIcon = Array.isArray(sr?.icons) ? sr.icons[0] : Array.isArray(sr?.results) ? sr.results[0] : null;
+              iconId = String(firstIcon?.id || firstIcon?.iconId || "").trim();
+              if (!iconId) {
+                results[idx] = { index: idx, label, query: q, ok: false, error: `Sin resultados Iconify para "${q}"` };
+                return;
+              }
+            }
+            const downloaded = await selectIconifyVector({
+              id: iconId,
+              color: typeof (item.color || body.color) === "string" ? (item.color || body.color) : undefined,
+              size: item.size !== undefined ? Number(item.size) : (body.size !== undefined ? Number(body.size) : 512),
+              mediaDir: MEDIA_DIR,
+              baseUrl,
+            });
+            results[idx] = { index: idx, label, iconId, ...downloaded };
+          } catch (err) {
+            results[idx] = { index: idx, label, ok: false, error: err instanceof Error ? err.message : String(err) };
+          }
+        }),
+      );
+    }
+
+    res.json({
+      ok: true,
+      batch: true,
+      count: results.length,
+      succeeded: results.filter((r) => r && r.ok !== false && !r.error).length,
+      results,
+    });
   } catch (err) {
     res.status(500).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
   }
