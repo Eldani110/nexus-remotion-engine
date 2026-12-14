@@ -37,7 +37,9 @@ import {
   applyYouTubeSceneMutation,
   deleteYouTubeProjectFile,
   generateYouTubeCompositionTsx,
+  listYouTubeSnapshots,
   loadYouTubeProject,
+  loadYouTubeSnapshot,
   normalizeAndComputeTimeline,
   probeLocalAudioDurationSec,
   saveYouTubeProject,
@@ -1686,6 +1688,17 @@ async function handleUpsertCustomComposition(req: Request, res: Response) {
   }
   const compId = idCheck.id;
 
+  // Fix #1: Prevent split-brain reality (.tsx edited without updating modular .json!)
+  if (loadYouTubeProject(MEDIA_DIR, compId) && req.body?.allowOverwriteModular !== true) {
+    res.status(409).json({
+      status: "blocked_modular_guard",
+      code: "MODULAR_YOUTUBE_PROJECT_USE_UPDATE_YOUTUBE_SCENE",
+      id: compId,
+      error: `La composición "${compId}" pertenece al Motor Modular de YouTube (.json). PROHIBIDO sobrescribir su .tsx con create_composition porque crea una realidad dividida y futuros update_youtube_scene revertirán tus cambios. Usa update_youtube_scene (o envía allowOverwriteModular: true solo si quieres romper la vinculación modular).`,
+    });
+    return;
+  }
+
   const durationFramesPreview =
     data.durationInFrames ??
     (data.durationInSeconds ? Math.max(1, Math.round(data.durationInSeconds * data.fps)) : 150);
@@ -1923,6 +1936,17 @@ async function handlePatchCustomComposition(req: Request, res: Response) {
     return;
   }
   const compId = idCheck.id;
+
+  // Fix #1: Prevent split-brain reality (.tsx patched directly while modular .json stays stale!)
+  if (loadYouTubeProject(MEDIA_DIR, compId) && req.body?.allowPatchModularTsx !== true) {
+    res.status(409).json({
+      status: "blocked_modular_guard",
+      code: "MODULAR_YOUTUBE_PROJECT_USE_UPDATE_YOUTUBE_SCENE",
+      id: compId,
+      error: `La composición "${compId}" pertenece al Motor Modular de YouTube (.json). PROHIBIDO parchar su .tsx con patch_composition porque desincroniza el .tsx del .json y la siguiente edición con update_youtube_scene revertiría tu cambio. Usa update_youtube_scene (action: "update" + patch mínimo) en su lugar.`,
+    });
+    return;
+  }
 
   const rawEdits = Array.isArray(req.body?.edits)
     ? req.body.edits
@@ -2275,8 +2299,21 @@ async function compileAndRespondYouTubeProject(params: {
   focusedSceneId?: string;
   focusedSceneIndex?: number;
   extraSyncWarnings?: string[];
+  editedSceneIds?: Set<string>;
+  skipSnapshot?: boolean;
 }) {
-  const { req, res, buildInput, changeSummary, skipPreview, focusedSceneId, focusedSceneIndex, extraSyncWarnings } = params;
+  const {
+    req,
+    res,
+    buildInput,
+    changeSummary,
+    skipPreview,
+    focusedSceneId,
+    focusedSceneIndex,
+    extraSyncWarnings,
+    editedSceneIds,
+    skipSnapshot,
+  } = params;
   const idCheck = validateCompositionId(buildInput.id || "");
   if (!idCheck.ok) {
     res.status(400).json({ error: idCheck.error });
@@ -2286,7 +2323,10 @@ async function compileAndRespondYouTubeProject(params: {
 
   let timeline: ReturnType<typeof normalizeAndComputeTimeline>;
   try {
-    timeline = normalizeAndComputeTimeline({ ...buildInput, id: compId }, { mediaDir: MEDIA_DIR });
+    timeline = normalizeAndComputeTimeline(
+      { ...buildInput, id: compId },
+      { mediaDir: MEDIA_DIR, editedSceneIds },
+    );
   } catch (err) {
     res.status(400).json({
       error: err instanceof Error ? err.message : String(err),
@@ -2338,15 +2378,20 @@ async function compileAndRespondYouTubeProject(params: {
         throw new Error(`El video "${compId}" compiló pero no apareció registrado en Remotion.`);
       }
 
-      // Persist editable JSON spec only AFTER verified bundle success
-      saveYouTubeProject(MEDIA_DIR, {
-        id: compId,
-        aspectRatio: timeline.aspectRatio,
-        targetDurationSec: buildInput.targetDurationSec,
-        spec: timeline.spec,
-        customScenes: buildInput.customScenes,
-        updatedAt: newMeta.updatedAt,
-      });
+      // Persist editable JSON spec only AFTER verified bundle success (auto-snapshots previous version!)
+      saveYouTubeProject(
+        MEDIA_DIR,
+        {
+          id: compId,
+          aspectRatio: timeline.aspectRatio,
+          targetDurationSec: buildInput.targetDurationSec,
+          spec: timeline.spec,
+          customScenes: buildInput.customScenes,
+          updatedAt: newMeta.updatedAt,
+        },
+        { skipSnapshot },
+      );
+      const historyCount = listYouTubeSnapshots(MEDIA_DIR, compId).length;
 
       const baseUrl = getBaseUrl(req);
       const studioLinks = buildStudioUrls(baseUrl, verified.id);
@@ -2379,6 +2424,7 @@ async function compileAndRespondYouTubeProject(params: {
         ...studioLinks,
         ...liveFeedback,
         audioSyncReport: timeline.audioSyncReport,
+        historyCount,
         sceneCount: timeline.sceneMap.length,
         sceneMap: timeline.sceneMap,
         composition: {
@@ -2529,6 +2575,64 @@ apiRouter.post("/youtube-video/update-scene", async (req, res) => {
     focusedSceneId: mutation.focusedSceneId || body.sceneId || body.scene?.id,
     focusedSceneIndex: typeof body.sceneIndex === "number" ? body.sceneIndex : typeof body.insertAt === "number" ? body.insertAt : undefined,
     extraSyncWarnings: mutation.syncWarnings,
+    editedSceneIds: mutation.editedSceneIds,
+  });
+});
+
+// Fix #5C: Instant 1-call Rollback / Undo for modular YouTube projects!
+apiRouter.post("/youtube-video/rollback", async (req, res) => {
+  const body = (req.body || {}) as {
+    id?: string;
+    compositionId?: string;
+    version?: number;
+    stepsBack?: number;
+    skipPreview?: boolean;
+  };
+  const rawId = String(body.id || body.compositionId || "").trim();
+  const idCheck = validateCompositionId(rawId);
+  if (!idCheck.ok) {
+    res.status(400).json({ error: idCheck.error });
+    return;
+  }
+  const snapshots = listYouTubeSnapshots(MEDIA_DIR, idCheck.id);
+  if (snapshots.length === 0) {
+    res.status(404).json({
+      error: `El proyecto "${idCheck.id}" aún no tiene versiones anteriores guardadas para deshacer.`,
+    });
+    return;
+  }
+  const snap = loadYouTubeSnapshot(MEDIA_DIR, idCheck.id, body.version, body.stepsBack ?? 1);
+  if (!snap) {
+    res.status(404).json({
+      error: `No se encontró la versión solicitada para "${idCheck.id}". Versiones disponibles: ${snapshots.map((s) => `v${s.version}`).join(", ")}.`,
+      availableVersions: snapshots,
+    });
+    return;
+  }
+  const restored = snap.record;
+  await compileAndRespondYouTubeProject({
+    req,
+    res,
+    buildInput: {
+      id: restored.id,
+      title: restored.spec.title,
+      aspectRatio: restored.aspectRatio,
+      width: restored.spec.width,
+      height: restored.spec.height,
+      fps: restored.spec.fps,
+      targetDurationSec: restored.targetDurationSec,
+      theme: restored.spec.theme,
+      audio: restored.spec.audio,
+      brollPool: restored.spec.brollPool,
+      scenes: restored.spec.scenes,
+      captions: restored.spec.captions,
+      showCaptions: restored.spec.showCaptions,
+      showProgressBar: restored.spec.showProgressBar,
+      channelWatermark: restored.spec.channelWatermark,
+      customScenes: restored.customScenes,
+    },
+    changeSummary: `rollback restaurado a versión v${snap.version} (${restored.updatedAt})`,
+    skipPreview: body.skipPreview === true,
   });
 });
 
@@ -2658,13 +2762,19 @@ apiRouter.get("/youtube-video/:id", (req, res) => {
     (s) => `${s.index}:${s.id}|${s.type}|${s.startSec}-${s.endSec}s|${String(s.title || "").slice(0, 48)}`,
   );
 
+  const historySnapshots = listYouTubeSnapshots(MEDIA_DIR, existing.id);
+
   res.json({
     id: existing.id,
     engine: "youtube_video_modular",
     aspectRatio: existing.aspectRatio,
+    width: existing.spec.width,
+    height: existing.spec.height,
     totalDurationSec: timeline.totalDurationSec,
     totalDurationInFrames: timeline.totalDurationInFrames,
     audioSyncReport: timeline.audioSyncReport,
+    historyCount: historySnapshots.length,
+    historyVersions: historySnapshots.slice(-5).map((s) => ({ version: s.version, savedAt: s.savedAt, sceneCount: s.sceneCount })),
     sceneCount: timeline.sceneMap.length,
     theme: existing.spec.theme || {},
     audio: existing.spec.audio || {},

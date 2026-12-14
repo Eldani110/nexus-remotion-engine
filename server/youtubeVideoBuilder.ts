@@ -99,6 +99,19 @@ export interface YouTubeSceneOperation {
   /** Insert or move immediately BEFORE this sceneId */
   beforeSceneId?: string;
   sceneOrder?: string[];
+  /** Optional timestamp update applied atomically during `move` in startSec_exact mode */
+  startSec?: number;
+  localStartSec?: number;
+  voiceSegmentIndex?: number;
+}
+
+export interface YouTubeVoiceSegmentPatch {
+  index: number;
+  url?: string;
+  startSec?: number;
+  durationSec?: number;
+  volume?: number;
+  label?: string;
 }
 
 export interface UpdateYouTubeSceneInput {
@@ -114,15 +127,26 @@ export interface UpdateYouTubeSceneInput {
   afterSceneId?: string;
   beforeSceneId?: string;
   sceneOrder?: string[];
+  startSec?: number;
+  localStartSec?: number;
+  voiceSegmentIndex?: number;
   /** Batch operations: update/replace/insert/delete multiple scenes in 1 single API call! */
   operations?: YouTubeSceneOperation[];
   /** Alias for operations[] */
   updates?: YouTubeSceneOperation[];
   /** Shortcut: insert multiple scenes at once (at insertAt or appended at the end) */
   insertScenes?: YouTubeSceneSpec[];
+  /** Surgical patch for specific audio.voiceSegments[] entries by index (never wipes other chapters!) */
+  patchVoiceSegments?: YouTubeVoiceSegmentPatch[];
+  /** Allow replacing audio.voiceSegments with fewer items */
+  allowAudioReplace?: boolean;
+  /** Allow replacing captions with >50% fewer items */
+  allowCaptionReplace?: boolean;
   /** Optional project-level updates applied alongside or instead of a scene edit */
   title?: string;
   aspectRatio?: YouTubeAspectRatio;
+  width?: number;
+  height?: number;
   targetDurationSec?: number;
   theme?: YouTubeThemeOverrides;
   audio?: Partial<YouTubeAudioConfig>;
@@ -162,8 +186,89 @@ export function getProjectsDir(mediaDir: string): string {
   return dir;
 }
 
-export function saveYouTubeProject(mediaDir: string, record: YouTubeProjectRecord): string {
+export function getProjectHistoryDir(mediaDir: string, id: string): string {
+  const dir = path.join(getProjectsDir(mediaDir), ".history", id);
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+export interface YouTubeSnapshotSummary {
+  version: number;
+  fileName: string;
+  savedAt: string;
+  sceneCount: number;
+}
+
+export function listYouTubeSnapshots(mediaDir: string, id: string): YouTubeSnapshotSummary[] {
+  const histDir = path.join(getProjectsDir(mediaDir), ".history", id);
+  if (!fs.existsSync(histDir)) return [];
+  const files = fs
+    .readdirSync(histDir)
+    .filter((f) => /^v\d+_.*\.json$/.test(f))
+    .sort();
+  const summaries: YouTubeSnapshotSummary[] = [];
+  for (const fileName of files) {
+    const m = fileName.match(/^v(\d+)_(\d+)\.json$/);
+    const version = m ? Number(m[1]) : summaries.length + 1;
+    let savedAt = m ? new Date(Number(m[2])).toISOString() : "";
+    let sceneCount = 0;
+    try {
+      const parsed = JSON.parse(fs.readFileSync(path.join(histDir, fileName), "utf-8")) as YouTubeProjectRecord;
+      if (parsed.updatedAt) savedAt = parsed.updatedAt;
+      sceneCount = Array.isArray(parsed.spec?.scenes) ? parsed.spec.scenes.length : 0;
+    } catch {}
+    summaries.push({ version, fileName, savedAt, sceneCount });
+  }
+  return summaries;
+}
+
+export function loadYouTubeSnapshot(
+  mediaDir: string,
+  id: string,
+  version?: number,
+  stepsBack?: number,
+): { version: number; fileName: string; record: YouTubeProjectRecord } | null {
+  const list = listYouTubeSnapshots(mediaDir, id);
+  if (list.length === 0) return null;
+  let target: YouTubeSnapshotSummary | undefined;
+  if (typeof version === "number" && Number.isFinite(version)) {
+    target = list.find((s) => s.version === version);
+  } else {
+    const back = Math.max(1, Math.round(stepsBack || 1));
+    target = list[Math.max(0, list.length - back)];
+  }
+  if (!target) return null;
+  const histPath = path.join(getProjectsDir(mediaDir), ".history", id, target.fileName);
+  if (!fs.existsSync(histPath)) return null;
+  const record = JSON.parse(fs.readFileSync(histPath, "utf-8")) as YouTubeProjectRecord;
+  return { version: target.version, fileName: target.fileName, record };
+}
+
+export function saveYouTubeProject(
+  mediaDir: string,
+  record: YouTubeProjectRecord,
+  options?: { skipSnapshot?: boolean },
+): string {
   const filePath = path.join(getProjectsDir(mediaDir), `${record.id}.json`);
+  // Automatically snapshot the previous state before overwriting so any bad edit can be undone in 1 call!
+  if (!options?.skipSnapshot && fs.existsSync(filePath)) {
+    try {
+      const prevRaw = fs.readFileSync(filePath, "utf-8");
+      const histDir = getProjectHistoryDir(mediaDir, record.id);
+      const existing = listYouTubeSnapshots(mediaDir, record.id);
+      const nextVer = existing.length > 0 ? existing[existing.length - 1].version + 1 : 1;
+      const verTag = String(nextVer).padStart(4, "0");
+      fs.writeFileSync(path.join(histDir, `v${verTag}_${Date.now()}.json`), prevRaw, "utf-8");
+      // Keep the latest 15 snapshots to stay lean on disk
+      const allNow = fs.readdirSync(histDir).filter((f) => /^v\d+_.*\.json$/.test(f)).sort();
+      while (allNow.length > 15) {
+        const oldest = allNow.shift();
+        if (oldest) {
+          try { fs.unlinkSync(path.join(histDir, oldest)); } catch {}
+        }
+      }
+    } catch {}
+  }
   fs.writeFileSync(filePath, JSON.stringify(record, null, 2), "utf-8");
   return filePath;
 }
@@ -179,6 +284,10 @@ export function deleteYouTubeProjectFile(mediaDir: string, id: string): void {
   const filePath = path.join(getProjectsDir(mediaDir), `${id}.json`);
   if (fs.existsSync(filePath)) {
     fs.unlinkSync(filePath);
+  }
+  const histDir = path.join(getProjectsDir(mediaDir), ".history", id);
+  if (fs.existsSync(histDir)) {
+    try { fs.rmSync(histDir, { recursive: true, force: true }); } catch {}
   }
 }
 
@@ -201,7 +310,7 @@ export interface YouTubeAudioSyncReport {
  */
 export function normalizeAndComputeTimeline(
   input: BuildYouTubeProjectInput,
-  options?: { mediaDir?: string; autoFitToAudio?: boolean },
+  options?: { mediaDir?: string; autoFitToAudio?: boolean; editedSceneIds?: Set<string> },
 ): {
   spec: YouTubeVideoSpec;
   aspectRatio: YouTubeAspectRatio;
@@ -219,6 +328,25 @@ export function normalizeAndComputeTimeline(
   const rawScenes = Array.isArray(input.scenes) ? input.scenes.map((s) => ({ ...s })) : [];
   if (rawScenes.length === 0) {
     throw new Error("El proyecto de YouTube requiere al menos 1 escena en 'scenes'.");
+  }
+
+  // Fix #8: Guarantee globally unique scene IDs so shotPlan and future sceneId edits NEVER collide!
+  const seenSceneIds = new Set<string>();
+  for (let i = 0; i < rawScenes.length; i++) {
+    const baseId = (rawScenes[i].id || `scene_${i + 1}`).trim() || `scene_${i + 1}`;
+    if (seenSceneIds.has(baseId)) {
+      let suffix = 2;
+      while (seenSceneIds.has(`${baseId}_${suffix}`)) suffix++;
+      const dedupedId = `${baseId}_${suffix}`;
+      rawScenes[i].id = dedupedId;
+      syncWarnings.push(
+        `ID de escena duplicado "${baseId}" en índice #${i} renombrado automáticamente a "${dedupedId}" para evitar colisiones de B-roll y ediciones.`,
+      );
+      seenSceneIds.add(dedupedId);
+    } else {
+      rawScenes[i].id = baseId;
+      seenSceneIds.add(baseId);
+    }
   }
 
   // 1) Measure REAL audio duration via ffprobe for voiceSegments[] AND single voiceUrl!
@@ -370,6 +498,10 @@ export function normalizeAndComputeTimeline(
       const sf = startFrames[i];
       const ef = i + 1 < rawScenes.length ? Math.max(sf + 18, startFrames[i + 1]) : Math.max(sf + 18, targetEndFrameTotal);
       if (i + 1 < rawScenes.length && ef > startFrames[i + 1]) {
+        const pushSec = Number(((ef - startFrames[i + 1]) / fps).toFixed(2));
+        syncWarnings.push(
+          `La escena "${rawScenes[i].id}" estaba a <0.6s de "${rawScenes[i + 1].id}" y desplazó el inicio de "${rawScenes[i + 1].id}" +${pushSec}s hacia adelante.`,
+        );
         startFrames[i + 1] = ef;
       }
       const nf = Math.max(18, ef - sf);
@@ -415,10 +547,51 @@ export function normalizeAndComputeTimeline(
       return Number(sec.toFixed(2));
     });
 
-    // Fix #5: When real audio duration exists and sum of scene durationSec drifts > 0.5s,
-    // proportionally scale scene durations to match the exact audio duration (zero dead silence / zero cut voice!)
+    // Fix #5 & #7: When real audio duration exists and sum of scene durationSec drifts > 0.5s:
+    // - On a SURGICAL EDIT (only a subset of scenes edited), try to absorb the delta on a single adjacent untouched
+    //   scene so all other untouched scenes keep their EXACT durations (zero global ripple re-scaling!).
+    // - On initial build (or if local absorption isn't feasible), proportionally scale to exact audio length.
     const rawTotalSec = netSecPerScene.reduce((a, b) => a + b, 0);
-    if (options?.autoFitToAudio !== false && inferredTargetSec > 1 && rawTotalSec > 0 && Math.abs(rawTotalSec - inferredTargetSec) > 0.5) {
+    const editedSet = options?.editedSceneIds;
+    const isSurgicalDurationEdit =
+      Boolean(editedSet && editedSet.size > 0 && editedSet.size < rawScenes.length);
+    let absorbedLocally = false;
+
+    if (
+      isSurgicalDurationEdit &&
+      options?.autoFitToAudio !== false &&
+      inferredTargetSec > 1 &&
+      rawTotalSec > 0 &&
+      Math.abs(rawTotalSec - inferredTargetSec) > 0.5
+    ) {
+      const deltaSec = inferredTargetSec - rawTotalSec; // positive = need more time, negative = need less time
+      // Prefer the immediate next untouched scene after the last edited scene, else the last untouched scene
+      let lastEditedIdx = -1;
+      for (let i = 0; i < rawScenes.length; i++) {
+        if (editedSet!.has(rawScenes[i].id)) lastEditedIdx = i;
+      }
+      const candidateAbsorbers: number[] = [];
+      for (let i = lastEditedIdx + 1; i < rawScenes.length; i++) {
+        if (!editedSet!.has(rawScenes[i].id)) candidateAbsorbers.push(i);
+      }
+      for (let i = rawScenes.length - 1; i >= 0; i--) {
+        if (!editedSet!.has(rawScenes[i].id) && !candidateAbsorbers.includes(i)) {
+          candidateAbsorbers.push(i);
+        }
+      }
+      const absorberIdx = candidateAbsorbers.find((idx) => netSecPerScene[idx] + deltaSec >= 2.0);
+      if (absorberIdx !== undefined) {
+        const prevDur = netSecPerScene[absorberIdx];
+        netSecPerScene[absorberIdx] = Number((prevDur + deltaSec).toFixed(2));
+        netFramesPerScene = netSecPerScene.map((sec) => Math.max(18, Math.round(sec * fps)));
+        absorbedLocally = true;
+        syncWarnings.push(
+          `Edición quirúrgica en modo durationSec: el ajuste de ${deltaSec >= 0 ? "+" : ""}${deltaSec.toFixed(2)}s se absorbió únicamente en "${rawScenes[absorberIdx].id}" (${prevDur.toFixed(2)}s -> ${netSecPerScene[absorberIdx].toFixed(2)}s) para no re-escalar el resto del video.`,
+        );
+      }
+    }
+
+    if (!absorbedLocally && options?.autoFitToAudio !== false && inferredTargetSec > 1 && rawTotalSec > 0 && Math.abs(rawTotalSec - inferredTargetSec) > 0.5) {
       const factor = inferredTargetSec / rawTotalSec;
       syncMode = "durationSec_scaled";
       scaleFactor = Number(factor.toFixed(4));
@@ -437,7 +610,7 @@ export function normalizeAndComputeTimeline(
       syncWarnings.push(
         `Auto-ajuste a audio aplicado (${rawTotalSec.toFixed(1)}s -> ${inferredTargetSec.toFixed(1)}s, factor ${scaleFactor}x). Para sincronía palabra por palabra, pasa 'startSec' (o 'voiceSegmentIndex' + 'localStartSec') en cada escena.`,
       );
-    } else {
+    } else if (!absorbedLocally) {
       netFramesPerScene = netSecPerScene.map((sec) => Math.max(18, Math.round(sec * fps)));
     }
   }
@@ -608,10 +781,17 @@ export default ${compId};
 export function applyYouTubeSceneMutation(
   existing: YouTubeProjectRecord,
   req: UpdateYouTubeSceneInput,
-): { updatedInput: BuildYouTubeProjectInput; changeSummary: string; focusedSceneId?: string; syncWarnings: string[] } {
+): {
+  updatedInput: BuildYouTubeProjectInput;
+  changeSummary: string;
+  focusedSceneId?: string;
+  syncWarnings: string[];
+  editedSceneIds: Set<string>;
+} {
   const scenes = existing.spec.scenes.map((s) => ({ ...s }));
   const changes: string[] = [];
   const syncWarnings: string[] = [];
+  const editedSceneIds = new Set<string>();
   let focusedSceneId: string | undefined;
 
   // Detect whether the project currently runs in `startSec_exact` mode (2+ scenes anchored by startSec)
@@ -621,6 +801,19 @@ export function applyYouTubeSceneMutation(
   const isStartSecExactProject = existingStartSecCount >= 2;
   const durationPatchedWithoutStartMove: Array<{ id: string; requestedDurationSec: number }> = [];
   const startSecTouchedIds = new Set<string>();
+
+  const ensureUniqueId = (rawId: string | undefined, fallbackPrefix: string): string => {
+    const base = (rawId || fallbackPrefix).trim() || fallbackPrefix;
+    const used = new Set(scenes.map((s) => s.id));
+    if (!used.has(base)) return base;
+    let suffix = 2;
+    while (used.has(`${base}_${suffix}`)) suffix++;
+    const deduped = `${base}_${suffix}`;
+    syncWarnings.push(
+      `El id "${base}" ya existía en otra escena; se asignó "${deduped}" para evitar colisiones de B-roll o ediciones.`,
+    );
+    return deduped;
+  };
 
   const findSceneIdx = (sceneId?: string, sceneIndex?: number): number => {
     if (sceneId) {
@@ -659,7 +852,7 @@ export function applyYouTubeSceneMutation(
     if (typeof rawNum === "number" && Number.isFinite(rawNum)) {
       return Math.max(0, Math.min(scenes.length, Math.round(rawNum)));
     }
-    // Smart fallback: if inserting a scene with `startSec` and no explicit position, place it chronologically!
+    // Smart fallback: if inserting/moving a scene with `startSec` and no explicit position, place it chronologically!
     if (typeof fallbackStartSec === "number" && Number.isFinite(fallbackStartSec)) {
       const chronoIdx = scenes.findIndex(
         (s) => typeof s.startSec === "number" && Number.isFinite(s.startSec) && s.startSec > fallbackStartSec,
@@ -680,7 +873,21 @@ export function applyYouTubeSceneMutation(
           `No se encontró la escena a actualizar (sceneId=${op.sceneId ?? "N/A"}, sceneIndex=${op.sceneIndex ?? "N/A"}). Total escenas: ${scenes.length}.`,
         );
       }
-      const patchObj: Partial<YouTubeSceneSpec> = { ...(op.patch || {}) };
+      // Fix #6: Strip undefined keys so sparse patches NEVER erase existing fields accidentally
+      const patchObj: Partial<YouTubeSceneSpec> = {};
+      for (const [k, v] of Object.entries(op.patch || {})) {
+        if (v !== undefined) (patchObj as Record<string, unknown>)[k] = v;
+      }
+      if (
+        Array.isArray(scenes[idx].brollUrls) &&
+        scenes[idx].brollUrls!.length > 0 &&
+        Array.isArray(patchObj.brollUrls) &&
+        patchObj.brollUrls.length === 0
+      ) {
+        syncWarnings.push(
+          `Limpiaste brollUrls=[] en "${scenes[idx].id}" (antes tenía ${scenes[idx].brollUrls!.length} clip(s)); la escena volverá a usar brollPool si existe.`,
+        );
+      }
       const touchedStartOrEnd =
         typeof patchObj.startSec === "number" ||
         typeof patchObj.endSec === "number" ||
@@ -693,6 +900,12 @@ export function applyYouTubeSceneMutation(
           requestedDurationSec: patchObj.durationSec,
         });
       }
+      // Fix #2: If caller explicitly patches global `startSec` without `localStartSec`, clear stale
+      // `voiceSegmentIndex`/`localStartSec` so normalizeAndComputeTimeline NEVER reverts startSec!
+      if (typeof patchObj.startSec === "number" && typeof patchObj.localStartSec !== "number") {
+        delete scenes[idx].localStartSec;
+        delete scenes[idx].voiceSegmentIndex;
+      }
       if (
         (typeof patchObj.durationSec === "number" ||
           typeof patchObj.startSec === "number" ||
@@ -703,6 +916,7 @@ export function applyYouTubeSceneMutation(
         delete scenes[idx].durationInFrames;
       }
       scenes[idx] = { ...scenes[idx], ...patchObj };
+      editedSceneIds.add(scenes[idx].id);
       if (!focusedSceneId) focusedSceneId = scenes[idx].id;
       changes.push(`"${scenes[idx].id}" (#${idx}) actualizada`);
     } else if (opAction === "replace") {
@@ -710,7 +924,33 @@ export function applyYouTubeSceneMutation(
       if (idx < 0 || !op.scene) {
         throw new Error("Para 'replace' debes indicar sceneId/sceneIndex válido y el objeto 'scene'.");
       }
-      const nextScene: YouTubeSceneSpec = { ...op.scene, id: op.scene.id || scenes[idx].id };
+      const prev = scenes[idx];
+      const nextScene: YouTubeSceneSpec = { ...op.scene, id: op.scene.id || prev.id };
+      // Fix #4: Preserve tuned startSec and brollUrls on `replace` unless explicitly specified!
+      if (
+        typeof nextScene.startSec !== "number" &&
+        typeof nextScene.localStartSec !== "number" &&
+        typeof prev.startSec === "number"
+      ) {
+        nextScene.startSec = prev.startSec;
+        if (typeof prev.voiceSegmentIndex === "number" && typeof prev.localStartSec === "number") {
+          nextScene.voiceSegmentIndex = prev.voiceSegmentIndex;
+          nextScene.localStartSec = prev.localStartSec;
+        }
+        syncWarnings.push(
+          `action: "replace" en "${nextScene.id}" preservó startSec=${prev.startSec}s para no desincronizar el video.`,
+        );
+      }
+      if (
+        nextScene.brollUrls === undefined &&
+        Array.isArray(prev.brollUrls) &&
+        prev.brollUrls.length > 0
+      ) {
+        nextScene.brollUrls = prev.brollUrls;
+        syncWarnings.push(
+          `action: "replace" en "${nextScene.id}" preservó su brollUrls previo (${prev.brollUrls.length} clip(s)). Pasa brollUrls explícitamente si quieres cambiarlo.`,
+        );
+      }
       if (typeof nextScene.startSec === "number" || typeof nextScene.localStartSec === "number") {
         startSecTouchedIds.add(nextScene.id);
       }
@@ -719,6 +959,7 @@ export function applyYouTubeSceneMutation(
         nextScene.durationInFrames = op.scene.durationInFrames;
       }
       scenes[idx] = nextScene;
+      editedSceneIds.add(scenes[idx].id);
       if (!focusedSceneId) focusedSceneId = scenes[idx].id;
       changes.push(`"${scenes[idx].id}" (#${idx}) reemplazada`);
     } else if (opAction === "insert") {
@@ -726,11 +967,13 @@ export function applyYouTubeSceneMutation(
         throw new Error("Para 'insert' debes enviar el objeto 'scene'.");
       }
       const insertIdx = resolveTargetIndex(op, op.scene.startSec);
-      const newScene = { ...op.scene, id: op.scene.id || `scene_${Date.now().toString(36)}_${scenes.length}` };
+      const uniqueId = ensureUniqueId(op.scene.id, `scene_${Date.now().toString(36)}_${scenes.length}`);
+      const newScene = { ...op.scene, id: uniqueId };
       if (typeof newScene.startSec === "number" || typeof newScene.localStartSec === "number") {
         startSecTouchedIds.add(newScene.id);
       }
       scenes.splice(insertIdx, 0, newScene);
+      editedSceneIds.add(newScene.id);
       if (!focusedSceneId) focusedSceneId = newScene.id;
       changes.push(`"${newScene.id}" insertada en #${insertIdx}`);
     } else if (opAction === "move") {
@@ -741,8 +984,27 @@ export function applyYouTubeSceneMutation(
         );
       }
       const [moved] = scenes.splice(fromIdx, 1);
+      // Fix #9: Allow `move` to atomically update startSec / localStartSec / patch in startSec_exact mode!
+      if (op.patch) {
+        for (const [k, v] of Object.entries(op.patch)) {
+          if (v !== undefined) (moved as unknown as Record<string, unknown>)[k] = v;
+        }
+      }
+      if (typeof op.startSec === "number" && Number.isFinite(op.startSec)) {
+        moved.startSec = op.startSec;
+        delete moved.localStartSec;
+        delete moved.voiceSegmentIndex;
+        delete moved.durationInFrames;
+        startSecTouchedIds.add(moved.id);
+      } else if (typeof op.localStartSec === "number" && Number.isFinite(op.localStartSec)) {
+        moved.localStartSec = op.localStartSec;
+        if (typeof op.voiceSegmentIndex === "number") moved.voiceSegmentIndex = op.voiceSegmentIndex;
+        delete moved.durationInFrames;
+        startSecTouchedIds.add(moved.id);
+      }
       const targetIdx = resolveTargetIndex(op, moved.startSec);
       scenes.splice(targetIdx, 0, moved);
+      editedSceneIds.add(moved.id);
       if (!focusedSceneId) focusedSceneId = moved.id;
       changes.push(`"${moved.id}" movida de #${fromIdx} a #${targetIdx}`);
     } else if (opAction === "delete") {
@@ -753,7 +1015,13 @@ export function applyYouTubeSceneMutation(
       if (scenes.length <= 1) {
         throw new Error("No se puede eliminar la única escena del video.");
       }
+      const prevNeighbor = idx > 0 ? scenes[idx - 1] : undefined;
       const [removed] = scenes.splice(idx, 1);
+      if (isStartSecExactProject && prevNeighbor) {
+        syncWarnings.push(
+          `Escena "${removed.id}" eliminada: en modo startSec_exact, la escena anterior "${prevNeighbor.id}" absorberá ese intervalo para mantener la sincronización exacta del audio.`,
+        );
+      }
       changes.push(`"${removed.id}" eliminada`);
     } else if (opAction === "reorder") {
       if (Array.isArray(op.sceneOrder) && op.sceneOrder.length > 0) {
@@ -797,7 +1065,8 @@ export function applyYouTubeSceneMutation(
     let cursorIdx = hasExplicitAnchor ? resolveTargetIndex(req) : -1;
     for (let i = 0; i < req.insertScenes.length; i++) {
       const sc = req.insertScenes[i];
-      const newScene = { ...sc, id: sc.id || `scene_${Date.now().toString(36)}_${i}_${scenes.length}` };
+      const uniqueId = ensureUniqueId(sc.id, `scene_${Date.now().toString(36)}_${i}_${scenes.length}`);
+      const newScene = { ...sc, id: uniqueId };
       const targetIdx = hasExplicitAnchor
         ? cursorIdx++
         : resolveTargetIndex({}, newScene.startSec);
@@ -805,6 +1074,7 @@ export function applyYouTubeSceneMutation(
         startSecTouchedIds.add(newScene.id);
       }
       scenes.splice(targetIdx, 0, newScene);
+      editedSceneIds.add(newScene.id);
       if (!focusedSceneId) focusedSceneId = newScene.id;
     }
     changes.push(`${req.insertScenes.length} escenas insertadas en lote`);
@@ -828,14 +1098,66 @@ export function applyYouTubeSceneMutation(
       afterSceneId: req.afterSceneId,
       beforeSceneId: req.beforeSceneId,
       sceneOrder: req.sceneOrder,
+      startSec: req.startSec,
+      localStartSec: req.localStartSec,
+      voiceSegmentIndex: req.voiceSegmentIndex,
     });
   }
 
   const mergedTheme = req.theme ? { ...(existing.spec.theme || {}), ...req.theme } : existing.spec.theme;
   if (req.theme) changes.push("tema visual actualizado");
 
-  const mergedAudio = req.audio ? { ...(existing.spec.audio || {}), ...req.audio } : existing.spec.audio;
+  // Fix #5A: Guard against accidentally wiping existing multi-chapter voiceSegments!
+  const existingVoiceSegs = existing.spec.audio?.voiceSegments || [];
+  if (
+    req.audio &&
+    Array.isArray(req.audio.voiceSegments) &&
+    existingVoiceSegs.length >= 2 &&
+    req.audio.voiceSegments.length < existingVoiceSegs.length &&
+    req.allowAudioReplace !== true
+  ) {
+    throw new Error(
+      `VOICE_SEGMENTS_WIPE_BLOCKED: el proyecto tiene ${existingVoiceSegs.length} capítulos de voz en audio.voiceSegments y enviaste solo ${req.audio.voiceSegments.length}. Para corregir un solo capítulo sin borrar los demás, usa 'patchVoiceSegments: [{ index, url, ... }]'; solo pasa 'allowAudioReplace: true' si deseas reemplazar toda la narración.`,
+    );
+  }
+
+  let mergedAudio: YouTubeAudioConfig | undefined = req.audio
+    ? { ...(existing.spec.audio || {}), ...req.audio }
+    : existing.spec.audio
+      ? { ...existing.spec.audio }
+      : undefined;
   if (req.audio) changes.push("configuración de audio actualizada");
+
+  // Surgical per-chapter voiceSegments patching (never wipes other chapters!)
+  if (Array.isArray(req.patchVoiceSegments) && req.patchVoiceSegments.length > 0) {
+    const baseSegs = (mergedAudio?.voiceSegments || []).map((s) => ({ ...s }));
+    for (const vp of req.patchVoiceSegments) {
+      if (typeof vp.index !== "number" || vp.index < 0 || vp.index >= baseSegs.length) {
+        throw new Error(
+          `patchVoiceSegments: índice ${vp.index} fuera de rango (total capítulos de voz: ${baseSegs.length}).`,
+        );
+      }
+      const { index: segIdx, ...rest } = vp;
+      for (const [k, v] of Object.entries(rest)) {
+        if (v !== undefined) (baseSegs[segIdx] as unknown as Record<string, unknown>)[k] = v;
+      }
+    }
+    mergedAudio = { ...(mergedAudio || {}), voiceSegments: baseSegs };
+    changes.push(`${req.patchVoiceSegments.length} capítulo(s) de voz actualizados quirúrgicamente`);
+  }
+
+  // Fix #5B: Guard against accidentally wiping captions!
+  const existingCaptions = existing.spec.captions || [];
+  if (
+    Array.isArray(req.captions) &&
+    existingCaptions.length >= 5 &&
+    req.captions.length < Math.ceil(existingCaptions.length * 0.5) &&
+    req.allowCaptionReplace !== true
+  ) {
+    throw new Error(
+      `CAPTIONS_WIPE_BLOCKED: el proyecto tiene ${existingCaptions.length} subtítulos y enviaste solo ${req.captions.length}. Si realmente quieres reemplazar o vaciar los subtítulos, envía 'allowCaptionReplace: true'.`,
+    );
+  }
 
   let mergedBroll = existing.spec.brollPool || [];
   if (Array.isArray(req.brollPool)) {
@@ -861,10 +1183,17 @@ export function applyYouTubeSceneMutation(
     : existing.customScenes;
   if (req.customScenes) changes.push("escenas custom_tsx actualizadas");
 
+  // Fix #3: Preserve custom width/height unless caller explicitly passed new dimensions OR changed aspectRatio!
+  const aspectRatioChanged = Boolean(req.aspectRatio && req.aspectRatio !== existing.aspectRatio);
+  const preservedWidth = req.width ?? (aspectRatioChanged ? undefined : existing.spec.width);
+  const preservedHeight = req.height ?? (aspectRatioChanged ? undefined : existing.spec.height);
+
   const updatedInput: BuildYouTubeProjectInput = {
     id: existing.id,
     title: req.title ?? existing.spec.title,
     aspectRatio: req.aspectRatio ?? existing.aspectRatio,
+    width: preservedWidth,
+    height: preservedHeight,
     fps: existing.spec.fps,
     targetDurationSec: req.targetDurationSec ?? existing.targetDurationSec,
     theme: mergedTheme,
@@ -878,7 +1207,7 @@ export function applyYouTubeSceneMutation(
     customScenes: mergedCustomScenes,
   };
 
-  // Fix #6: Warn loudly when durationSec was patched in startSec_exact mode without shifting the next scene's startSec
+  // Fix #6 (sync): Warn loudly when durationSec was patched in startSec_exact mode without shifting the next scene's startSec
   for (const item of durationPatchedWithoutStartMove) {
     const finalIdx = scenes.findIndex((s) => s.id === item.id);
     if (finalIdx >= 0 && finalIdx + 1 < scenes.length) {
@@ -905,5 +1234,6 @@ export function applyYouTubeSceneMutation(
           : "proyecto recompilado",
     focusedSceneId,
     syncWarnings,
+    editedSceneIds,
   };
 }
