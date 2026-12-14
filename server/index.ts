@@ -3063,8 +3063,8 @@ async function handleTimelineVisualAudit(req: Request, res: Response) {
       : undefined;
 
     const rawMode = String(body.mode || "hybrid").trim().toLowerCase();
-    const mode: "hybrid" | "uniform" | "scenes" | "explicit" =
-      rawMode === "uniform" || rawMode === "scenes" || rawMode === "explicit"
+    const mode: "hybrid" | "uniform" | "scenes" | "motion" | "explicit" =
+      rawMode === "uniform" || rawMode === "scenes" || rawMode === "motion" || rawMode === "explicit"
         ? rawMode
         : "hybrid";
 
@@ -3073,9 +3073,11 @@ async function handleTimelineVisualAudit(req: Request, res: Response) {
       compositionId,
       inputProps: body.inputProps && typeof body.inputProps === "object" ? body.inputProps : undefined,
       stillsDir: STILLS_DIR,
+      mediaDir: MEDIA_DIR,
       baseUrl,
       tsxSourcePath,
       mode,
+      chapterIndex: body.chapterIndex !== undefined ? Number(body.chapterIndex) : undefined,
       startSec: body.startSec !== undefined ? Number(body.startSec) : undefined,
       endSec: body.endSec !== undefined ? Number(body.endSec) : undefined,
       intervalSec:
@@ -3127,8 +3129,8 @@ async function handleInspectScenesLayout(req: Request, res: Response) {
       : undefined;
 
     const rawMode = String(body.mode || "hybrid").trim().toLowerCase();
-    const mode: "hybrid" | "uniform" | "scenes" | "explicit" =
-      rawMode === "uniform" || rawMode === "scenes" || rawMode === "explicit"
+    const mode: "hybrid" | "uniform" | "scenes" | "motion" | "explicit" =
+      rawMode === "uniform" || rawMode === "scenes" || rawMode === "motion" || rawMode === "explicit"
         ? rawMode
         : "hybrid";
 
@@ -3137,9 +3139,11 @@ async function handleInspectScenesLayout(req: Request, res: Response) {
       compositionId,
       inputProps: body.inputProps && typeof body.inputProps === "object" ? body.inputProps : undefined,
       stillsDir: STILLS_DIR,
+      mediaDir: MEDIA_DIR,
       baseUrl,
       tsxSourcePath,
       mode,
+      chapterIndex: body.chapterIndex !== undefined ? Number(body.chapterIndex) : undefined,
       startSec: body.startSec !== undefined ? Number(body.startSec) : undefined,
       endSec: body.endSec !== undefined ? Number(body.endSec) : undefined,
       intervalSec: body.intervalSec !== undefined ? Number(body.intervalSec) : undefined,

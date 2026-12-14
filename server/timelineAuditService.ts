@@ -10,16 +10,25 @@ import {
   type CompositionLayoutAuditSummary,
   type FrameLayoutAuditResult,
 } from "./layoutAuditService";
+import {
+  loadYouTubeProject,
+  normalizeAndComputeTimeline,
+  probeLocalAudioDurationSec,
+} from "./youtubeVideoBuilder";
 import type { SafeZonePreset } from "../src/LayoutKit";
 
 const execFileAsync = promisify(execFile);
+
+export type TimelineAuditMode = "hybrid" | "uniform" | "scenes" | "motion" | "explicit";
 
 export interface TimelineSamplePoint {
   index: number; // 1-based global tile index
   frame: number;
   timeSec: number;
   timecode: string;
-  source: "start" | "scene" | "interval" | "end" | "explicit";
+  source: "start" | "scene" | "interval" | "end" | "explicit" | "motion_start" | "motion_mid" | "motion_end";
+  sceneId?: string;
+  motionRole?: "15%" | "50%" | "85%";
 }
 
 export interface TilePixelMetrics {
@@ -27,6 +36,13 @@ export interface TilePixelMetrics {
   stdDevLuma: number; // 0..128
   /** Tiny 16x9 grayscale signature (144 bytes) for fast frozen-frame MAD comparison */
   thumbLuma?: Uint8Array;
+}
+
+export interface MotionAuditAlert {
+  sceneId: string;
+  code: "FROZEN_VIDEO" | "INTERNAL_HARD_CUT" | "BLACK_FLASH" | "BROLL_SHORTER_THAN_SCENE";
+  timecode: string;
+  detail: string;
 }
 
 export interface AuditedTimelineFrame {
@@ -38,6 +54,12 @@ export interface AuditedTimelineFrame {
   meanLuma: number | null;
   stdDevLuma: number | null;
   status: "ok" | "black_frame" | "blank_solid_frame" | "render_error" | "layout_issue";
+  sceneId?: string;
+  sceneType?: string;
+  spokenText?: string;
+  assetFile?: string;
+  motionRole?: "15%" | "50%" | "85%";
+  motionScore?: number;
   note?: string;
   layoutErrorCount?: number;
   layoutWarningCount?: number;
@@ -77,8 +99,10 @@ export interface TimelineVisualAuditResult {
   fps: number;
   width: number;
   height: number;
-  mode: "hybrid" | "uniform" | "scenes" | "explicit";
+  mode: TimelineAuditMode;
   intervalSec: number;
+  chapterIndex?: number;
+  totalChapters?: number;
   page: number;
   totalPages: number;
   hasMorePages: boolean;
@@ -94,6 +118,7 @@ export interface TimelineVisualAuditResult {
   blankFrames: AuditedTimelineFrame[];
   renderErrors: AuditedTimelineFrame[];
   frozenRuns: FrozenVisualRun[];
+  motionAlerts?: MotionAuditAlert[];
   layoutAudit?: {
     auditedFrames: number;
     passedLayoutCheck: boolean;
@@ -150,6 +175,199 @@ function escapeDrawtext(text: string): string {
     .replace(/:/g, "\\:")
     .replace(/'/g, "\\'")
     .replace(/%/g, "\\%");
+}
+
+/**
+ * Strips FFmpeg filter-breaking characters from Spanish/UTF-8 transcript snippets so drawtext NEVER fails.
+ */
+function sanitizeBannerText(raw: string, maxChars: number): string {
+  const cleaned = String(raw || "")
+    .replace(/[\r\n\t]+/g, " ")
+    .replace(/['"`\\;,\[\]{}%]/g, " ")
+    .replace(/:/g, ".")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (cleaned.length <= maxChars) return cleaned;
+  return `${cleaned.slice(0, Math.max(8, maxChars - 3)).trim()}...`;
+}
+
+interface EditorialSceneInfo {
+  id: string;
+  index: number;
+  type: string;
+  startSec: number;
+  endSec: number;
+  durationSec: number;
+  assetFile?: string;
+  brollUrls: string[];
+  hasVideoBroll: boolean;
+}
+
+interface EditorialAuditContext {
+  scenes: EditorialSceneInfo[];
+  chapters: Array<{ index: number; label: string; startSec: number; endSec: number }>;
+  lookupSceneAtSec: (sec: number, preferredId?: string) => EditorialSceneInfo | undefined;
+  lookupSpokenText: (startSec: number, endSec: number) => string;
+  probeClipDurationSec: (url: string) => number | null;
+}
+
+/**
+ * Loads modular YouTube project scenes + cached Whisper word timestamps (<10ms from disk)
+ * so audit_timeline can burn [sceneId + exact spoken audio phrase] beneath every tile and run
+ * automatic ffprobe duration checks on B-roll clips!
+ */
+function loadEditorialAuditContext(mediaDir: string | undefined, compositionId: string): EditorialAuditContext | null {
+  if (!mediaDir) return null;
+  const project = loadYouTubeProject(mediaDir, compositionId);
+  if (!project) return null;
+
+  let timeline: ReturnType<typeof normalizeAndComputeTimeline>;
+  try {
+    timeline = normalizeAndComputeTimeline(
+      {
+        id: project.id,
+        title: project.spec.title,
+        aspectRatio: project.aspectRatio,
+        width: project.spec.width,
+        height: project.spec.height,
+        fps: project.spec.fps,
+        targetDurationSec: project.targetDurationSec,
+        theme: project.spec.theme,
+        audio: project.spec.audio,
+        brollPool: project.spec.brollPool,
+        scenes: project.spec.scenes,
+        captions: project.spec.captions,
+        showCaptions: project.spec.showCaptions,
+        showProgressBar: project.spec.showProgressBar,
+        channelWatermark: project.spec.channelWatermark,
+        customScenes: project.customScenes,
+      },
+      { mediaDir },
+    );
+  } catch {
+    return null;
+  }
+
+  const isVideoFile = (u: string) => /\.(mp4|mov|webm|mkv|m4v)(\?|$)/i.test(u);
+  const scenes: EditorialSceneInfo[] = timeline.sceneMap.map((sm, idx) => {
+    const raw = timeline.spec.scenes[idx] || ({} as any);
+    const brollUrls: string[] = Array.isArray(raw.brollUrls) ? raw.brollUrls.filter(Boolean) : [];
+    const primaryAsset = brollUrls[0] || raw.portraitUrl || raw.mediaUrl || "";
+    const assetFile = primaryAsset ? path.basename(String(primaryAsset).split("?")[0]) : undefined;
+    return {
+      id: sm.id,
+      index: sm.index,
+      type: sm.type,
+      startSec: sm.startSec,
+      endSec: sm.endSec,
+      durationSec: sm.durationSec,
+      assetFile,
+      brollUrls,
+      hasVideoBroll: brollUrls.some(isVideoFile),
+    };
+  });
+
+  // Chapters from normalized voiceSegments[]
+  const chapters: Array<{ index: number; label: string; startSec: number; endSec: number }> = [];
+  const voiceSegs = timeline.spec.audio?.voiceSegments || [];
+  let chCursor = 0;
+  for (let i = 0; i < voiceSegs.length; i++) {
+    const vs = voiceSegs[i];
+    const st = typeof vs.startSec === "number" ? vs.startSec : chCursor;
+    const en = st + Math.max(0.5, vs.durationSec || 0);
+    chapters.push({
+      index: i,
+      label: vs.label || `cap_${i + 1}`,
+      startSec: Number(st.toFixed(2)),
+      endSec: Number(en.toFixed(2)),
+    });
+    chCursor = en;
+  }
+
+  // Load Whisper word timestamps from `.transcripts/` disk cache (0ms network, ~5ms disk)
+  const words: Array<{ gs: number; word: string }> = [];
+  try {
+    const transcriptsDir = path.join(mediaDir, ".transcripts");
+    if (fs.existsSync(transcriptsDir)) {
+      const allCacheFiles = fs.readdirSync(transcriptsDir);
+      const voiceItems: Array<{ fileName: string; offsetSec: number }> = [];
+      if (voiceSegs.length > 0) {
+        let cur = 0;
+        for (const vs of voiceSegs) {
+          const st = typeof vs.startSec === "number" ? vs.startSec : cur;
+          voiceItems.push({ fileName: path.basename(String(vs.url || "").split("?")[0]), offsetSec: st });
+          cur = st + Math.max(0.5, vs.durationSec || 0);
+        }
+      } else if (timeline.spec.audio?.voiceUrl) {
+        voiceItems.push({
+          fileName: path.basename(String(timeline.spec.audio.voiceUrl).split("?")[0]),
+          offsetSec: 0,
+        });
+      }
+      for (const vi of voiceItems) {
+        const matchFile =
+          allCacheFiles.find((f) => f.startsWith(`${vi.fileName}.large-v3-turbo`)) ||
+          allCacheFiles.find((f) => f.startsWith(`${vi.fileName}.`));
+        if (!matchFile) continue;
+        const trJson = JSON.parse(fs.readFileSync(path.join(transcriptsDir, matchFile), "utf-8"));
+        if (Array.isArray(trJson?.words)) {
+          for (const w of trJson.words) {
+            const text = String(w.word || "").trim();
+            if (!text) continue;
+            words.push({ gs: vi.offsetSec + Number(w.startSec ?? w.start ?? 0), word: text });
+          }
+        } else if (Array.isArray(trJson?.segments)) {
+          for (const seg of trJson.segments) {
+            const text = String(seg.text || "").trim();
+            if (!text) continue;
+            words.push({ gs: vi.offsetSec + Number(seg.start ?? seg.startSec ?? 0), word: text });
+          }
+        }
+      }
+    }
+  } catch {
+    // Non-fatal
+  }
+  words.sort((a, b) => a.gs - b.gs);
+
+  const captions = timeline.spec.captions || [];
+  const durationProbeCache = new Map<string, number | null>();
+
+  const lookupSceneAtSec = (sec: number, preferredId?: string): EditorialSceneInfo | undefined => {
+    if (preferredId) {
+      const byId = scenes.find((s) => s.id === preferredId);
+      if (byId) return byId;
+    }
+    return (
+      scenes.find((s) => sec >= s.startSec - 0.05 && sec < s.endSec + 0.05) ||
+      scenes[scenes.length - 1]
+    );
+  };
+
+  const lookupSpokenText = (startSec: number, endSec: number): string => {
+    if (words.length > 0) {
+      const matched = words.filter((w) => w.gs >= startSec - 0.25 && w.gs <= endSec + 0.25);
+      if (matched.length > 0) {
+        return matched.map((w) => w.word).join(" ").replace(/\s+/g, " ").trim();
+      }
+    }
+    if (captions.length > 0) {
+      const matchedCaps = captions.filter((c) => c.endSec >= startSec && c.startSec <= endSec);
+      if (matchedCaps.length > 0) {
+        return matchedCaps.map((c) => c.text).join(" ").replace(/\s+/g, " ").trim();
+      }
+    }
+    return "";
+  };
+
+  const probeClipDurationSec = (url: string): number | null => {
+    if (durationProbeCache.has(url)) return durationProbeCache.get(url) ?? null;
+    const dur = probeLocalAudioDurationSec(mediaDir, url);
+    durationProbeCache.set(url, dur);
+    return dur;
+  };
+
+  return { scenes, chapters, lookupSceneAtSec, lookupSpokenText, probeClipDurationSec };
 }
 
 /**
@@ -435,11 +653,12 @@ function buildAuditSamplePlan(params: {
   startSec?: number;
   endSec?: number;
   intervalSec?: number;
-  mode?: "hybrid" | "uniform" | "scenes" | "explicit";
+  mode?: TimelineAuditMode;
   explicitFrames?: number[];
   explicitTimestampsSec?: number[];
   tsxSourcePath?: string;
-}): { points: TimelineSamplePoint[]; resolvedIntervalSec: number; resolvedMode: "hybrid" | "uniform" | "scenes" | "explicit" } {
+  editorialContext?: EditorialAuditContext | null;
+}): { points: TimelineSamplePoint[]; resolvedIntervalSec: number; resolvedMode: TimelineAuditMode } {
   const maxFrame = Math.max(0, params.durationInFrames - 1);
   const totalDurSec = params.durationInFrames / params.fps;
 
@@ -476,51 +695,118 @@ function buildAuditSamplePlan(params: {
   );
   const windowDur = Math.max(0.2, rangeEndSec - rangeStartSec);
 
-  const requestedMode = params.mode || "hybrid";
+  const requestedMode: TimelineAuditMode = params.mode || "hybrid";
+
+  // Dedicated MOTION FILMSTRIP mode: emits 3 frames per scene [15% | 50% | 85%] so each 3-column row
+  // reveals clip motion, animation entry/exit, frozen B-roll, or unexpected internal stock cuts!
+  if (requestedMode === "motion") {
+    const points: TimelineSamplePoint[] = [];
+    const modularScenes = (params.editorialContext?.scenes || []).filter(
+      (s) => s.endSec > rangeStartSec + 0.05 && s.startSec < rangeEndSec - 0.05,
+    );
+    if (modularScenes.length > 0) {
+      for (const sc of modularScenes) {
+        const dur = Math.max(0.6, sc.endSec - sc.startSec);
+        const stops: Array<{ frac: number; role: "15%" | "50%" | "85%"; src: TimelineSamplePoint["source"] }> = [
+          { frac: 0.15, role: "15%", src: "motion_start" },
+          { frac: 0.5, role: "50%", src: "motion_mid" },
+          { frac: 0.85, role: "85%", src: "motion_end" },
+        ];
+        for (const st of stops) {
+          const sec = Math.max(0, Math.min(totalDurSec - 0.05, sc.startSec + dur * st.frac));
+          const frame = Math.max(0, Math.min(maxFrame, Math.round(sec * params.fps)));
+          const timeSec = Number((frame / params.fps).toFixed(2));
+          points.push({
+            index: points.length + 1,
+            frame,
+            timeSec,
+            timecode: formatTimecode(timeSec),
+            source: st.src,
+            sceneId: sc.id,
+            motionRole: st.role,
+          });
+        }
+      }
+      return { points, resolvedIntervalSec: 0, resolvedMode: "motion" };
+    }
+    // Fallback for non-modular videos: split window into segments and emit 3 frames [15%, 50%, 85%] per segment
+    const segStep = params.intervalSec && params.intervalSec > 0 ? Math.max(2, params.intervalSec) : 6;
+    for (let s = rangeStartSec; s < rangeEndSec - 0.2; s += segStep) {
+      const e = Math.min(rangeEndSec, s + segStep);
+      const dur = Math.max(0.5, e - s);
+      const stops: Array<{ frac: number; role: "15%" | "50%" | "85%"; src: TimelineSamplePoint["source"] }> = [
+        { frac: 0.15, role: "15%", src: "motion_start" },
+        { frac: 0.5, role: "50%", src: "motion_mid" },
+        { frac: 0.85, role: "85%", src: "motion_end" },
+      ];
+      for (const st of stops) {
+        const sec = Math.max(0, Math.min(totalDurSec - 0.05, s + dur * st.frac));
+        const frame = Math.max(0, Math.min(maxFrame, Math.round(sec * params.fps)));
+        const timeSec = Number((frame / params.fps).toFixed(2));
+        points.push({
+          index: points.length + 1,
+          frame,
+          timeSec,
+          timecode: formatTimecode(timeSec),
+          source: st.src,
+          motionRole: st.role,
+        });
+      }
+    }
+    return { points, resolvedIntervalSec: segStep, resolvedMode: "motion" };
+  }
+
   const intervalSec =
     params.intervalSec !== undefined && Number.isFinite(params.intervalSec) && params.intervalSec > 0
       ? Math.max(0.25, Math.min(60, params.intervalSec))
       : pickDefaultIntervalSec(windowDur);
 
-  const candidates: Array<{ sec: number; source: TimelineSamplePoint["source"] }> = [];
+  const candidates: Array<{ sec: number; source: TimelineSamplePoint["source"]; sceneId?: string }> = [];
 
-  // Always check opening (slightly past frame 0 to catch animations + exact start if near 0)
-  candidates.push({ sec: rangeStartSec === 0 ? Math.min(0.4, totalDurSec * 0.05) : rangeStartSec, source: "start" });
-
-  // Scene midpoints from TSX source (or modular VIDEO_SPEC) — guarantees EVERY scene is audited with ZERO blind spots!
-  const sceneMids =
-    requestedMode === "scenes" || requestedMode === "hybrid"
-      ? extractSceneMidpointsFromTsx(params.tsxSourcePath, params.fps, totalDurSec).filter(
-          (t) => t >= rangeStartSec && t <= rangeEndSec,
-        )
-      : [];
-
-  // Uniform full-timeline sweep — guarantees NO gap > intervalSec anywhere!
-  // If we already have dense exact scene midpoints (e.g. modular YouTubeVideoEngine with scenes every ~5-8s),
-  // we still keep uniform ticks ONLY where there is a long scene (> intervalSec) so nothing is missed.
-  if (requestedMode === "uniform" || requestedMode === "hybrid") {
-    for (let t = rangeStartSec + intervalSec; t < rangeEndSec - intervalSec * 0.35; t += intervalSec) {
-      if (sceneMids.length > 0 && sceneMids.some((sm) => Math.abs(sm - t) < Math.max(1.5, intervalSec * 0.45))) {
-        continue;
-      }
-      candidates.push({ sec: Number(t.toFixed(2)), source: "interval" });
+  // Prefer exact modular scenes when available in `scenes` mode (zero extra start/end clutter, 1 tile = 1 exact scene!)
+  const modularInRange = (params.editorialContext?.scenes || []).filter(
+    (s) => s.endSec > rangeStartSec + 0.05 && s.startSec < rangeEndSec - 0.05,
+  );
+  if (requestedMode === "scenes" && modularInRange.length > 0) {
+    for (const sc of modularInRange) {
+      const mid = Math.max(rangeStartSec, Math.min(rangeEndSec - 0.05, sc.startSec + (sc.endSec - sc.startSec) * 0.5));
+      candidates.push({ sec: Number(mid.toFixed(2)), source: "scene", sceneId: sc.id });
     }
-  }
+  } else {
+    // Always check opening (slightly past frame 0 to catch animations + exact start if near 0)
+    candidates.push({ sec: rangeStartSec === 0 ? Math.min(0.4, totalDurSec * 0.05) : rangeStartSec, source: "start" });
 
-  if (sceneMids.length > 0) {
-    // Never skip short scenes sitting between uniform intervals (0.45s minimum dedup)!
-    const minSep = requestedMode === "scenes" ? 0.35 : 0.45;
-    for (const sm of sceneMids) {
-      const tooClose = candidates.some((c) => Math.abs(c.sec - sm) < minSep);
-      if (!tooClose) {
-        candidates.push({ sec: sm, source: "scene" });
+    // Scene midpoints from TSX source (or modular VIDEO_SPEC) — guarantees EVERY scene is audited with ZERO blind spots!
+    const sceneMids =
+      requestedMode === "scenes" || requestedMode === "hybrid"
+        ? extractSceneMidpointsFromTsx(params.tsxSourcePath, params.fps, totalDurSec).filter(
+            (t) => t >= rangeStartSec && t <= rangeEndSec,
+          )
+        : [];
+
+    if (requestedMode === "uniform" || requestedMode === "hybrid") {
+      for (let t = rangeStartSec + intervalSec; t < rangeEndSec - intervalSec * 0.35; t += intervalSec) {
+        if (sceneMids.length > 0 && sceneMids.some((sm) => Math.abs(sm - t) < Math.max(1.5, intervalSec * 0.45))) {
+          continue;
+        }
+        candidates.push({ sec: Number(t.toFixed(2)), source: "interval" });
       }
     }
-  }
 
-  // Always check closing frame!
-  const closingSec = Math.max(rangeStartSec, Math.min(totalDurSec - 0.15, rangeEndSec - 0.15));
-  candidates.push({ sec: Number(closingSec.toFixed(2)), source: "end" });
+    if (sceneMids.length > 0) {
+      const minSep = requestedMode === "scenes" ? 0.35 : 0.45;
+      for (const sm of sceneMids) {
+        const tooClose = candidates.some((c) => Math.abs(c.sec - sm) < minSep);
+        if (!tooClose) {
+          candidates.push({ sec: sm, source: "scene" });
+        }
+      }
+    }
+
+    // Always check closing frame!
+    const closingSec = Math.max(rangeStartSec, Math.min(totalDurSec - 0.15, rangeEndSec - 0.15));
+    candidates.push({ sec: Number(closingSec.toFixed(2)), source: "end" });
+  }
 
   // Sort & deduplicate by clamped frame
   candidates.sort((a, b) => a.sec - b.sec);
@@ -537,6 +823,7 @@ function buildAuditSamplePlan(params: {
       timeSec,
       timecode: formatTimecode(timeSec),
       source: c.source,
+      ...(c.sceneId ? { sceneId: c.sceneId } : {}),
     });
   }
 
@@ -610,9 +897,11 @@ export async function executeTimelineVisualAudit(params: {
   compositionId: string;
   inputProps?: Record<string, unknown>;
   stillsDir: string;
+  mediaDir?: string;
   baseUrl: string;
   tsxSourcePath?: string;
-  mode?: "hybrid" | "uniform" | "scenes" | "explicit";
+  mode?: TimelineAuditMode;
+  chapterIndex?: number;
   startSec?: number;
   endSec?: number;
   intervalSec?: number;
@@ -640,12 +929,35 @@ export async function executeTimelineVisualAudit(params: {
     inputProps: params.inputProps || {},
   });
 
+  const editorialContext = loadEditorialAuditContext(params.mediaDir, params.compositionId);
+  const totalChapters = editorialContext && editorialContext.chapters.length > 0 ? editorialContext.chapters.length : undefined;
+
+  let effectiveStartSec = params.startSec;
+  let effectiveEndSec = params.endSec;
+  let resolvedChapterIndex: number | undefined;
+  if (
+    typeof params.chapterIndex === "number" &&
+    Number.isFinite(params.chapterIndex) &&
+    editorialContext &&
+    editorialContext.chapters.length > 0
+  ) {
+    const chIdx = Math.max(0, Math.min(editorialContext.chapters.length - 1, Math.round(params.chapterIndex)));
+    const ch = editorialContext.chapters[chIdx];
+    resolvedChapterIndex = chIdx;
+    if (effectiveStartSec === undefined) effectiveStartSec = ch.startSec;
+    if (effectiveEndSec === undefined) effectiveEndSec = ch.endSec;
+  }
+
   const totalDurSec = Number((composition.durationInFrames / composition.fps).toFixed(2));
   const isPortrait = composition.height > composition.width;
-  const cols = Math.max(2, Math.min(5, Math.round(params.cols ?? 4)));
-  const rows = Math.max(2, Math.min(5, Math.round(params.rows ?? (isPortrait ? 3 : 4))));
+  const isMotionMode = params.mode === "motion";
+  // In motion filmstrip mode, 3 columns = 1 complete scene [15% | 50% | 85%] per row!
+  const cols = isMotionMode
+    ? 3
+    : Math.max(2, Math.min(5, Math.round(params.cols ?? 4)));
+  const rows = Math.max(2, Math.min(5, Math.round(params.rows ?? (isMotionMode ? 4 : isPortrait ? 3 : 4))));
   const tilesPerSheet = cols * rows;
-  const maxSheets = Math.max(1, Math.min(10, Math.round(params.maxSheets ?? 8)));
+  const maxSheets = Math.max(1, Math.min(10, Math.round(params.maxSheets ?? (isMotionMode ? 4 : 8))));
   const maxFramesPerPage = tilesPerSheet * maxSheets;
   const page = Math.max(1, Math.round(params.page ?? 1));
   const concurrency = Math.max(1, Math.min(5, Math.round(params.concurrency ?? 3)));
@@ -653,13 +965,14 @@ export async function executeTimelineVisualAudit(params: {
   const { points: allPoints, resolvedIntervalSec, resolvedMode } = buildAuditSamplePlan({
     durationInFrames: composition.durationInFrames,
     fps: composition.fps,
-    startSec: params.startSec,
-    endSec: params.endSec,
+    startSec: effectiveStartSec,
+    endSec: effectiveEndSec,
     intervalSec: params.intervalSec,
     mode: params.mode,
     explicitFrames: params.frames,
     explicitTimestampsSec: params.timestampsSec,
     tsxSourcePath: params.tsxSourcePath,
+    editorialContext,
   });
 
   const totalPages = Math.max(1, Math.ceil(allPoints.length / maxFramesPerPage));
@@ -667,9 +980,12 @@ export async function executeTimelineVisualAudit(params: {
   const pageStartIdx = (safePage - 1) * maxFramesPerPage;
   const pagePoints = allPoints.slice(pageStartIdx, pageStartIdx + maxFramesPerPage);
 
-  // Target tile size keeps text/subtitles sharp and readable while keeping each 4x4 JPEG ~120-260 KB
+  // Target tile size keeps text/subtitles sharp and readable while keeping each JPEG ~150-280 KB
   const tileW = params.highResTiles ? (isPortrait ? 300 : 440) : isPortrait ? 240 : 384;
   const tileH = params.highResTiles ? (isPortrait ? 532 : 248) : isPortrait ? 426 : 216;
+  const hasEditorialFooter = Boolean(editorialContext && editorialContext.scenes.length > 0);
+  const footerH = hasEditorialFooter ? 42 : 0;
+  const fullTileH = tileH + footerH;
   const renderScale = Number(
     Math.max(0.18, Math.min(0.6, Math.max(tileW / Math.max(1, composition.width), tileH / Math.max(1, composition.height)))).toFixed(3),
   );
@@ -723,6 +1039,9 @@ export async function executeTimelineVisualAudit(params: {
       status: AuditedTimelineFrame["status"];
       note?: string;
       layoutFrame?: FrameLayoutAuditResult;
+      sceneInfo?: EditorialSceneInfo;
+      spokenText?: string;
+      motionScore?: number;
     }
 
     const renderedTiles: RenderedTileInfo[] = new Array(pagePoints.length);
@@ -788,7 +1107,10 @@ export async function executeTimelineVisualAudit(params: {
                   : hasLayoutWarn
                     ? " ~MARGEN"
                     : "";
-        const labelText = escapeDrawtext(`#${String(pt.index).padStart(2, "0")} ${pt.timecode} f${pt.frame}${badgeTag}`);
+        const roleTag = pt.motionRole ? ` (${pt.motionRole.replace("%", "pct")})` : "";
+        const labelText = escapeDrawtext(
+          `#${String(pt.index).padStart(2, "0")} ${pt.timecode}${roleTag} f${pt.frame}${badgeTag}`,
+        );
         const badgeColor =
           status === "ok"
             ? hasLayoutWarn
@@ -797,6 +1119,39 @@ export async function executeTimelineVisualAudit(params: {
             : status === "layout_issue"
               ? "0xb91c1c@0.92"
               : "red@0.90";
+
+        // Resolve editorial scene + real spoken Whisper phrase for audio<->visual verification!
+        const sceneInfo = editorialContext?.lookupSceneAtSec(pt.timeSec, pt.sceneId);
+        const spokenText = editorialContext
+          ? sceneInfo
+            ? editorialContext.lookupSpokenText(sceneInfo.startSec, sceneInfo.endSec)
+            : editorialContext.lookupSpokenText(Math.max(0, pt.timeSec - 1.5), pt.timeSec + 1.5)
+          : "";
+        const maxBannerChars = Math.max(26, Math.floor((tileW - 16) / 7));
+        const footerLine1 = sceneInfo
+          ? sanitizeBannerText(
+              `${sceneInfo.id} | ${sceneInfo.type} (${sceneInfo.durationSec}s)${pt.motionRole ? ` [${pt.motionRole.replace("%", "pct")}]` : ""}`,
+              maxBannerChars,
+            )
+          : "";
+        const footerLine2 = spokenText
+          ? sanitizeBannerText(spokenText, maxBannerChars)
+          : sceneInfo?.assetFile
+            ? sanitizeBannerText(`asset: ${sceneInfo.assetFile}`, maxBannerChars)
+            : "";
+
+        const footerFilters = hasEditorialFooter
+          ? [
+              `pad=${tileW}:${fullTileH}:0:0:color=#020617`,
+              `drawbox=x=0:y=${tileH}:w=${tileW}:h=1:color=0x334155@0.9:t=fill`,
+              ...(footerLine1
+                ? [`drawtext=text='${escapeDrawtext(footerLine1)}'${fontArg}:x=8:y=${tileH + 5}:fontsize=12:fontcolor=#fbbf24`]
+                : []),
+              ...(footerLine2
+                ? [`drawtext=text='${escapeDrawtext(footerLine2)}'${fontArg}:x=8:y=${tileH + 23}:fontsize=11:fontcolor=#f8fafc`]
+                : []),
+            ]
+          : [];
 
         if (fs.existsSync(rawPath)) {
           const xrayParts = shouldDrawGuides
@@ -817,8 +1172,9 @@ export async function executeTimelineVisualAudit(params: {
             ...(status !== "ok"
               ? [`drawbox=x=0:y=0:w=${tileW}:h=${tileH}:color=${status === "layout_issue" ? "red@0.85" : "red@0.95"}:t=3`]
               : []),
-            `drawbox=x=4:y=4:w=${Math.min(tileW - 8, status === "ok" && !hasLayoutWarn ? 218 : 288)}:h=24:color=${badgeColor}:t=fill`,
-            `drawtext=text='${labelText}'${fontArg}:x=10:y=9:fontsize=14:fontcolor=white`,
+            `drawbox=x=4:y=4:w=${Math.min(tileW - 8, status === "ok" && !hasLayoutWarn ? 248 : 300)}:h=24:color=${badgeColor}:t=fill`,
+            `drawtext=expansion=none:text='${labelText}'${fontArg}:x=10:y=9:fontsize=13:fontcolor=white`,
+            ...footerFilters,
           ];
           await execFileAsync(
             "ffmpeg",
@@ -844,6 +1200,7 @@ export async function executeTimelineVisualAudit(params: {
           const vfParts = [
             `drawbox=x=0:y=0:w=${tileW}:h=${tileH}:color=red@0.95:t=5`,
             `drawtext=text='${labelText}'${fontArg}:x=12:y=12:fontsize=15:fontcolor=white`,
+            ...footerFilters,
           ];
           await execFileAsync(
             "ffmpeg",
@@ -877,6 +1234,8 @@ export async function executeTimelineVisualAudit(params: {
           status,
           note,
           layoutFrame,
+          sceneInfo,
+          spokenText,
         };
       }
     };
@@ -926,6 +1285,79 @@ export async function executeTimelineVisualAudit(params: {
       }
     }
     flushFrozenRun(renderedTiles.length - 1);
+
+    // Automatic Motion & B-roll Duration Sensors (0 extra vision tokens!)
+    const motionAlerts: MotionAuditAlert[] = [];
+    const seenDurationCheckedScenes = new Set<string>();
+
+    // Sensor A (all modes): detect single-clip B-roll videos shorter than their scene duration (would loop/restart!)
+    if (editorialContext) {
+      for (const t of renderedTiles) {
+        const sc = t.sceneInfo;
+        if (!sc || seenDurationCheckedScenes.has(sc.id)) continue;
+        seenDurationCheckedScenes.add(sc.id);
+        if (sc.hasVideoBroll && sc.brollUrls.length === 1) {
+          const clipDur = editorialContext.probeClipDurationSec(sc.brollUrls[0]);
+          if (clipDur !== null && clipDur < sc.durationSec - 0.6) {
+            motionAlerts.push({
+              sceneId: sc.id,
+              code: "BROLL_SHORTER_THAN_SCENE",
+              timecode: formatTimecode(sc.startSec),
+              detail: `Escena "${sc.id}" dura ${sc.durationSec}s pero su clip "${sc.assetFile || "broll"}" solo dura ${clipDur}s (se reiniciará/hará loop al segundo ${clipDur}s).`,
+            });
+          }
+        }
+      }
+    }
+
+    // Sensor B (`mode: "motion"`): compare 15% -> 50% -> 85% within each scene for frozen video, hard internal cuts, or black flashes!
+    if (resolvedMode === "motion") {
+      const bySceneGroup = new Map<string, RenderedTileInfo[]>();
+      for (const t of renderedTiles) {
+        const groupKey = t.sceneInfo?.id || t.point.sceneId || `row_${Math.floor(t.localIdx / 3)}`;
+        const arr = bySceneGroup.get(groupKey) || [];
+        arr.push(t);
+        bySceneGroup.set(groupKey, arr);
+      }
+      for (const [scKey, group] of bySceneGroup.entries()) {
+        if (group.length < 3) continue;
+        const [t15, t50, t85] = group;
+        // Skip pixel-diff math if any sample failed to render (already reported in renderErrors!)
+        if (group.some((g) => g.status === "render_error" || !g.metrics?.thumbLuma)) {
+          continue;
+        }
+        const mad1 = computeThumbMad(t15.metrics?.thumbLuma, t50.metrics?.thumbLuma);
+        const mad2 = computeThumbMad(t50.metrics?.thumbLuma, t85.metrics?.thumbLuma);
+        if (mad1 >= 900 || mad2 >= 900) continue;
+        const avgMotion = Number(((mad1 + mad2) / 2).toFixed(1));
+        for (const g of group) g.motionScore = avgMotion;
+
+        const hasBlack = group.some((g) => g.status === "black_frame");
+        const hasOk = group.some((g) => g.status === "ok");
+        if (hasBlack && hasOk) {
+          motionAlerts.push({
+            sceneId: scKey,
+            code: "BLACK_FLASH",
+            timecode: t15.point.timecode,
+            detail: `Escena "${scKey}" presentó un destello/cuadro negro momentáneo entre 15% y 85%.`,
+          });
+        } else if (t15.sceneInfo?.hasVideoBroll && mad1 < 1.8 && mad2 < 1.8) {
+          motionAlerts.push({
+            sceneId: scKey,
+            code: "FROZEN_VIDEO",
+            timecode: t15.point.timecode,
+            detail: `Escena "${scKey}" con video B-roll ("${t15.sceneInfo.assetFile || "video"}") prácticamente congelada entre 15%, 50% y 85% (motionScore=${avgMotion}).`,
+          });
+        } else if (t15.sceneInfo?.hasVideoBroll && t15.sceneInfo.brollUrls.length === 1 && (mad1 > 38 || mad2 > 38)) {
+          motionAlerts.push({
+            sceneId: scKey,
+            code: "INTERNAL_HARD_CUT",
+            timecode: t50.point.timecode,
+            detail: `Escena "${scKey}" tiene un cambio brusco de plano dentro del mismo clip de stock "${t15.sceneInfo.assetFile || "video"}" (salto MAD=${Math.max(mad1, mad2).toFixed(1)}). Verifica en la tira [15%|50%|85%] si la segunda parte sigue cuadrando con el audio.`,
+          });
+        }
+      }
+    }
 
     // Stitch tiles into numbered storyboard contact sheets
     const totalSheets = Math.max(1, Math.ceil(renderedTiles.length / tilesPerSheet));
@@ -985,6 +1417,11 @@ export async function executeTimelineVisualAudit(params: {
         meanLuma: t.metrics?.meanLuma ?? null,
         stdDevLuma: t.metrics?.stdDevLuma ?? null,
         status: t.status,
+        ...(t.sceneInfo ? { sceneId: t.sceneInfo.id, sceneType: t.sceneInfo.type } : {}),
+        ...(t.spokenText ? { spokenText: t.spokenText.slice(0, 140) } : {}),
+        ...(t.sceneInfo?.assetFile ? { assetFile: t.sceneInfo.assetFile } : {}),
+        ...(t.point.motionRole ? { motionRole: t.point.motionRole } : {}),
+        ...(t.motionScore !== undefined ? { motionScore: t.motionScore } : {}),
         ...(t.note ? { note: t.note } : {}),
         ...(t.layoutFrame ? { layoutErrorCount: t.layoutFrame.errorCount, layoutWarningCount: t.layoutFrame.warningCount } : {}),
         ...(t.layoutFrame && t.layoutFrame.defects.length > 0
@@ -1034,6 +1471,7 @@ export async function executeTimelineVisualAudit(params: {
       ...blackFrames.map((f) => `[${f.timecode} / f${f.frame}] ${f.note}`),
       ...blankFrames.map((f) => `[${f.timecode} / f${f.frame}] ${f.note}`),
       ...frozenRuns.map((r) => r.reason),
+      ...motionAlerts.map((a) => `[${a.code} · ${a.sceneId} @ ${a.timecode}] ${a.detail}`),
       ...layoutIssues,
     ];
 
@@ -1045,10 +1483,10 @@ export async function executeTimelineVisualAudit(params: {
     );
 
     const timelineAuditHint = hasMorePages
-      ? `Página ${safePage}/${totalPages} completada (${coveredStart}s–${coveredEnd}s). Para NO dejar fuera ninguna parte de la línea de tiempo, vuelve a llamar 'audit_timeline' con page: ${safePage + 1} hasta revisar todas las páginas.`
+      ? `Página ${safePage}/${totalPages} completada (${coveredStart}s–${coveredEnd}s${resolvedChapterIndex !== undefined ? `, capítulo ${resolvedChapterIndex + 1}/${totalChapters}` : ""}). Para NO dejar fuera ninguna parte, llama 'audit_timeline' con page: ${safePage + 1} (o cambia chapterIndex).`
       : issues.length > 0
-        ? `⛔ Se detectaron ${issues.length} defecto(s) visual(es)/geométrico(s) (colisiones, desbordes, invasión de Safe Zones, cuadros negros o congelados). Mira los recuadros ROJOS y la guía CIAN de Safe Zone en las hojas de contacto adjuntas, lee 'layoutAudit.issues' y corrige los píxeles exactos con 'patch_composition' antes de entregar al usuario.`
-        : `✅ Auditoría visual + geométrica DOM completada (${pagePoints.length} cuadros en ${totalSheets} hoja(s) de contacto con guía CIAN de Safe Zone, ${coveredStart}s–${coveredEnd}s): 0 colisiones, 0 desbordes de texto, 0 pantallas negras/vacías. Inspecciona el balance óptico final en las hojas adjuntas antes de entregar.`;
+        ? `⛔ Se detectaron ${issues.length} alerta(s) visual/movimiento/layout (incluye ${motionAlerts.length} alertas de movimiento/duración de clips). Cada cuadro muestra su sceneId + frase real del audio al pie para validar coherencia audio↔imagen; corrige solo las escenas afectadas con 'update_youtube_scene' (o 'patch_composition' en TSX libre).`
+        : `✅ Auditoría visual + audio↔imagen${resolvedMode === "motion" ? " + tiras de movimiento [15%|50%|85%]" : ""} completada (${pagePoints.length} cuadros en ${totalSheets} hoja(s), ${coveredStart}s–${coveredEnd}s): 0 colisiones, 0 pantallas negras/vacías, 0 alertas de movimiento. Revisa cada cuadro junto a la frase del audio impresa al pie para confirmar coherencia editorial.`;
 
     return {
       ok: true,
@@ -1060,6 +1498,8 @@ export async function executeTimelineVisualAudit(params: {
       height: composition.height,
       mode: resolvedMode,
       intervalSec: resolvedIntervalSec,
+      ...(resolvedChapterIndex !== undefined ? { chapterIndex: resolvedChapterIndex } : {}),
+      ...(totalChapters !== undefined ? { totalChapters } : {}),
       page: safePage,
       totalPages,
       hasMorePages,
@@ -1075,6 +1515,7 @@ export async function executeTimelineVisualAudit(params: {
       blankFrames,
       renderErrors,
       frozenRuns,
+      ...(motionAlerts.length > 0 ? { motionAlerts } : {}),
       ...(layoutSummary
         ? {
             layoutAudit: {
