@@ -415,11 +415,24 @@ interface AllocatedShot {
   kenBurnsDir: number;
 }
 
+function hashSceneKey(key: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < key.length; i++) {
+    h ^= key.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return Math.abs(h);
+}
+
 /**
- * Deterministic anti-repetition B-roll allocator across the entire video.
- * Guarantees consecutive shots never repeat the same URL when >= 2 assets exist.
+ * Deterministic, scene-isolated anti-repetition B-roll allocator across the entire video.
+ * - If a scene specifies explicit `brollUrls`, ONLY those URLs are used (in exact order starting at index 0),
+ *   never mixed with `brollPool`, and never shifting the pool allocation of any other scene.
+ * - If a scene relies on `brollPool` / `brollTags`, its starting slot is derived deterministically from its
+ *   own `scene.id` hash (with anti-repetition against the previous shot), so editing or inserting one scene
+ *   never reshuffles stock clips across the rest of the video.
  */
-function buildGlobalShotPlan(
+export function buildGlobalShotPlan(
   scenes: YouTubeSceneSpec[],
   pool: YouTubeBrollItem[],
   defaultCutPaceSec: number,
@@ -427,35 +440,35 @@ function buildGlobalShotPlan(
 ): Map<string, AllocatedShot[]> {
   const result = new Map<string, AllocatedShot[]>();
   let lastUsedUrl = "";
-  let globalCursor = 0;
 
   for (let sIdx = 0; sIdx < scenes.length; sIdx++) {
     const scene = scenes[sIdx];
+    const sceneKey = scene.id || `scene_${sIdx}`;
     const totalFrames = Math.max(15, Math.round(scene.durationInFrames ?? (scene.durationSec ?? 5) * fps));
     const paceSec = Math.max(1.5, scene.cutPaceSec ?? defaultCutPaceSec);
     const paceFrames = Math.max(30, Math.round(paceSec * fps));
 
-    // Candidate list: scene-explicit URLs first, then tag-matched pool items, then remaining pool items
+    // 1) Explicit per-scene brollUrls are 100% isolated from brollPool!
     const explicitItems: YouTubeBrollItem[] = (scene.brollUrls || [])
       .filter(Boolean)
       .map((url) => ({ url, mediaType: isVideoUrl(url) ? "video" : "image" }));
+    const isExplicit = explicitItems.length > 0;
 
-    const sceneTags = (scene.brollTags || []).map((t) => t.toLowerCase().trim()).filter(Boolean);
-    const matchedPool =
-      sceneTags.length > 0
-        ? pool.filter((item) =>
-            (item.tags || []).some((tag) =>
-              sceneTags.some((st) => tag.toLowerCase().includes(st) || st.includes(tag.toLowerCase())),
-            ),
-          )
-        : [];
-
-    const candidatePool =
-      explicitItems.length > 0
-        ? [...explicitItems, ...matchedPool, ...pool]
-        : matchedPool.length > 0
-          ? [...matchedPool, ...pool]
-          : [...pool];
+    let candidatePool: YouTubeBrollItem[];
+    if (isExplicit) {
+      candidatePool = explicitItems;
+    } else {
+      const sceneTags = (scene.brollTags || []).map((t) => t.toLowerCase().trim()).filter(Boolean);
+      const matchedPool =
+        sceneTags.length > 0
+          ? pool.filter((item) =>
+              (item.tags || []).some((tag) =>
+                sceneTags.some((st) => tag.toLowerCase().includes(st) || st.includes(tag.toLowerCase())),
+              ),
+            )
+          : [];
+      candidatePool = matchedPool.length > 0 ? [...matchedPool, ...pool] : [...pool];
+    }
 
     // Deduplicate preserving priority order
     const seen = new Set<string>();
@@ -467,7 +480,7 @@ function buildGlobalShotPlan(
     }
 
     if (candidates.length === 0) {
-      result.set(scene.id || `scene_${sIdx}`, []);
+      result.set(sceneKey, []);
       continue;
     }
 
@@ -479,18 +492,24 @@ function buildGlobalShotPlan(
     const shots: AllocatedShot[] = [];
     let offset = 0;
 
+    // Explicit brollUrls ALWAYS start at index 0 in exact order; pool scenes use their own scene.id hash
+    // so changing or inserting one scene never causes a domino reshuffle across later scenes!
+    const sceneHash = hashSceneKey(sceneKey);
+    const baseOffset = isExplicit ? 0 : sceneHash % candidates.length;
+
     for (let k = 0; k < rawNumShots; k++) {
       const remaining = totalFrames - offset;
       if (remaining <= 0) break;
       const isLast = k === rawNumShots - 1 || remaining - paceFrames < minTailFrames;
       const shotDur = isLast ? remaining : Math.min(paceFrames, remaining);
 
-      let chosen = candidates[(globalCursor + k) % candidates.length];
-      if (candidates.length > 1 && chosen.url === lastUsedUrl) {
-        chosen = candidates[(globalCursor + k + 1) % candidates.length];
+      let chosen = candidates[(baseOffset + k) % candidates.length];
+      if (!isExplicit && candidates.length > 1 && chosen.url === lastUsedUrl) {
+        chosen = candidates[(baseOffset + k + 1) % candidates.length];
+      } else if (isExplicit && k > 0 && candidates.length > 1 && chosen.url === lastUsedUrl) {
+        chosen = candidates[(baseOffset + k + 1) % candidates.length];
       }
       lastUsedUrl = chosen.url;
-      globalCursor++;
 
       shots.push({
         url: chosen.url,
@@ -498,13 +517,13 @@ function buildGlobalShotPlan(
         playbackRate: chosen.playbackRate ?? 1,
         fromFrame: offset,
         durationInFrames: shotDur,
-        kenBurnsDir: (sIdx + k) % 4,
+        kenBurnsDir: (sceneHash + k) % 4,
       });
       offset += shotDur;
       if (isLast) break;
     }
 
-    result.set(scene.id || `scene_${sIdx}`, shots);
+    result.set(sceneKey, shots);
   }
 
   return result;

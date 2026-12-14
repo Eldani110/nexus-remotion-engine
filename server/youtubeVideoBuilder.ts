@@ -841,9 +841,19 @@ export function applyYouTubeSceneMutation(
   if (Array.isArray(req.brollPool)) {
     mergedBroll = req.brollPool;
     changes.push(`pool de B-roll reemplazado (${mergedBroll.length} items)`);
+    if (existing.spec.scenes.some((s) => !Array.isArray(s.brollUrls) || s.brollUrls.length === 0)) {
+      syncWarnings.push(
+        `Reemplazaste brollPool global (${mergedBroll.length} items). Si solo querías cambiar el video de stock de UNA escena sin afectar otras que dependen del pool, usa únicamente action: "update" + patch: { brollUrls: ["nueva_url"] } en esa sceneId.`,
+      );
+    }
   } else if (Array.isArray(req.appendBroll) && req.appendBroll.length > 0) {
     mergedBroll = [...mergedBroll, ...req.appendBroll];
     changes.push(`añadidos ${req.appendBroll.length} B-rolls al pool`);
+    if (existing.spec.scenes.some((s) => !Array.isArray(s.brollUrls) || s.brollUrls.length === 0)) {
+      syncWarnings.push(
+        `Usaste appendBroll sobre el pool global. Para cambiar el stock de UNA sola escena sin tocar otras escenas del pool, pasa patch: { brollUrls: ["nueva_url"] } directo en esa sceneId.`,
+      );
+    }
   }
 
   const mergedCustomScenes = req.customScenes
