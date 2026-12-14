@@ -704,24 +704,42 @@ export async function transcribeMediaFile(params: {
     ? Number(params.wordsPerCaption)
     : 3;
 
-  // Check disk cache first so agents re-editing the same clip pay 0ms (auto-invalidate old v1 broken-word caches)
+  // Check disk cache first so agents re-editing the same clip pay 0ms (auto-invalidate old broken-word caches).
+  // If an agent requests a different model (e.g. `large-v3-turbo` when `small` is already cached) without `force: true`,
+  // reuse the best existing cached transcript for this exact audio+language in ~2ms instead of re-running CPU Whisper!
   const cacheDir = path.join(params.mediaDir, ".transcripts");
   fs.mkdirSync(cacheDir, { recursive: true });
-  const safeCacheKey = `${path.basename(params.fileName)}.${spec.id}.${language}.json`;
+  const baseFileName = path.basename(params.fileName);
+  const safeCacheKey = `${baseFileName}.${spec.id}.${language}.json`;
   const cachePath = path.join(cacheDir, safeCacheKey);
 
-  if (!params.force && !prompt && fs.existsSync(cachePath)) {
-    try {
-      const cached = JSON.parse(fs.readFileSync(cachePath, "utf-8"));
-      if (cached && cached.ok && cached.algoVersion === TRANSCRIPT_ALGO_VERSION && Array.isArray(cached.words)) {
-        return {
-          ...cached,
-          captions: buildKaraokeCaptions(cached.words, wordsPerCaption),
-          cached: true,
-          durationMs: Date.now() - startedAt,
-        };
+  if (!params.force && !prompt) {
+    const candidateCachePaths: string[] = [];
+    if (fs.existsSync(cachePath)) {
+      candidateCachePaths.push(cachePath);
+    } else {
+      const modelPriority = ["large-v3", "large-v3-turbo", "large-v3-turbo-q5", "medium", "small", "base", "tiny"];
+      for (const mid of modelPriority) {
+        if (mid === spec.id) continue;
+        const altPath = path.join(cacheDir, `${baseFileName}.${mid}.${language}.json`);
+        if (fs.existsSync(altPath)) {
+          candidateCachePaths.push(altPath);
+        }
       }
-    } catch {}
+    }
+    for (const candPath of candidateCachePaths) {
+      try {
+        const cached = JSON.parse(fs.readFileSync(candPath, "utf-8"));
+        if (cached && cached.ok && cached.algoVersion === TRANSCRIPT_ALGO_VERSION && Array.isArray(cached.words)) {
+          return {
+            ...cached,
+            captions: buildKaraokeCaptions(cached.words, wordsPerCaption),
+            cached: true,
+            durationMs: Date.now() - startedAt,
+          };
+        }
+      } catch {}
+    }
   }
 
   // Extract 16kHz mono PCM WAV via ffmpeg (fast, deterministic for whisper.cpp)
