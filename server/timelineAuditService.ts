@@ -215,11 +215,59 @@ function extractSceneMidpointsFromTsx(tsxPath: string | undefined, fps: number, 
       }
     }
 
-    // Deduplicate sorted points separated by >= 0.8s
+    // Pattern 5: Modular YouTubeVideoEngine (`const VIDEO_SPEC: YouTubeVideoSpec = { ... };`)
+    // Extracts the EXACT midpoint of EVERY scene so zero short scenes are ever skipped!
+    if (src.includes("YouTubeVideoPlayer") && src.includes("const VIDEO_SPEC")) {
+      const specStart = src.indexOf("const VIDEO_SPEC");
+      const braceStart = specStart >= 0 ? src.indexOf("{", specStart) : -1;
+      const specEnd = braceStart >= 0 ? src.indexOf(";\n", braceStart) : -1;
+      if (braceStart >= 0 && specEnd > braceStart) {
+        try {
+          const parsedSpec = JSON.parse(src.slice(braceStart, specEnd)) as {
+            fps?: number;
+            theme?: { transitionFrames?: number; defaultTransition?: string };
+            scenes?: Array<{
+              durationInFrames?: number;
+              durationSec?: number;
+              transition?: string;
+              transitionFrames?: number;
+            }>;
+          };
+          const specFps = Number(parsedSpec.fps || fps || 30);
+          const defaultTrFrames = Number(parsedSpec.theme?.transitionFrames ?? 14);
+          const defaultTrStyle = parsedSpec.theme?.defaultTransition || "blur-dissolve";
+          const scenes = Array.isArray(parsedSpec.scenes) ? parsedSpec.scenes : [];
+          let curF = 0;
+          for (let i = 0; i < scenes.length; i++) {
+            const sc = scenes[i];
+            const durF = Math.max(
+              18,
+              Math.round(sc.durationInFrames ?? (sc.durationSec ?? 5) * specFps),
+            );
+            const hasNext = i < scenes.length - 1;
+            const trStyle = sc.transition === "none" ? null : sc.transition || defaultTrStyle;
+            const trF =
+              hasNext && trStyle
+                ? Math.min(Math.floor(durF / 3), Math.max(6, Math.round(sc.transitionFrames ?? defaultTrFrames)))
+                : 0;
+            // Sample slightly past the start (52%) so enter animations have settled cleanly
+            const midSec = (curF + durF * 0.52) / specFps;
+            if (midSec >= 0 && midSec <= durationSec) {
+              points.push(Number(midSec.toFixed(2)));
+            }
+            curF += durF - (hasNext && trStyle ? trF : 0);
+          }
+        } catch {
+          // Ignore malformed JSON
+        }
+      }
+    }
+
+    // Deduplicate sorted points separated by >= 0.4s (never drop short 2-4s scenes!)
     points.sort((a, b) => a - b);
     const deduped: number[] = [];
     for (const p of points) {
-      if (deduped.length === 0 || p - deduped[deduped.length - 1] >= 0.8) {
+      if (deduped.length === 0 || p - deduped[deduped.length - 1] >= 0.4) {
         deduped.push(p);
       }
     }
@@ -305,21 +353,29 @@ function buildAuditSamplePlan(params: {
   // Always check opening (slightly past frame 0 to catch animations + exact start if near 0)
   candidates.push({ sec: rangeStartSec === 0 ? Math.min(0.4, totalDurSec * 0.05) : rangeStartSec, source: "start" });
 
+  // Scene midpoints from TSX source (or modular VIDEO_SPEC) — guarantees EVERY scene is audited with ZERO blind spots!
+  const sceneMids =
+    requestedMode === "scenes" || requestedMode === "hybrid"
+      ? extractSceneMidpointsFromTsx(params.tsxSourcePath, params.fps, totalDurSec).filter(
+          (t) => t >= rangeStartSec && t <= rangeEndSec,
+        )
+      : [];
+
   // Uniform full-timeline sweep — guarantees NO gap > intervalSec anywhere!
+  // If we already have dense exact scene midpoints (e.g. modular YouTubeVideoEngine with scenes every ~5-8s),
+  // we still keep uniform ticks ONLY where there is a long scene (> intervalSec) so nothing is missed.
   if (requestedMode === "uniform" || requestedMode === "hybrid") {
     for (let t = rangeStartSec + intervalSec; t < rangeEndSec - intervalSec * 0.35; t += intervalSec) {
+      if (sceneMids.length > 0 && sceneMids.some((sm) => Math.abs(sm - t) < Math.max(1.5, intervalSec * 0.45))) {
+        continue;
+      }
       candidates.push({ sec: Number(t.toFixed(2)), source: "interval" });
     }
   }
 
-  // Scene midpoints from TSX source — guarantees short scenes between intervals are NOT skipped!
-  if (requestedMode === "scenes" || requestedMode === "hybrid") {
-    const sceneMids = extractSceneMidpointsFromTsx(params.tsxSourcePath, params.fps, totalDurSec).filter(
-      (t) => t >= rangeStartSec && t <= rangeEndSec,
-    );
-    // In hybrid mode, only add scene midpoints that sit far enough from existing uniform samples
-    // so we don't explode frame count on 80-scene 16-min videos unless requestedMode === "scenes"
-    const minSep = requestedMode === "scenes" ? 0.6 : Math.max(1.2, intervalSec * 0.55);
+  if (sceneMids.length > 0) {
+    // Never skip short scenes sitting between uniform intervals (0.45s minimum dedup)!
+    const minSep = requestedMode === "scenes" ? 0.35 : 0.45;
     for (const sm of sceneMids) {
       const tooClose = candidates.some((c) => Math.abs(c.sec - sm) < minSep);
       if (!tooClose) {

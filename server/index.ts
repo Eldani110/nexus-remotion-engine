@@ -1799,8 +1799,9 @@ async function buildLiveCompositionFeedback(params: {
   defaultProps?: Record<string, unknown>;
   tsxCode: string;
   tsxSourcePath?: string;
+  explicitTimestampsSec?: number[];
 }): Promise<Record<string, unknown>> {
-  const { verified, serveUrl, baseUrl, defaultProps, tsxCode, tsxSourcePath } = params;
+  const { verified, serveUrl, baseUrl, defaultProps, tsxCode, tsxSourcePath, explicitTimestampsSec } = params;
   const tPrev = Date.now();
   try {
     // Case A: Static graphic design / thumbnail / flyer / infographic / carousel (<= 10 frames) -> instant JPEG preview (< 1.5s)
@@ -1844,6 +1845,7 @@ async function buildLiveCompositionFeedback(params: {
     }
 
     // Case B: Motion Graphics / Animated Video (> 5 frames) -> instant 3x2 HD storyboard + Chromium 1:1 collision map!
+    const hasExplicitTs = Array.isArray(explicitTimestampsSec) && explicitTimestampsSec.length > 0;
     const auditRes = await executeTimelineVisualAudit({
       serveUrl,
       compositionId: verified.id,
@@ -1851,7 +1853,8 @@ async function buildLiveCompositionFeedback(params: {
       stillsDir: STILLS_DIR,
       baseUrl,
       tsxSourcePath,
-      mode: "hybrid",
+      mode: hasExplicitTs ? "explicit" : "hybrid",
+      ...(hasExplicitTs ? { timestampsSec: explicitTimestampsSec } : {}),
       cols: 3,
       rows: 2,
       page: 1,
@@ -2178,14 +2181,79 @@ apiRouter.delete("/compositions/:id", async (req, res) => {
 // MODULAR YOUTUBE VIDEO ENGINE (/youtube-video/build, /update-scene, /:id)
 // ============================================================================
 
+function pickSmartYouTubePreviewTimestamps(params: {
+  sceneMap: Array<{ index: number; id: string; type: string; startSec: number; endSec: number; durationSec: number }>;
+  focusedSceneId?: string;
+  focusedSceneIndex?: number;
+}): number[] {
+  const { sceneMap, focusedSceneId, focusedSceneIndex } = params;
+  if (!sceneMap || sceneMap.length === 0) return [];
+
+  const midOf = (s: { startSec: number; endSec: number; durationSec: number }, frac = 0.52): number =>
+    Number((s.startSec + Math.max(0.2, s.durationSec * frac)).toFixed(2));
+
+  // Case A: Focused edit (update_youtube_scene) -> show the edited scene + immediate neighbors!
+  let focusIdx = -1;
+  if (focusedSceneId) {
+    focusIdx = sceneMap.findIndex((s) => s.id === focusedSceneId);
+  }
+  if (focusIdx < 0 && typeof focusedSceneIndex === "number" && focusedSceneIndex >= 0 && focusedSceneIndex < sceneMap.length) {
+    focusIdx = focusedSceneIndex;
+  }
+
+  if (focusIdx >= 0) {
+    const target = sceneMap[focusIdx];
+    const pts: number[] = [];
+    if (focusIdx > 0) pts.push(midOf(sceneMap[focusIdx - 1], 0.55));
+    pts.push(midOf(target, 0.25));
+    pts.push(midOf(target, 0.55));
+    pts.push(midOf(target, 0.82));
+    if (focusIdx + 1 < sceneMap.length) pts.push(midOf(sceneMap[focusIdx + 1], 0.5));
+    if (focusIdx + 2 < sceneMap.length) pts.push(midOf(sceneMap[focusIdx + 2], 0.5));
+    else if (focusIdx > 1) pts.unshift(midOf(sceneMap[focusIdx - 2], 0.5));
+    return Array.from(new Set(pts)).sort((a, b) => a - b).slice(0, 6);
+  }
+
+  // Case B: Panoramic build preview -> 6 diverse key scenes spanning the ENTIRE video (start -> middle -> end)
+  if (sceneMap.length <= 6) {
+    return sceneMap.map((s) => midOf(s, 0.52));
+  }
+
+  const chosenIndices = new Set<number>();
+  chosenIndices.add(0);
+  chosenIndices.add(sceneMap.length - 1);
+
+  // Pick distinct high-signal visual types distributed across the timeline
+  const preferredTypes = ["chart_reveal", "stat_callout", "portrait_card", "news_clipping", "quote_highlight", "split_compare", "media_callout", "timeline_bar", "ranking_list", "custom_tsx"];
+  for (const t of preferredTypes) {
+    if (chosenIndices.size >= 5) break;
+    const match = sceneMap.find((s, i) => s.type === t && !chosenIndices.has(i));
+    if (match) chosenIndices.add(match.index);
+  }
+
+  // Fill remaining slots evenly across the whole timeline
+  const totalSlots = 6;
+  for (let k = 1; chosenIndices.size < totalSlots && k < totalSlots * 2; k++) {
+    const idx = Math.min(sceneMap.length - 1, Math.round(((sceneMap.length - 1) * k) / (totalSlots - 1)));
+    chosenIndices.add(idx);
+  }
+
+  return Array.from(chosenIndices)
+    .sort((a, b) => a - b)
+    .slice(0, 6)
+    .map((idx) => midOf(sceneMap[idx], 0.52));
+}
+
 async function compileAndRespondYouTubeProject(params: {
   req: Request;
   res: Response;
   buildInput: BuildYouTubeProjectInput;
   changeSummary?: string;
   skipPreview?: boolean;
+  focusedSceneId?: string;
+  focusedSceneIndex?: number;
 }) {
-  const { req, res, buildInput, changeSummary, skipPreview } = params;
+  const { req, res, buildInput, changeSummary, skipPreview, focusedSceneId, focusedSceneIndex } = params;
   const idCheck = validateCompositionId(buildInput.id || "");
   if (!idCheck.ok) {
     res.status(400).json({ error: idCheck.error });
@@ -2249,6 +2317,11 @@ async function compileAndRespondYouTubeProject(params: {
 
       const baseUrl = getBaseUrl(req);
       const studioLinks = buildStudioUrls(baseUrl, verified.id);
+      const smartPreviewTimestamps = pickSmartYouTubePreviewTimestamps({
+        sceneMap: timeline.sceneMap,
+        focusedSceneId,
+        focusedSceneIndex,
+      });
       const liveFeedback = skipPreview
         ? {}
         : await buildLiveCompositionFeedback({
@@ -2258,6 +2331,7 @@ async function compileAndRespondYouTubeProject(params: {
             defaultProps: {},
             tsxCode,
             tsxSourcePath: tsxPath,
+            explicitTimestampsSec: smartPreviewTimestamps,
           });
 
       res.json({
@@ -2379,6 +2453,8 @@ apiRouter.post("/youtube-video/update-scene", async (req, res) => {
     buildInput: mutation.updatedInput,
     changeSummary: mutation.changeSummary,
     skipPreview: body.skipPreview === true || body.autoPreview === false,
+    focusedSceneId: body.sceneId || body.scene?.id,
+    focusedSceneIndex: typeof body.sceneIndex === "number" ? body.sceneIndex : typeof body.insertAt === "number" ? body.insertAt : undefined,
   });
 });
 
