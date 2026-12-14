@@ -278,6 +278,140 @@ function extractSceneMidpointsFromTsx(tsxPath: string | undefined, fps: number, 
 }
 
 /**
+ * Computes 6 smart preview timestamps for ANY Remotion video composition (Motion Graphics TSX, Reels, rough_cut, etc.):
+ * - If `patchedCharOffsets` is provided (from `patch_composition`), locates the edited scene in the TSX and focuses
+ *   the 3x2 live preview right around that edited scene + its neighbors!
+ * - Otherwise (from `create_composition` or global edits), returns 6 panoramic scene midpoints spanning start -> end
+ *   of the entire video so the live 3x2 preview shows the whole arc instead of only the first few seconds.
+ */
+export function pickSmartTsxPreviewTimestamps(params: {
+  tsxCode: string;
+  fps: number;
+  durationInFrames: number;
+  patchedCharOffsets?: number[];
+}): number[] {
+  const fps = Math.max(1, params.fps || 30);
+  const totalDurSec = Math.max(0.2, params.durationInFrames / fps);
+  const src = params.tsxCode || "";
+
+  interface LocatedScene {
+    startSec: number;
+    endSec: number;
+    charStart: number;
+  }
+
+  const located: LocatedScene[] = [];
+  let m: RegExpExecArray | null;
+
+  const objRangeRe = /\{\s*(?:s|startSec|start)\s*:\s*(\d+(?:\.\d+)?)\s*,\s*(?:e|endSec|end)\s*:\s*(\d+(?:\.\d+)?)\b/g;
+  while ((m = objRangeRe.exec(src)) !== null) {
+    const a = Number(m[1]);
+    const b = Number(m[2]);
+    if (Number.isFinite(a) && Number.isFinite(b) && b > a && a < totalDurSec) {
+      located.push({ startSec: a, endSec: Math.min(totalDurSec, b), charStart: m.index });
+    }
+  }
+
+  const seqRe = /<Sequence\b[^>]*\bfrom=\{\s*(\d+)\s*\}[^>]*\bdurationInFrames=\{\s*(\d+)\s*\}/g;
+  while ((m = seqRe.exec(src)) !== null) {
+    const fromF = Number(m[1]);
+    const durF = Number(m[2]);
+    if (Number.isFinite(fromF) && Number.isFinite(durF) && durF >= 10) {
+      const a = fromF / fps;
+      const b = Math.min(totalDurSec, (fromF + durF) / fps);
+      if (b > a && a < totalDurSec) {
+        located.push({ startSec: a, endSec: b, charStart: m.index });
+      }
+    }
+  }
+
+  const frameObjRe = /\{\s*[^}]*\bfrom\s*:\s*(\d+)\s*,\s*(?:dur|durationInFrames)\s*:\s*(\d+)\b/g;
+  while ((m = frameObjRe.exec(src)) !== null) {
+    const fromF = Number(m[1]);
+    const durF = Number(m[2]);
+    if (Number.isFinite(fromF) && Number.isFinite(durF) && durF >= 15) {
+      const a = fromF / fps;
+      const b = Math.min(totalDurSec, (fromF + durF) / fps);
+      if (b > a && a < totalDurSec) {
+        located.push({ startSec: a, endSec: b, charStart: m.index });
+      }
+    }
+  }
+
+  const seriesSeqRe = /<(?:TransitionSeries|Series)\.Sequence\b[^>]*\bdurationInFrames=\{\s*(\d+)\s*\}/g;
+  let cursorF = 0;
+  while ((m = seriesSeqRe.exec(src)) !== null) {
+    const durF = Number(m[1]);
+    if (Number.isFinite(durF) && durF >= 12) {
+      const a = cursorF / fps;
+      const b = Math.min(totalDurSec, (cursorF + durF) / fps);
+      if (b > a && a < totalDurSec) {
+        located.push({ startSec: a, endSec: b, charStart: m.index });
+      }
+      cursorF += durF;
+    }
+  }
+
+  // Deduplicate by startSec preserving order
+  located.sort((a, b) => a.startSec - b.startSec);
+  const scenes: LocatedScene[] = [];
+  for (const sc of located) {
+    if (scenes.length === 0 || Math.abs(sc.startSec - scenes[scenes.length - 1].startSec) >= 0.35) {
+      scenes.push(sc);
+    }
+  }
+
+  const clampSec = (t: number) => Number(Math.max(0.1, Math.min(totalDurSec - 0.1, t)).toFixed(2));
+  const midOf = (sc: LocatedScene, frac = 0.52) => clampSec(sc.startSec + Math.max(0.15, (sc.endSec - sc.startSec) * frac));
+
+  // Case A: Focused patch -> jump straight to the scene containing the patched line!
+  if (scenes.length > 0 && Array.isArray(params.patchedCharOffsets) && params.patchedCharOffsets.length > 0) {
+    const byChar = [...scenes].sort((a, b) => a.charStart - b.charStart);
+    const editPos = params.patchedCharOffsets[0];
+    let matched: LocatedScene | null = null;
+    for (let i = 0; i < byChar.length; i++) {
+      const cur = byChar[i];
+      const nextChar = i + 1 < byChar.length ? byChar[i + 1].charStart : src.length;
+      if (editPos >= cur.charStart && editPos < nextChar) {
+        matched = cur;
+        break;
+      }
+    }
+    if (matched) {
+      const focusIdx = scenes.indexOf(matched);
+      if (focusIdx >= 0) {
+        const pts: number[] = [];
+        if (focusIdx > 0) pts.push(midOf(scenes[focusIdx - 1], 0.55));
+        pts.push(midOf(matched, 0.22));
+        pts.push(midOf(matched, 0.52));
+        pts.push(midOf(matched, 0.82));
+        if (focusIdx + 1 < scenes.length) pts.push(midOf(scenes[focusIdx + 1], 0.5));
+        if (focusIdx + 2 < scenes.length) pts.push(midOf(scenes[focusIdx + 2], 0.5));
+        else if (focusIdx > 1) pts.unshift(midOf(scenes[focusIdx - 2], 0.5));
+        return Array.from(new Set(pts)).sort((a, b) => a - b).slice(0, 6);
+      }
+    }
+  }
+
+  // Case B: Panoramic 6-tile spread across the entire video!
+  if (scenes.length > 0) {
+    if (scenes.length <= 6) {
+      return Array.from(new Set(scenes.map((sc) => midOf(sc, 0.52)))).sort((a, b) => a - b);
+    }
+    const chosen: number[] = [];
+    for (let k = 0; k < 6; k++) {
+      const idx = Math.min(scenes.length - 1, Math.round(((scenes.length - 1) * k) / 5));
+      chosen.push(midOf(scenes[idx], 0.52));
+    }
+    return Array.from(new Set(chosen)).sort((a, b) => a - b);
+  }
+
+  // Fallback when no static scene bounds exist: 6 evenly spaced timestamps across 4% -> 94% of the video
+  const fracs = [0.04, 0.22, 0.4, 0.58, 0.76, 0.94];
+  return Array.from(new Set(fracs.map((f) => clampSec(totalDurSec * f)))).sort((a, b) => a - b);
+}
+
+/**
  * Picks an automatic zero-blind-spot sampling interval based on total window duration
  * so short Reels get ~1.5s granularity and 15-20 min YouTube documentaries get ~8s granularity
  * (fitting cleanly into 6-8 4x4 storyboard sheets covering 100% of the timeline in a single call!).

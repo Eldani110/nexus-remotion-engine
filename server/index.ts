@@ -54,7 +54,7 @@ import {
   buildClipEditorialAudit,
   type ClipEditorialAudit,
 } from "./editorialAudit";
-import { executeTimelineVisualAudit } from "./timelineAuditService";
+import { executeTimelineVisualAudit, pickSmartTsxPreviewTimestamps } from "./timelineAuditService";
 import { buildAssetVisualContactSheet, type VisualAssetPreviewInput } from "./assetPreviewSheet";
 import {
   getMusicDir,
@@ -1757,6 +1757,9 @@ async function handleUpsertCustomComposition(req: Request, res: Response) {
               defaultProps: newMeta.defaultProps,
               tsxCode: codeCheck.code,
               tsxSourcePath: path.join(getCustomDir(PROJECT_ROOT), fileName),
+              explicitTimestampsSec: Array.isArray(req.body?.previewTimestampsSec)
+                ? req.body.previewTimestampsSec.map(Number).filter(Number.isFinite)
+                : undefined,
             });
       res.json({
         status: "ready",
@@ -1800,8 +1803,9 @@ async function buildLiveCompositionFeedback(params: {
   tsxCode: string;
   tsxSourcePath?: string;
   explicitTimestampsSec?: number[];
+  patchedCharOffsets?: number[];
 }): Promise<Record<string, unknown>> {
-  const { verified, serveUrl, baseUrl, defaultProps, tsxCode, tsxSourcePath, explicitTimestampsSec } = params;
+  const { verified, serveUrl, baseUrl, defaultProps, tsxCode, tsxSourcePath, explicitTimestampsSec, patchedCharOffsets } = params;
   const tPrev = Date.now();
   try {
     // Case A: Static graphic design / thumbnail / flyer / infographic / carousel (<= 10 frames) -> instant JPEG preview (< 1.5s)
@@ -1845,7 +1849,17 @@ async function buildLiveCompositionFeedback(params: {
     }
 
     // Case B: Motion Graphics / Animated Video (> 5 frames) -> instant 3x2 HD storyboard + Chromium 1:1 collision map!
-    const hasExplicitTs = Array.isArray(explicitTimestampsSec) && explicitTimestampsSec.length > 0;
+    // Automatically chooses focused timestamps (on patched scene) or panoramic timestamps (across entire video)!
+    const resolvedPreviewTs =
+      Array.isArray(explicitTimestampsSec) && explicitTimestampsSec.length > 0
+        ? explicitTimestampsSec
+        : pickSmartTsxPreviewTimestamps({
+            tsxCode,
+            fps: verified.fps,
+            durationInFrames: verified.durationInFrames,
+            patchedCharOffsets,
+          });
+    const hasExplicitTs = resolvedPreviewTs.length > 0;
     const auditRes = await executeTimelineVisualAudit({
       serveUrl,
       compositionId: verified.id,
@@ -1854,7 +1868,7 @@ async function buildLiveCompositionFeedback(params: {
       baseUrl,
       tsxSourcePath,
       mode: hasExplicitTs ? "explicit" : "hybrid",
-      ...(hasExplicitTs ? { timestampsSec: explicitTimestampsSec } : {}),
+      ...(hasExplicitTs ? { timestampsSec: resolvedPreviewTs } : {}),
       cols: 3,
       rows: 2,
       page: 1,
@@ -1951,6 +1965,7 @@ async function handlePatchCustomComposition(req: Request, res: Response) {
     const currentCode = fs.readFileSync(filePath, "utf-8");
     let patchedCode = currentCode;
     let totalReplacements = 0;
+    const patchedCharOffsets: number[] = [];
 
     for (let i = 0; i < rawEdits.length; i++) {
       const ed = rawEdits[i];
@@ -1960,13 +1975,15 @@ async function handlePatchCustomComposition(req: Request, res: Response) {
         res.status(400).json({ error: `edits[${i}] requiere un campo 'find' no vacío.` });
         return;
       }
-      if (!patchedCode.includes(findStr)) {
+      const matchPos = patchedCode.indexOf(findStr);
+      if (matchPos < 0) {
         res.status(400).json({
           error: `No se encontró el fragmento edits[${i}].find dentro de "${compId}". Llama primero a GET /compositions/${compId}/source para copiar el texto exacto.`,
           missingFindPreview: findStr.slice(0, 160),
         });
         return;
       }
+      patchedCharOffsets.push(matchPos);
       if (ed.replaceAll) {
         const parts = patchedCode.split(findStr);
         totalReplacements += parts.length - 1;
@@ -2049,6 +2066,10 @@ async function handlePatchCustomComposition(req: Request, res: Response) {
               defaultProps: updatedMeta.defaultProps,
               tsxCode: codeCheck.code,
               tsxSourcePath: filePath,
+              patchedCharOffsets,
+              explicitTimestampsSec: Array.isArray(req.body?.previewTimestampsSec)
+                ? req.body.previewTimestampsSec.map(Number).filter(Number.isFinite)
+                : undefined,
             });
 
       res.json({
