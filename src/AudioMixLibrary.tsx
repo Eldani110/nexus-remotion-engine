@@ -108,6 +108,8 @@ export interface SmartBackgroundMusicProps {
   duckAttackSec?: number;
   /** How smoothly music swells back up during pauses, in seconds (default: 0.65). */
   duckReleaseSec?: number;
+  /** Optional: set true ONLY if you explicitly want dynamic volume pumping when narrator speaks (default: false — steady constant background bed). */
+  enableDucking?: boolean;
   /** Loop music across the entire composition (default: true). */
   loop?: boolean;
   /** Optional start offset in frames. */
@@ -115,8 +117,8 @@ export interface SmartBackgroundMusicProps {
 }
 
 /**
- * Drop-in background music component with broadcast-safe volume, automatic voice ducking,
- * and smooth fade-in / fade-out envelopes.
+ * Drop-in background music component with broadcast-safe steady volume
+ * and smooth fade-in / fade-out envelopes (no jarring voice ducking by default).
  */
 export const SmartBackgroundMusic: React.FC<SmartBackgroundMusicProps> = ({
   src,
@@ -128,17 +130,18 @@ export const SmartBackgroundMusic: React.FC<SmartBackgroundMusicProps> = ({
   fadeOutSec = 1.2,
   duckAttackSec = 0.18,
   duckReleaseSec = 0.65,
+  enableDucking = false,
   loop = true,
   startFrom,
 }) => {
   const { fps, durationInFrames } = useVideoConfig();
   const normalizedIntervals = useMemo(
-    () => normalizeSpeechIntervals(speechSegments),
-    [speechSegments],
+    () => (enableDucking ? normalizeSpeechIntervals(speechSegments) : []),
+    [enableDucking, speechSegments],
   );
 
-  const resolvedIdleVolume = idleVolume ?? (voiceActive ? 0.38 : 0.55);
-  const resolvedDuckedVolume = Math.max(0.02, Math.min(resolvedIdleVolume, duckedVolume));
+  const resolvedIdleVolume = idleVolume ?? (voiceActive ? 0.16 : 0.45);
+  const resolvedDuckedVolume = Math.max(0.02, Math.min(1, duckedVolume));
   const totalSec = durationInFrames / Math.max(1, fps);
 
   return (
@@ -155,11 +158,11 @@ export const SmartBackgroundMusic: React.FC<SmartBackgroundMusicProps> = ({
         const fadeOutFactor = fadeOutSec > 0 ? smoothstep(remainingSec / fadeOutSec) : 1;
         const edgeEnv = Math.min(fadeInFactor, fadeOutFactor);
 
-        // Determine target music level based on voice presence and speech segments
+        // Steady constant background bed by default (dynamic ducking only if explicitly opted-in via enableDucking: true)
         let targetVol: number;
         if (!voiceActive) {
           targetVol = resolvedIdleVolume;
-        } else if (normalizedIntervals.length > 0) {
+        } else if (enableDucking && normalizedIntervals.length > 0) {
           const duck = computeDuckAmountAtSec(
             timeSec,
             normalizedIntervals,
@@ -168,7 +171,6 @@ export const SmartBackgroundMusic: React.FC<SmartBackgroundMusicProps> = ({
           );
           targetVol = resolvedIdleVolume + (resolvedDuckedVolume - resolvedIdleVolume) * duck;
         } else {
-          // Safe constant bed underneath voice when no intervals were supplied
           targetVol = resolvedDuckedVolume;
         }
 

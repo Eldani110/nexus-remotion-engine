@@ -2206,9 +2206,8 @@ const MasterAudioTrack: React.FC<{ audio?: YouTubeAudioConfig }> = ({ audio }) =
   if (!audio) return null;
 
   const voiceVol = audio.voiceVolume ?? 1.0;
-  const musicVol = audio.musicVolume ?? 0.22;
-  const duckedVol = audio.duckedMusicVolume ?? 0.08;
-  const hasVoice = Boolean(audio.voiceUrl) || (audio.voiceSegments && audio.voiceSegments.length > 0);
+  // Steady constant background music bed (no jarring volume ducking/pumping when narrator speaks)
+  const steadyMusicVol = audio.musicVolume ?? 0.15;
 
   // Precompute voice segment start/end frames using cumulative floating-point seconds
   // (EXACT same boundary math as normalizeAndComputeTimeline -> 0-frame cumulative drift across 20+ chapters!)
@@ -2244,7 +2243,7 @@ const MasterAudioTrack: React.FC<{ audio?: YouTubeAudioConfig }> = ({ audio }) =
         </Sequence>
       ))}
 
-      {/* Background music with smooth fade-in, voice ducking, and fade-out */}
+      {/* Background music at a steady constant volume with smooth fade-in and fade-out */}
       {audio.musicUrl ? (
         <Audio
           src={audio.musicUrl}
@@ -2257,12 +2256,7 @@ const MasterAudioTrack: React.FC<{ audio?: YouTubeAudioConfig }> = ({ audio }) =
               [1, 0],
               CLAMP,
             );
-            let speaking = Boolean(audio.voiceUrl);
-            if (!speaking && resolvedVoiceSegments.length > 0) {
-              speaking = resolvedVoiceSegments.some((s) => f >= s.from && f <= s.from + s.dur);
-            }
-            const baseVol = hasVoice && speaking ? duckedVol : musicVol;
-            return baseVol * fadeIn * fadeOut;
+            return steadyMusicVol * fadeIn * fadeOut;
           }}
         />
       ) : null}

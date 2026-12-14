@@ -324,8 +324,8 @@ export async function normalizeAudioFileInPlace(
 }
 
 /**
- * Creates a studio-mastered mixed audio track combining voice (-14 LUFS) + background music
- * with real FFmpeg sidechain compression (auto-ducking whenever the narrator speaks) + fade-in/out.
+ * Creates a studio-mastered mixed audio track combining voice (-14 LUFS) + steady background music
+ * at a constant clean bed volume (no jarring sidechain ducking/pumping) + smooth fade-in/out.
  */
 export async function renderStudioAudioMix(params: {
   voicePath: string;
@@ -341,8 +341,7 @@ export async function renderStudioAudioMix(params: {
   durationSec: number;
   finalLufs: number | null;
 }> {
-  const musicBaseVolume = Math.max(0.03, Math.min(0.8, params.musicBaseVolume ?? 0.34));
-  const duckRatio = Math.max(2, Math.min(20, params.duckRatio ?? 9));
+  const musicBaseVolume = Math.max(0.03, Math.min(0.8, params.musicBaseVolume ?? 0.18));
   const fadeInSec = Math.max(0, Math.min(5, params.fadeInSec ?? 0.7));
   const fadeOutSec = Math.max(0, Math.min(8, params.fadeOutSec ?? 1.4));
 
@@ -364,15 +363,14 @@ export async function renderStudioAudioMix(params: {
   const fadeOutStart = Math.max(0, targetDuration - fadeOutSec);
 
   // Filter graph:
-  // [0:a] Voice: clean highpass + clarity + normalize to -14 LUFS, split into [v_mix] and [v_sc] (sidechain trigger)
-  // [1:a] Music: loop infinitely, trim to targetDuration, carve vocal pocket at 1.8kHz, normalize to -20 LUFS,
-  //       apply musicBaseVolume, apply smooth fade-in & fade-out, then sidechaincompress triggered by [v_sc]!
-  // Finally amix [v_mix] + [m_ducked] with normalize=0 (preserves exact -14 LUFS voice without halving volume!) + limiter.
+  // [0:a] Voice: clean highpass + clarity + normalize to -14 LUFS
+  // [1:a] Music: loop infinitely, trim to targetDuration, gentle vocal pocket EQ at 1.8kHz, normalize to -20 LUFS,
+  //       apply steady constant musicBaseVolume + smooth fade-in & fade-out (NO sidechain pumping!)
+  // Finally amix [v_mix] + [m_bed] with normalize=0 (preserves exact -14 LUFS voice) + limiter.
   const filterComplex = [
-    `[0:a]aresample=48000,highpass=f=80,equalizer=f=3000:width_type=o:width=1.5:g=1.8,loudnorm=I=-14:TP=-1.5:LRA=7,asplit=2[v_mix][v_sc]`,
-    `[1:a]aresample=48000,aloop=loop=-1:size=2e+09,atrim=0:${targetDuration.toFixed(3)},equalizer=f=1800:width_type=o:width=1.8:g=-3.5,loudnorm=I=-20:TP=-2.0:LRA=9,volume=${musicBaseVolume.toFixed(3)},afade=t=in:st=0:d=${fadeInSec.toFixed(2)},afade=t=out:st=${fadeOutStart.toFixed(2)}:d=${fadeOutSec.toFixed(2)}[m_bed]`,
-    `[m_bed][v_sc]sidechaincompress=threshold=0.015:ratio=${duckRatio}:attack=25:release=380:makeup=1[m_ducked]`,
-    `[v_mix][m_ducked]amix=inputs=2:duration=longest:dropout_transition=0:normalize=0,alimiter=limit=0.95[outa]`,
+    `[0:a]aresample=48000,highpass=f=80,equalizer=f=3000:width_type=o:width=1.5:g=1.8,loudnorm=I=-14:TP=-1.5:LRA=7[v_mix]`,
+    `[1:a]aresample=48000,aloop=loop=-1:size=2e+09,atrim=0:${targetDuration.toFixed(3)},equalizer=f=1800:width_type=o:width=1.8:g=-3.0,loudnorm=I=-20:TP=-2.0:LRA=9,volume=${musicBaseVolume.toFixed(3)},afade=t=in:st=0:d=${fadeInSec.toFixed(2)},afade=t=out:st=${fadeOutStart.toFixed(2)}:d=${fadeOutSec.toFixed(2)}[m_bed]`,
+    `[v_mix][m_bed]amix=inputs=2:duration=longest:dropout_transition=0:normalize=0,alimiter=limit=0.95[outa]`,
   ].join(";");
 
   await execFileAsync(

@@ -759,7 +759,7 @@ function buildCapabilitiesPayload() {
         auditTimeline: "POST /audit-timeline (o POST /compositions/:id/audit-timeline — auditoría visual + geométrica DOM completa sin puntos ciegos: renderiza hojas de contactos con guía CIAN de Safe Zone y recuadros ROJOS Rayos X sobre colisiones/desbordes + detecta pantallas negras, vacías, congeladas, colisiones reales entre bloques, texto recortado e invasión de Safe Zones)",
         inspectScenes: "POST /inspect-scenes (o POST /audit-layout — QA rápido de Dirección de Arte por escenas en ~3s: mide geometría DOM real en Chromium 1:1 para detectar colisiones, desbordes, texto cortado, invasión de Safe Zones y desbalance vertical + devuelve Hoja de Contactos HD 3x3 con guías CIAN y recuadros ROJOS directamente a tu visión multimodal)",
         draftRender: "POST /renders/draft (o POST /renders con draft: true — borrador rápido 360p ~6-8x más veloz)",
-        mixAudio: "POST /audio/mix (mezcla estudio FFmpeg con sidechain ducking real: voz a -14 LUFS + música a -20 LUFS que baja automáticamente al hablar + fade-in/out)",
+        mixAudio: "POST /audio/mix (mezcla estudio FFmpeg: voz a -14 LUFS + música de fondo a volumen estable constante sin bajadas/subidas al hablar + fade-in/out)",
         editAudio: "POST /audio/edit (edita y limpia pistas de audio MP3/WAV con Smart-Snap PCM 20ms: comprime silencios largos 'removeLongSilences: true', elimina tomas duplicadas/errores 'removeRanges' o ensambla 'segments' en un solo MP3 CBR 48kHz -14 LUFS sin usar <Audio startFrom> en TSX)",
         normalizeAudio: "POST /audio/normalize (normaliza LUFS y extrae speechSegments de un audio existente)",
         listAiBackgrounds: "GET /ai-backgrounds (lista los fondos pre-hechos en la bóveda local media/ai-backgrounds/ y las 13 categorías temáticas disponibles, incluida editorial_office)",
@@ -811,7 +811,7 @@ function buildCapabilitiesPayload() {
         "../GraphicDesignKit (ThumbnailCanvas, ImpactText, CutoutSubject, AccentBadge, AnnotationArrow, AnnotationCircle, InfographicCanvas, KpiStatCard, TimelineSteps, CompareSplit, GraphicBarChart, GraphicDonutChart, CarouselSlide, DESIGN_PRESETS — también re-exporta todos los ThumbnailArchetypes)",
         "../ChartsLibrary (AnimatedBarChart, AnimatedLineChart, AnimatedDonutChart, ProgressRing, AnimatedCounter, ComparisonBadge, TimelineSteps)",
         "../FontsLibrary (loadVideoFont: " + AVAILABLE_GOOGLE_FONTS.join(", ") + ")",
-        "../AudioMixLibrary (AudioMix, SmartBackgroundMusic, VoiceTrack — mezcla con auto-ducking sincronizado con voz + fade-in/out automático)",
+        "../AudioMixLibrary (AudioMix, SmartBackgroundMusic, VoiceTrack — mezcla de voz + música de fondo a volumen estable constante con fade-in/out suave)",
         "../IconLibrary (AnimatedIconBadge — soporta los 54+ iconos propios + los 1,500+ de lucide-react por nombre)",
         "Tailwind CSS v4 (className) y estilos inline CSS (NO dibujar ilustraciones con <svg> primitivo a mano)",
       ],
@@ -5316,7 +5316,7 @@ apiRouter.post("/audio/mix", async (req, res) => {
       sizeBytes: st.size,
       durationSec: mixed.durationSec,
       finalLufs: mixed.finalLufs,
-      note: "Mezcla maestra lista con sidechain ducking real (voz -14 LUFS + música atenuada automáticamente al hablar). Úsala directamente como única pista <Audio src={audioUrl} volume={1} />.",
+      note: "Mezcla maestra lista (voz -14 LUFS + música de fondo a volumen estable constante sin ducking + fade-in/out suave). Úsala directamente como única pista <Audio src={audioUrl} volume={1} />.",
     });
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
