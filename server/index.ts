@@ -6075,7 +6075,14 @@ apiRouter.post("/vectors/batch", async (req, res) => {
                 limit: 3,
                 withPreviewSheet: false,
               });
-              const firstIcon = Array.isArray(sr?.icons) ? sr.icons[0] : Array.isArray(sr?.results) ? sr.results[0] : null;
+              const firstIcon =
+                Array.isArray(sr?.items) && sr.items.length > 0
+                  ? sr.items[0]
+                  : Array.isArray(sr?.icons) && sr.icons.length > 0
+                    ? sr.icons[0]
+                    : Array.isArray(sr?.results) && sr.results.length > 0
+                      ? sr.results[0]
+                      : null;
               iconId = String(firstIcon?.id || firstIcon?.iconId || "").trim();
               if (!iconId) {
                 results[idx] = { index: idx, label, query: q, ok: false, error: `Sin resultados Iconify para "${q}"` };
