@@ -669,6 +669,35 @@ export function normalizeAndComputeTimeline(
     cursorFrames = netEndFrame;
   }
 
+  // Instant local 404 check (<1ms): flag any local `/media/...` URL in scenes that no longer exists on disk!
+  if (mediaDir) {
+    const missingItems: string[] = [];
+    const checkLocalUrl = (sceneId: string, field: string, rawUrl?: string) => {
+      if (!rawUrl || typeof rawUrl !== "string") return;
+      const clean = rawUrl.split("?")[0];
+      const idx = clean.indexOf("/media/");
+      if (idx < 0) return;
+      const rel = decodeURIComponent(clean.slice(idx + "/media/".length));
+      if (!rel || rel.includes("..")) return;
+      const fullPath = path.join(mediaDir, rel);
+      if (!fs.existsSync(fullPath)) {
+        missingItems.push(`${sceneId}.${field} (${path.basename(rel)})`);
+      }
+    };
+    for (const s of normalizedScenes) {
+      if (Array.isArray(s.brollUrls)) {
+        for (const u of s.brollUrls) checkLocalUrl(s.id, "brollUrls", u);
+      }
+      checkLocalUrl(s.id, "portraitUrl", s.portraitUrl);
+      checkLocalUrl(s.id, "mediaUrl", s.mediaUrl);
+    }
+    if (missingItems.length > 0) {
+      syncWarnings.push(
+        `MISSING_LOCAL_MEDIA_404: ${missingItems.length} archivo(s) local(es) no existen en disco y producirían error al renderizar: ${missingItems.slice(0, 6).join(", ")}${missingItems.length > 6 ? "…" : ""}. Reemplázalos con update_youtube_scene.`,
+      );
+    }
+  }
+
   const totalDurationInFrames = Math.max(30, cursorFrames);
   const totalDurationSec = Number((totalDurationInFrames / fps).toFixed(2));
   const audioRefSec = Number((inferredTargetSec || 0).toFixed(2));

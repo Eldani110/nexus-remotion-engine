@@ -186,20 +186,56 @@ async function searchPexelsPhotos(params: {
 }
 
 /**
+ * Extracts the real human description from a Pexels video URL slug, e.g.
+ * "https://www.pexels.com/video/close-up-video-of-a-person-typing-on-a-smartphone-3209828/"
+ * -> "Close up video of a person typing on a smartphone"
+ * Prevents echoing back the agent's own query as a fake title!
+ */
+function extractPexelsVideoTitle(sourceUrl: string | undefined, fallbackQuery: string, videoId: string | number): {
+  title: string;
+  slugTags: string[];
+} {
+  if (sourceUrl) {
+    try {
+      const m = String(sourceUrl).match(/\/video\/([^/?#]+?)(?:-\d+)?\/?$/i);
+      if (m && m[1]) {
+        const words = m[1]
+          .split("-")
+          .map((w) => w.trim())
+          .filter((w) => w.length > 0 && !/^\d+$/.test(w));
+        if (words.length >= 2) {
+          const phrase = words.join(" ");
+          const nice = phrase.charAt(0).toUpperCase() + phrase.slice(1);
+          const stop = new Set(["a", "an", "the", "of", "in", "on", "at", "to", "for", "with", "and", "video", "footage"]);
+          const slugTags = words.map((w) => w.toLowerCase()).filter((w) => w.length > 2 && !stop.has(w)).slice(0, 8);
+          return { title: nice, slugTags };
+        }
+      }
+    } catch {}
+  }
+  return { title: `${fallbackQuery} (Pexels #${videoId})`, slugTags: [fallbackQuery] };
+}
+
+/**
  * Search Pexels Videos API (https://api.pexels.com/videos/search)
- * Picks optimal HD 1080p/720p MP4 stream (avoids huge 4K raw files that slow down rendering).
+ * Picks optimal HD 1080p/720p MP4 stream, extracts REAL video descriptions from Pexels slugs,
+ * uses mid-clip preview frames from `video_pictures[]`, and supports `minDurationSec` filtering.
  */
 async function searchPexelsVideos(params: {
   query: string;
   orientation?: StockOrientation;
   limit: number;
+  minDurationSec?: number;
 }): Promise<StockMediaItem[]> {
   const apiKey = process.env.PEXELS_API_KEY?.trim();
   if (!apiKey) return [];
 
+  const wantMinDur = typeof params.minDurationSec === "number" && params.minDurationSec > 0 ? params.minDurationSec : 0;
+  const fetchCount = Math.max(1, Math.min(25, wantMinDur > 0 ? params.limit * 2 + 4 : params.limit));
+
   const u = new URL("https://api.pexels.com/videos/search");
   u.searchParams.set("query", params.query);
-  u.searchParams.set("per_page", String(Math.max(1, Math.min(20, params.limit))));
+  u.searchParams.set("per_page", String(fetchCount));
   if (params.orientation && params.orientation !== "any") {
     u.searchParams.set("orientation", params.orientation);
   }
@@ -212,7 +248,7 @@ async function searchPexelsVideos(params: {
     if (!resp.ok) return [];
     const data: any = await resp.json();
     const videos = Array.isArray(data?.videos) ? data.videos : [];
-    return videos
+    const mapped = videos
       .map((v: any): StockMediaItem | null => {
         const files: any[] = Array.isArray(v?.video_files) ? v.video_files : [];
         const mp4s = files.filter((f) => String(f?.file_type || "").includes("mp4") && f?.link);
@@ -231,13 +267,21 @@ async function searchPexelsVideos(params: {
         const w = Number(best.width || v.width) || undefined;
         const h = Number(best.height || v.height) || undefined;
 
+        const { title: realTitle, slugTags } = extractPexelsVideoTitle(v.url, params.query, v.id);
+        // Use mid-clip frame from video_pictures[] (~45% into the clip) instead of frame 0 (often black/blurry!)
+        const pics: any[] = Array.isArray(v?.video_pictures) ? v.video_pictures : [];
+        const midPic =
+          pics.length >= 3
+            ? pics[Math.floor(pics.length * 0.45)]?.picture
+            : pics[0]?.picture;
+
         return {
           id: `pexels_vid_${v.id}`,
           mediaType: "video",
           source: "pexels",
-          title: `${params.query} (Pexels B-Roll #${v.id})`,
+          title: realTitle,
           query: params.query,
-          tags: [params.query, "pexels", "video", "b-roll"],
+          tags: Array.from(new Set([...slugTags, "pexels", "video", "b-roll"])),
           width: w,
           height: h,
           orientation: inferOrientation(w, h),
@@ -245,12 +289,22 @@ async function searchPexelsVideos(params: {
           author: String(v?.user?.name || "Pexels").trim(),
           license: "Pexels License (Gratis para uso comercial, sin atribución obligatoria)",
           sourceUrl: v.url ? String(v.url) : undefined,
-          previewUrl: v.image ? String(v.image) : undefined,
+          previewUrl: midPic ? String(midPic) : v.image ? String(v.image) : undefined,
           remoteUrl: String(best.link),
           cachedLocally: false,
         };
       })
       .filter((x: StockMediaItem | null): x is StockMediaItem => Boolean(x));
+
+    if (wantMinDur > 0) {
+      const longEnough = mapped.filter((x) => (x.durationSec ?? 0) >= wantMinDur);
+      if (longEnough.length >= Math.min(2, params.limit)) {
+        return longEnough.slice(0, params.limit);
+      }
+      // Prioritize longer clips first if not enough met strict threshold
+      return [...mapped].sort((a, b) => (b.durationSec ?? 0) - (a.durationSec ?? 0)).slice(0, params.limit);
+    }
+    return mapped.slice(0, params.limit);
   } catch (err) {
     console.warn("[stockService] Pexels videos error:", err instanceof Error ? err.message : err);
     return [];
@@ -328,15 +382,17 @@ async function searchPixabayVideos(params: {
   query: string;
   orientation?: StockOrientation;
   limit: number;
+  minDurationSec?: number;
 }): Promise<StockMediaItem[]> {
   const apiKey = process.env.PIXABAY_API_KEY?.trim();
   if (!apiKey) return [];
 
+  const wantMinDur = typeof params.minDurationSec === "number" && params.minDurationSec > 0 ? params.minDurationSec : 0;
   const u = new URL("https://pixabay.com/api/videos/");
   u.searchParams.set("key", apiKey);
   u.searchParams.set("q", params.query);
   u.searchParams.set("safesearch", "true");
-  u.searchParams.set("per_page", String(Math.max(3, Math.min(20, params.limit))));
+  u.searchParams.set("per_page", String(Math.max(3, Math.min(25, wantMinDur > 0 ? params.limit * 2 + 4 : params.limit))));
 
   try {
     const resp = await fetch(u.toString(), {
@@ -380,12 +436,20 @@ async function searchPixabayVideos(params: {
       })
       .filter((x: StockMediaItem | null): x is StockMediaItem => Boolean(x));
 
-    // Soft-prefer requested orientation if Pixabay returned mixed aspect ratios
+    // Soft-prefer requested orientation & minDurationSec if Pixabay returned mixed clips
+    let pool = parsed;
     if (params.orientation && params.orientation !== "any") {
-      const exact = parsed.filter((x) => x.orientation === params.orientation);
-      if (exact.length > 0) return exact.slice(0, params.limit);
+      const exact = pool.filter((x) => x.orientation === params.orientation);
+      if (exact.length > 0) pool = exact;
     }
-    return parsed.slice(0, params.limit);
+    if (wantMinDur > 0) {
+      const longEnough = pool.filter((x) => (x.durationSec ?? 0) >= wantMinDur);
+      if (longEnough.length >= Math.min(2, params.limit)) {
+        return longEnough.slice(0, params.limit);
+      }
+      return [...pool].sort((a, b) => (b.durationSec ?? 0) - (a.durationSec ?? 0)).slice(0, params.limit);
+    }
+    return pool.slice(0, params.limit);
   } catch (err) {
     console.warn("[stockService] Pixabay videos error:", err instanceof Error ? err.message : err);
     return [];
@@ -458,6 +522,7 @@ export async function searchStockMedia(params: {
   orientation?: StockOrientation;
   source?: StockSourceFilter;
   limit?: number;
+  minDurationSec?: number;
 }): Promise<{
   query: string;
   mediaType: StockMediaFilter;
@@ -483,6 +548,10 @@ export async function searchStockMedia(params: {
       ? params.source
       : "all";
   const limit = Math.max(1, Math.min(20, Number(params.limit) || 8));
+  const minDurationSec =
+    typeof params.minDurationSec === "number" && Number.isFinite(params.minDurationSec) && params.minDurationSec > 0
+      ? params.minDurationSec
+      : undefined;
 
   const providersActive = getStockProvidersStatus();
   if (!query) {
@@ -503,8 +572,8 @@ export async function searchStockMedia(params: {
     wantImages && allowOpenverse && (!providersActive.pexels || !providersActive.pixabay || source === "openverse")
       ? searchOpenverseImages({ query, orientation, limit: perSourceLimit })
       : Promise.resolve([]),
-    wantVideos && allowPexels ? searchPexelsVideos({ query, orientation, limit: perSourceLimit }) : Promise.resolve([]),
-    wantVideos && allowPixabay ? searchPixabayVideos({ query, orientation, limit: perSourceLimit }) : Promise.resolve([]),
+    wantVideos && allowPexels ? searchPexelsVideos({ query, orientation, limit: perSourceLimit, minDurationSec }) : Promise.resolve([]),
+    wantVideos && allowPixabay ? searchPixabayVideos({ query, orientation, limit: perSourceLimit, minDurationSec }) : Promise.resolve([]),
   ]);
 
   // Interleave Pexels & Pixabay cleanly for diversity
@@ -598,7 +667,8 @@ export async function cacheStockItemLocally(params: {
   else if (ct.includes("webm")) ext = ".webm";
   else if (ct.includes("jpeg") || ct.includes("jpg")) ext = ".jpg";
 
-  const safeFile = `${item.mediaType}_${item.source}_${slugify(item.query || item.title)}_${item.id.replace(/[^a-zA-Z0-9_-]/g, "").slice(-10)}${ext}`;
+  // Name saved file after its REAL visual title (so filenames remain truthful even after visual sheets are pruned!)
+  const safeFile = `${item.mediaType}_${item.source}_${slugify(item.title || item.query)}_${item.id.replace(/[^a-zA-Z0-9_-]/g, "").slice(-10)}${ext}`;
   const destPath = path.join(stockDir, safeFile);
 
   await pipeline(Readable.fromWeb(resp.body as any), fs.createWriteStream(destPath));

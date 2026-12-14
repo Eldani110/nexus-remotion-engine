@@ -4560,6 +4560,7 @@ apiRouter.get("/stock/search", async (req, res) => {
         ? rawSource
         : "all";
     const limit = Number(req.query.limit) || 8;
+    const minDurationSec = req.query.minDurationSec !== undefined ? Number(req.query.minDurationSec) : undefined;
 
     const result = await searchStockMedia({
       query: q,
@@ -4567,6 +4568,7 @@ apiRouter.get("/stock/search", async (req, res) => {
       orientation,
       source,
       limit,
+      minDurationSec,
     });
     const returnVisualSheet = String(req.query.returnVisualSheet || "true").toLowerCase() !== "false";
     const returnBase64 = String(req.query.returnBase64 || "true").toLowerCase() !== "false";
@@ -4631,6 +4633,10 @@ apiRouter.post("/stock/search-batch", async (req, res) => {
         ? body.source
         : "all";
     const defaultLimit = Math.max(1, Math.min(Number(body.limit) || 5, 8));
+    const defaultMinDurationSec =
+      body.minDurationSec !== undefined && Number(body.minDurationSec) > 0
+        ? Number(body.minDurationSec)
+        : undefined;
 
     const results: Array<{
       index: number;
@@ -4676,6 +4682,10 @@ apiRouter.post("/stock/search-batch", async (req, res) => {
               ? item.source
               : defaultSource;
           const lim = Math.max(1, Math.min(Number(item?.limit) || defaultLimit, 8));
+          const minDur =
+            item?.minDurationSec !== undefined && Number(item.minDurationSec) > 0
+              ? Number(item.minDurationSec)
+              : defaultMinDurationSec;
           try {
             const sr = await searchStockMedia({
               query: q,
@@ -4683,6 +4693,7 @@ apiRouter.post("/stock/search-batch", async (req, res) => {
               orientation: orient,
               source: src,
               limit: lim,
+              minDurationSec: minDur,
             });
             const candidates = (sr.results || []).slice(0, lim).map((c: any, cIdx: number) => ({
               index: cIdx + 1,
@@ -4716,17 +4727,20 @@ apiRouter.post("/stock/search-batch", async (req, res) => {
       );
     }
 
-    // Build 1 compact combined visual sheet (top 2 candidates per query, up to 24 tiles) if requested
+    // Build clear visual sheet showing 3-4 candidates per query (for focused batches of <=6 scenes) or 2 per query
+    // with REAL video description + duration printed on each tile so the agent never picks blindly!
     let stills: unknown[] = [];
     if (body.returnVisualSheet !== false) {
+      const perQueryPreview = results.length <= 4 ? 4 : results.length <= 6 ? 3 : 2;
       const previewInputs: VisualAssetPreviewInput[] = [];
       for (const r of results) {
         if (!r || !Array.isArray(r.candidates)) continue;
-        for (const c of r.candidates.slice(0, 2)) {
+        for (const c of r.candidates.slice(0, perQueryPreview)) {
           if (!c?.previewUrl && !c?.remoteUrl) continue;
+          const descPreview = String(c.title || r.label).slice(0, 26);
           previewInputs.push({
             index: previewInputs.length + 1,
-            label: `${r.label.slice(0, 18)} #${c.index}`,
+            label: `${r.label.slice(0, 12)} #${c.index} ${descPreview}`,
             mediaType: c.mediaType === "video" ? "video" : "image",
             previewUrl: c.previewUrl || c.remoteUrl,
             durationSec: c.durationSec,
@@ -4754,7 +4768,7 @@ apiRouter.post("/stock/search-batch", async (req, res) => {
       results,
       ...(stills.length > 0 ? { stills } : {}),
       nextStepHint:
-        "Descarga TODOS los clips ganadores en UNA SOLA llamada a 'select_stock' pasando { requests: [{ label, remoteUrl, title, mediaType }] }.",
+        "Inspecciona visualmente la Hoja de Contactos y lee el 'title' REAL de cada video antes de elegir. Si ningún candidato representa fielmente lo que dice el audio, REFORMULA la búsqueda con una acción visual más concreta (o usa search_web_images para hechos/marcas reales). Descarga los ganadores pasando { requests: [{ label, remoteUrl, title, mediaType }] } en 'select_stock'.",
     });
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
