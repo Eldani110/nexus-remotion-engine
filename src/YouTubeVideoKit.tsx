@@ -310,6 +310,18 @@ export interface YouTubeSceneSpec {
   personRole?: string;
   quote?: string;
   portraitSide?: "left" | "right";
+  /**
+   * Controls how portraitUrl fills the portrait_card frame:
+   * - "auto" (default): uses crisp full-bleed "cover" for normal photos (JPG & opaque PNG),
+   *   and switches to "contain" + blurred backdrop ONLY for genuine transparent PNG cutouts.
+   * - "cover": always fills the frame cleanly (zero top/bottom blur bars).
+   * - "contain": always preserves full-body/cutout framing anchored to bottom with soft blurred backdrop.
+   */
+  portraitFit?: "cover" | "contain" | "auto";
+  /** Optional CSS object-position when portrait_card renders in "cover" mode (default: "50% 18%") */
+  portraitPosition?: string;
+  /** Auto-populated by the server after inspecting local PNG alpha channel (true only for real transparent cutouts) */
+  portraitHasAlpha?: boolean;
   bullets?: string[];
   /** stat_callout */
   statValue?: string;
@@ -1042,7 +1054,10 @@ const BrollEditorialScene: React.FC<{
 };
 
 /**
- * Portrait Card with GUARANTEED full-shoulders framing (objectFit: "contain" anchored to bottom + blurred atmospheric backdrop).
+ * Portrait Card with smart framing:
+ * - Normal photos (JPG & opaque PNG) or portraitFit: "cover" -> full-bleed objectFit: "cover" (zero blurred bars).
+ * - Genuine transparent PNG cutouts (portraitHasAlpha or /media/cutouts/) or portraitFit: "contain"
+ *   -> full-shoulders objectFit: "contain" anchored to bottom + blurred atmospheric backdrop.
  */
 const PortraitCardScene: React.FC<{
   scene: YouTubeSceneSpec;
@@ -1056,13 +1071,22 @@ const PortraitCardScene: React.FC<{
   const side = scene.portraitSide || "left";
   const s1 = useEnterSpring(2);
   const s2 = useEnterSpring(5);
-  const isTransparentCutout = Boolean(scene.portraitUrl && /\.png(\?.*)?$/i.test(scene.portraitUrl));
+  const looksLikeCutoutUrl = Boolean(
+    scene.portraitUrl &&
+      /\.png(\?.*)?$/i.test(scene.portraitUrl) &&
+      (/\/media\/cutouts\//i.test(scene.portraitUrl) ||
+        /(?:^|[/_-])(cutout|nobg|rembg|transparent|isolated|matte|alpha)[._-]/i.test(scene.portraitUrl)),
+  );
+  const useContainBackdrop =
+    scene.portraitFit === "contain" ||
+    (scene.portraitFit !== "cover" &&
+      (scene.portraitHasAlpha === true || (scene.portraitHasAlpha !== false && looksLikeCutoutUrl)));
 
   const portraitBlock = (
     <div
       style={{
         flex: isVertical ? "0 0 46%" : "0 0 44%",
-        height: isVertical ? 600 : isTransparentCutout ? "100%" : 640,
+        height: isVertical ? 600 : useContainBackdrop ? "100%" : 640,
         alignSelf: "center",
         borderRadius: 26,
         overflow: "hidden",
@@ -1087,7 +1111,7 @@ const PortraitCardScene: React.FC<{
         }}
       >
         {scene.portraitUrl ? (
-          isTransparentCutout ? (
+          useContainBackdrop ? (
             <>
               <Img
                 data-layout-ignore="true"
@@ -1119,7 +1143,7 @@ const PortraitCardScene: React.FC<{
                 width: "100%",
                 height: "100%",
                 objectFit: "cover",
-                objectPosition: "50% 18%",
+                objectPosition: scene.portraitPosition || "50% 18%",
               }}
             />
           )

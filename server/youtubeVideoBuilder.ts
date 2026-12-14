@@ -41,6 +41,59 @@ export function probeLocalAudioDurationSec(mediaDir: string | undefined, urlOrPa
   }
 }
 
+/**
+ * Inspects a local image file under MEDIA_DIR to determine whether it is a genuine transparent PNG cutout
+ * (>= 5% transparent pixels) vs an opaque photo saved with a .png extension (e.g. colorType=2 RGB or opaque RGBA).
+ * Returns null if the URL is remote or unreadable.
+ */
+export function probeLocalPngTransparency(mediaDir: string | undefined, urlOrPath: string | undefined): boolean | null {
+  if (!mediaDir || !urlOrPath) return null;
+  try {
+    const clean = String(urlOrPath).split("?")[0];
+    if (!/\.png$/i.test(clean)) return false;
+    if (/\/media\/cutouts\//i.test(clean)) return true;
+    let localPath: string | null = null;
+    const mediaIdx = clean.indexOf("/media/");
+    if (mediaIdx >= 0) {
+      const rel = decodeURIComponent(clean.slice(mediaIdx + "/media/".length));
+      if (!rel || rel.includes("..")) return null;
+      const cand = path.join(mediaDir, rel);
+      if (fs.existsSync(cand)) localPath = cand;
+    } else if (fs.existsSync(clean)) {
+      localPath = clean;
+    }
+    if (!localPath) return null;
+
+    // Fast path: inspect PNG IHDR header (bytes 0..25) in <0.1ms
+    const fd = fs.openSync(localPath, "r");
+    const hdr = Buffer.alloc(26);
+    const bytesRead = fs.readSync(fd, hdr, 0, 26, 0);
+    fs.closeSync(fd);
+    if (bytesRead < 26) return false;
+    // PNG signature: 89 50 4E 47 0D 0A 1A 0A
+    if (hdr[0] !== 0x89 || hdr[1] !== 0x50 || hdr[2] !== 0x4e || hdr[3] !== 0x47) return false;
+    const colorType = hdr[25];
+    // colorType 0 (grayscale) and 2 (RGB) have NO alpha channel -> guaranteed opaque photo
+    if (colorType === 0 || colorType === 2) return false;
+
+    // colorType 3 (indexed palette), 4 (gray+alpha), or 6 (RGBA): sample 32x32 RGBA via ffmpeg to see if pixels are actually transparent
+    const raw = execFileSync(
+      "ffmpeg",
+      ["-v", "error", "-i", localPath, "-vf", "scale=32:32,format=rgba", "-f", "rawvideo", "-"],
+      { timeout: 3000, maxBuffer: 256 * 1024 },
+    );
+    const totalPixels = Math.floor(raw.length / 4);
+    if (totalPixels < 16) return false;
+    let transparentPixels = 0;
+    for (let i = 3; i < totalPixels * 4; i += 4) {
+      if (raw[i] < 240) transparentPixels++;
+    }
+    return transparentPixels / totalPixels >= 0.05;
+  } catch {
+    return null;
+  }
+}
+
 export type YouTubeAspectRatio = "16:9" | "9:16" | "1:1";
 
 export interface YouTubeProjectRecord {
@@ -720,7 +773,12 @@ export function normalizeAndComputeTimeline(
           s.brollClipDurationsSec = clipDurMap;
         }
       }
-      checkLocalUrl(s.id, "portraitUrl", s.portraitUrl);
+      if (checkLocalUrl(s.id, "portraitUrl", s.portraitUrl) && s.portraitUrl) {
+        const hasAlpha = probeLocalPngTransparency(mediaDir, s.portraitUrl);
+        if (hasAlpha !== null) {
+          s.portraitHasAlpha = hasAlpha;
+        }
+      }
       checkLocalUrl(s.id, "mediaUrl", s.mediaUrl);
     }
 
