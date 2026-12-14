@@ -1254,10 +1254,20 @@ export function applyYouTubeSceneMutation(
   }
 
   // 3) Single-scene top-level operation (backwards-compatible)
+  // If the caller already passed batch operations[] / insertScenes[] AND omitted top-level sceneId/sceneIndex,
+  // ignore redundant top-level action ("update") or stray project-level patch so it never aborts project-level updates!
+  const hasBatchMutations = batchOps.length > 0 || (Array.isArray(req.insertScenes) && req.insertScenes.length > 0);
+  const hasExplicitTopSceneTarget =
+    Boolean(req.sceneId) ||
+    typeof req.sceneIndex === "number" ||
+    Boolean(req.scene) ||
+    Array.isArray(req.sceneOrder);
   const topAction =
     req.action === "batch" || req.action === "patch_project"
       ? undefined
-      : req.action || (req.patch ? "update" : req.scene ? "insert" : undefined);
+      : hasBatchMutations && !hasExplicitTopSceneTarget
+        ? undefined
+        : req.action || (req.patch && hasExplicitTopSceneTarget ? "update" : req.scene ? "insert" : undefined);
   if (topAction) {
     applyOneOp({
       action: topAction,
@@ -1277,8 +1287,117 @@ export function applyYouTubeSceneMutation(
     });
   }
 
-  const mergedTheme = req.theme ? { ...(existing.spec.theme || {}), ...req.theme } : existing.spec.theme;
-  if (req.theme) changes.push("tema visual actualizado");
+  // Normalize project-level chrome/UI flags from root OR common nested aliases (specPatch, theme, patchTheme, chrome, ui, overlay)
+  const rawReq = req as unknown as Record<string, unknown>;
+  const asObj = (v: unknown): Record<string, unknown> =>
+    v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+  const specPatchObj = asObj(rawReq.specPatch);
+  const patchThemeObj = asObj(rawReq.patchTheme);
+  const rawThemeObj = asObj(rawReq.theme);
+  const chromeObj = asObj(rawReq.chrome);
+  const uiObj = asObj(rawReq.ui);
+  const overlayObj = asObj(rawReq.overlay);
+  const topPatchObj = !hasExplicitTopSceneTarget ? asObj(rawReq.patch) : {};
+
+  const coerceOptionalBool = (v: unknown): boolean | undefined => {
+    if (typeof v === "boolean") return v;
+    if (typeof v === "string") {
+      const s = v.trim().toLowerCase();
+      if (s === "false" || s === "none" || s === "off" || s === "hidden" || s === "0") return false;
+      if (s === "true" || s === "on" || s === "visible" || s === "1") return true;
+    }
+    return undefined;
+  };
+
+  const progressCandidates: unknown[] = [
+    req.showProgressBar,
+    rawReq.progressBar,
+    rawReq.showProgress,
+    rawReq.progressLine,
+    specPatchObj.showProgressBar,
+    specPatchObj.progressBar,
+    topPatchObj.showProgressBar,
+    topPatchObj.progressBar,
+    rawThemeObj.showProgressBar,
+    rawThemeObj.progressBar,
+    rawThemeObj.showProgress,
+    rawThemeObj.progressLine,
+    patchThemeObj.showProgressBar,
+    patchThemeObj.progressBar,
+    chromeObj.showProgressBar,
+    chromeObj.progressBar,
+    chromeObj.progress,
+    uiObj.showProgressBar,
+    uiObj.progressBar,
+    uiObj.progress,
+    overlayObj.showProgressBar,
+    overlayObj.progressBar,
+  ];
+  let resolvedShowProgressBar: boolean | undefined;
+  for (const cand of progressCandidates) {
+    const parsed = coerceOptionalBool(cand);
+    if (parsed !== undefined) {
+      resolvedShowProgressBar = parsed;
+      break;
+    }
+  }
+
+  const captionsCandidates: unknown[] = [
+    req.showCaptions,
+    rawReq.captionsEnabled,
+    specPatchObj.showCaptions,
+    topPatchObj.showCaptions,
+    rawThemeObj.showCaptions,
+  ];
+  let resolvedShowCaptions: boolean | undefined;
+  for (const cand of captionsCandidates) {
+    const parsed = coerceOptionalBool(cand);
+    if (parsed !== undefined) {
+      resolvedShowCaptions = parsed;
+      break;
+    }
+  }
+
+  const resolvedWatermark: string | undefined =
+    typeof req.channelWatermark === "string"
+      ? req.channelWatermark
+      : typeof specPatchObj.channelWatermark === "string"
+        ? (specPatchObj.channelWatermark as string)
+        : typeof rawReq.watermark === "string"
+          ? (rawReq.watermark as string)
+          : undefined;
+
+  const isNonThemeChromeKey = (k: string): boolean =>
+    /^(progress|showProgress|showChapterProgress|showSceneCounter|showTimeline|showCaptions|channelWatermark)/i.test(k);
+  const sanitizeThemeObj = (obj: Record<string, unknown> | undefined): YouTubeThemeOverrides | undefined => {
+    if (!obj) return undefined;
+    const cleaned: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(obj)) {
+      if (isNonThemeChromeKey(k)) continue;
+      if (v !== undefined) cleaned[k] = v;
+    }
+    return cleaned as YouTubeThemeOverrides;
+  };
+
+  const incomingThemePatch =
+    req.theme || Object.keys(patchThemeObj).length > 0
+      ? { ...patchThemeObj, ...rawThemeObj }
+      : undefined;
+  const mergedTheme = sanitizeThemeObj(
+    incomingThemePatch
+      ? { ...((existing.spec.theme || {}) as Record<string, unknown>), ...incomingThemePatch }
+      : (existing.spec.theme as Record<string, unknown> | undefined),
+  );
+  if (incomingThemePatch) changes.push("tema visual actualizado");
+  if (resolvedShowProgressBar !== undefined && resolvedShowProgressBar !== (existing.spec.showProgressBar !== false)) {
+    changes.push(resolvedShowProgressBar ? "barra de progreso activada" : "barra de progreso ocultada");
+  }
+  if (resolvedShowCaptions !== undefined && resolvedShowCaptions !== existing.spec.showCaptions) {
+    changes.push(resolvedShowCaptions ? "subtítulos activados" : "subtítulos ocultados");
+  }
+  if (resolvedWatermark !== undefined && resolvedWatermark !== existing.spec.channelWatermark) {
+    changes.push(resolvedWatermark ? `marca de agua actualizada (${resolvedWatermark})` : "marca de agua eliminada");
+  }
 
   // Fix #5A: Guard against accidentally wiping existing multi-chapter voiceSegments!
   const existingVoiceSegs = existing.spec.audio?.voiceSegments || [];
@@ -1374,9 +1493,9 @@ export function applyYouTubeSceneMutation(
     brollPool: mergedBroll,
     scenes,
     captions: req.captions ?? existing.spec.captions,
-    showCaptions: req.showCaptions ?? existing.spec.showCaptions,
-    showProgressBar: req.showProgressBar ?? existing.spec.showProgressBar,
-    channelWatermark: req.channelWatermark ?? existing.spec.channelWatermark,
+    showCaptions: resolvedShowCaptions ?? existing.spec.showCaptions,
+    showProgressBar: resolvedShowProgressBar ?? existing.spec.showProgressBar,
+    channelWatermark: resolvedWatermark ?? existing.spec.channelWatermark,
     customScenes: mergedCustomScenes,
   };
 
