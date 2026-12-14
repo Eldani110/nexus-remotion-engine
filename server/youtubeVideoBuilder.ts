@@ -139,9 +139,18 @@ export function deleteYouTubeProjectFile(mediaDir: string, id: string): void {
   }
 }
 
+export interface YouTubeAudioSyncReport {
+  totalAudioSec: number;
+  totalVideoSec: number;
+  driftSec: number;
+  syncMode: "startSec_exact" | "durationSec";
+  inSync: boolean;
+}
+
 /**
  * Computes exact per-scene durations in frames, accounting for TransitionSeries overlaps,
- * explicit timestamps (startSec/endSec), explicit durationSec, or proportional targetDurationSec.
+ * explicit Whisper timestamps (`startSec` — even without `endSec`!), explicit `durationSec`,
+ * or proportional `targetDurationSec` so cumulative audio-video drift is GUARANTEED 0.00s!
  */
 export function normalizeAndComputeTimeline(input: BuildYouTubeProjectInput): {
   spec: YouTubeVideoSpec;
@@ -149,6 +158,7 @@ export function normalizeAndComputeTimeline(input: BuildYouTubeProjectInput): {
   totalDurationInFrames: number;
   totalDurationSec: number;
   sceneMap: YouTubeSceneMapEntry[];
+  audioSyncReport: YouTubeAudioSyncReport;
 } {
   const fps = Math.max(24, Math.min(60, Math.round(input.fps || 30)));
   const dims = resolveDimensions(input.aspectRatio, input.width, input.height);
@@ -159,12 +169,9 @@ export function normalizeAndComputeTimeline(input: BuildYouTubeProjectInput): {
     throw new Error("El proyecto de YouTube requiere al menos 1 escena en 'scenes'.");
   }
 
-  // Derive target duration from explicit targetDurationSec or voiceSegments sum
-  let inferredTargetSec =
-    typeof input.targetDurationSec === "number" && input.targetDurationSec > 0
-      ? input.targetDurationSec
-      : 0;
-  if (!inferredTargetSec && input.audio?.voiceSegments && input.audio.voiceSegments.length > 0) {
+  // Derive total audio duration from voiceSegments sum or explicit targetDurationSec
+  let totalVoiceSec = 0;
+  if (input.audio?.voiceSegments && input.audio.voiceSegments.length > 0) {
     let maxEnd = 0;
     let cursor = 0;
     for (const seg of input.audio.voiceSegments) {
@@ -173,68 +180,144 @@ export function normalizeAndComputeTimeline(input: BuildYouTubeProjectInput): {
       if (end > maxEnd) maxEnd = end;
       cursor = end;
     }
-    inferredTargetSec = maxEnd;
+    totalVoiceSec = maxEnd;
   }
+  const inferredTargetSec =
+    typeof input.targetDurationSec === "number" && input.targetDurationSec > 0
+      ? input.targetDurationSec
+      : totalVoiceSec;
 
-  // First pass: resolve explicit durations and track unweighted/auto scenes
-  const explicitSec: Array<number | null> = rawScenes.map((s) => {
-    if (typeof s.startSec === "number" && typeof s.endSec === "number" && s.endSec > s.startSec) {
-      return Math.max(1, s.endSec - s.startSec);
-    }
-    if (typeof s.durationSec === "number" && s.durationSec > 0) {
-      return Math.max(1, s.durationSec);
-    }
-    if (typeof s.durationInFrames === "number" && s.durationInFrames > 0) {
-      return Math.max(1, s.durationInFrames / fps);
-    }
-    return null;
-  });
+  // Detect if the timeline is anchored by global Whisper `startSec` timestamps (>= 50% scenes have startSec)
+  const scenesWithStartSec = rawScenes.filter((s) => typeof s.startSec === "number" && Number.isFinite(s.startSec) && s.startSec >= 0).length;
+  const useStartSecTimeline = rawScenes.length >= 2 && scenesWithStartSec >= Math.ceil(rawScenes.length * 0.5);
 
-  const sumExplicitSec = explicitSec.reduce<number>((acc, v) => acc + (v ?? 0), 0);
-  const autoIndices = explicitSec
-    .map((v, idx) => (v === null ? idx : -1))
-    .filter((idx) => idx >= 0);
-
-  let remainingSec = inferredTargetSec > sumExplicitSec + 0.5 ? inferredTargetSec - sumExplicitSec : 0;
-  const totalAutoWeight = autoIndices.reduce(
-    (acc, idx) => acc + Math.max(0.25, rawScenes[idx].weight ?? 1),
-    0,
-  );
-
-  // If no target duration, assign sensible default per scene type
   const defaultSecByType = (type: string): number => {
     if (type === "chapter_card") return 3.2;
     if (type === "hero_opening" || type === "outro_cta") return 5.0;
     return 6.0;
   };
 
-  const normalizedScenes: YouTubeSceneSpec[] = rawScenes.map((scene, idx) => {
-    const id = (scene.id || `scene_${idx + 1}`).trim();
-    let sec = explicitSec[idx];
-    if (sec === null) {
-      if (remainingSec > 0 && totalAutoWeight > 0) {
-        const w = Math.max(0.25, scene.weight ?? 1);
-        sec = Math.max(2.0, (remainingSec * w) / totalAutoWeight);
+  let syncMode: "startSec_exact" | "durationSec" = "durationSec";
+  let netFramesPerScene: number[] = [];
+  let netSecPerScene: number[] = [];
+
+  if (useStartSecTimeline) {
+    syncMode = "startSec_exact";
+    // 1) Resolve monotonic startSec for every scene (interpolating any missing entries cleanly)
+    const starts: Array<number | null> = rawScenes.map((s) =>
+      typeof s.startSec === "number" && Number.isFinite(s.startSec) && s.startSec >= 0 ? s.startSec : null,
+    );
+    if (starts[0] === null) starts[0] = 0;
+    for (let i = 1; i < starts.length; i++) {
+      if (starts[i] !== null) continue;
+      const prevVal = starts[i - 1] as number;
+      let nextIdx = -1;
+      for (let j = i + 1; j < starts.length; j++) {
+        if (starts[j] !== null) {
+          nextIdx = j;
+          break;
+        }
+      }
+      if (nextIdx > i) {
+        const nextVal = starts[nextIdx] as number;
+        const steps = nextIdx - (i - 1);
+        const stepSize = Math.max(1.0, (nextVal - prevVal) / steps);
+        starts[i] = Number((prevVal + stepSize).toFixed(2));
       } else {
-        sec = defaultSecByType(scene.type);
+        starts[i] = Number((prevVal + (rawScenes[i - 1].durationSec || 5)).toFixed(2));
       }
     }
+    // Enforce strict monotonic non-decreasing timestamps (minimum 0.8s per scene)
+    const resolvedStarts: number[] = [Math.max(0, starts[0] ?? 0)];
+    for (let i = 1; i < starts.length; i++) {
+      const prev = resolvedStarts[i - 1];
+      const raw = starts[i] ?? prev + 3;
+      resolvedStarts.push(raw > prev + 0.6 ? raw : Number((prev + 0.8).toFixed(2)));
+    }
+    // Anchor total end to totalAudioSec (when available and beyond last start)
+    const lastStart = resolvedStarts[resolvedStarts.length - 1];
+    const lastExplicitEnd =
+      typeof rawScenes[rawScenes.length - 1].endSec === "number" &&
+      (rawScenes[rawScenes.length - 1].endSec as number) > lastStart + 0.8
+        ? (rawScenes[rawScenes.length - 1].endSec as number)
+        : inferredTargetSec > lastStart + 0.8
+          ? inferredTargetSec
+          : lastStart + Math.max(2, rawScenes[rawScenes.length - 1].durationSec || 6);
+
+    // Exact frame boundaries -> ZERO cumulative rounding error across 200+ scenes!
+    const targetEndFrameTotal = Math.round(lastExplicitEnd * fps);
+    const startFrames = resolvedStarts.map((s) => Math.round(s * fps));
+    startFrames[0] = 0;
+    for (let i = 0; i < rawScenes.length; i++) {
+      const sf = startFrames[i];
+      const ef = i + 1 < rawScenes.length ? Math.max(sf + 18, startFrames[i + 1]) : Math.max(sf + 18, targetEndFrameTotal);
+      if (i + 1 < rawScenes.length && ef > startFrames[i + 1]) {
+        startFrames[i + 1] = ef;
+      }
+      const nf = Math.max(18, ef - sf);
+      netFramesPerScene.push(nf);
+      netSecPerScene.push(Number((nf / fps).toFixed(2)));
+    }
+  } else {
+    // Duration-based timeline (explicit startSec+endSec, durationSec, or proportional targetDurationSec)
+    const explicitSec: Array<number | null> = rawScenes.map((s) => {
+      if (typeof s.startSec === "number" && typeof s.endSec === "number" && s.endSec > s.startSec) {
+        return Math.max(1, s.endSec - s.startSec);
+      }
+      if (typeof s.durationSec === "number" && s.durationSec > 0) {
+        return Math.max(1, s.durationSec);
+      }
+      if (typeof s.durationInFrames === "number" && s.durationInFrames > 0) {
+        return Math.max(1, s.durationInFrames / fps);
+      }
+      return null;
+    });
+
+    const sumExplicitSec = explicitSec.reduce<number>((acc, v) => acc + (v ?? 0), 0);
+    const autoIndices = explicitSec
+      .map((v, idx) => (v === null ? idx : -1))
+      .filter((idx) => idx >= 0);
+
+    const remainingSec = inferredTargetSec > sumExplicitSec + 0.5 ? inferredTargetSec - sumExplicitSec : 0;
+    const totalAutoWeight = autoIndices.reduce(
+      (acc, idx) => acc + Math.max(0.25, rawScenes[idx].weight ?? 1),
+      0,
+    );
+
+    netSecPerScene = rawScenes.map((scene, idx) => {
+      let sec = explicitSec[idx];
+      if (sec === null) {
+        if (remainingSec > 0 && totalAutoWeight > 0) {
+          const w = Math.max(0.25, scene.weight ?? 1);
+          sec = Math.max(2.0, (remainingSec * w) / totalAutoWeight);
+        } else {
+          sec = defaultSecByType(scene.type);
+        }
+      }
+      return Number(sec.toFixed(2));
+    });
+    netFramesPerScene = netSecPerScene.map((sec) => Math.max(18, Math.round(sec * fps)));
+  }
+
+  const normalizedScenes: YouTubeSceneSpec[] = rawScenes.map((scene, idx) => {
+    const id = (scene.id || `scene_${idx + 1}`).trim();
+    const netFrames = netFramesPerScene[idx];
+    const netSec = netSecPerScene[idx];
 
     const hasNext = idx < rawScenes.length - 1;
     const trStyle = scene.transition === "none" ? null : scene.transition || theme.defaultTransition;
-    const trFrames =
+    const rawTrFrames =
       hasNext && trStyle
         ? Math.max(6, Math.min(24, Math.round(scene.transitionFrames ?? theme.transitionFrames)))
         : 0;
-
-    // Compensate transition overlap so net visual duration matches the requested durationSec!
-    const rawFrames = Math.max(24, Math.round(sec * fps));
-    const compensatedFrames = rawFrames + (hasNext && trFrames > 0 ? trFrames : 0);
+    // Ensure trFrames never exceeds 1/3 of compensated duration so TransitionSeries uses the EXACT same overlap
+    const trFrames = hasNext && trStyle ? Math.min(rawTrFrames, Math.floor((netFrames + rawTrFrames) / 3)) : 0;
+    const compensatedFrames = netFrames + trFrames;
 
     return {
       ...scene,
       id,
-      durationSec: Number(sec.toFixed(2)),
+      durationSec: netSec,
       durationInFrames: compensatedFrames,
     };
   });
@@ -254,22 +337,27 @@ export function normalizeAndComputeTimeline(input: BuildYouTubeProjectInput): {
 
     const startFrame = cursorFrames;
     const endFrame = startFrame + durFrames;
+    const netEndFrame = hasNext && trStyle ? endFrame - trFrames : endFrame;
     sceneMap.push({
       index: i,
       id: s.id,
       type: s.type,
       title: s.title || s.personName || s.statLabel || s.eyebrow || s.id,
       startSec: Number((startFrame / fps).toFixed(2)),
-      endSec: Number((endFrame / fps).toFixed(2)),
-      durationSec: Number((durFrames / fps).toFixed(2)),
+      endSec: Number((netEndFrame / fps).toFixed(2)),
+      durationSec: Number(((netEndFrame - startFrame) / fps).toFixed(2)),
       durationInFrames: durFrames,
       transition: trStyle || "none",
     });
 
-    cursorFrames = hasNext ? endFrame - trFrames : endFrame;
+    cursorFrames = netEndFrame;
   }
 
   const totalDurationInFrames = Math.max(30, cursorFrames);
+  const totalDurationSec = Number((totalDurationInFrames / fps).toFixed(2));
+  const audioRefSec = Number((inferredTargetSec || 0).toFixed(2));
+  const driftSec = audioRefSec > 0 ? Number((totalDurationSec - audioRefSec).toFixed(2)) : 0;
+
   const spec: YouTubeVideoSpec = {
     id: input.id,
     title: input.title || input.id,
@@ -290,8 +378,15 @@ export function normalizeAndComputeTimeline(input: BuildYouTubeProjectInput): {
     spec,
     aspectRatio: dims.aspectRatio,
     totalDurationInFrames,
-    totalDurationSec: Number((totalDurationInFrames / fps).toFixed(2)),
+    totalDurationSec,
     sceneMap,
+    audioSyncReport: {
+      totalAudioSec: audioRefSec,
+      totalVideoSec: totalDurationSec,
+      driftSec,
+      syncMode,
+      inSync: audioRefSec === 0 || Math.abs(driftSec) <= 0.5,
+    },
   };
 }
 

@@ -2366,6 +2366,7 @@ async function compileAndRespondYouTubeProject(params: {
           : `Video de YouTube "${verified.id}" construido y compilado en 1 paso (${timeline.sceneMap.length} escenas, ${timeline.totalDurationSec}s). Usa update_youtube_scene para editar cualquier escena sin reescribir TSX.`,
         ...studioLinks,
         ...liveFeedback,
+        audioSyncReport: timeline.audioSyncReport,
         sceneCount: timeline.sceneMap.length,
         sceneMap: timeline.sceneMap,
         composition: {
@@ -2553,6 +2554,7 @@ apiRouter.get("/youtube-video/:id", (req, res) => {
     aspectRatio: existing.aspectRatio,
     totalDurationSec: timeline.totalDurationSec,
     totalDurationInFrames: timeline.totalDurationInFrames,
+    audioSyncReport: timeline.audioSyncReport,
     sceneCount: timeline.sceneMap.length,
     theme: existing.spec.theme || {},
     audio: existing.spec.audio || {},
