@@ -2344,7 +2344,8 @@ async function compileAndRespondYouTubeProject(params: {
     };
   }
 
-  const tsxCode = generateYouTubeCompositionTsx(compId, timeline.spec, buildInput.customScenes);
+  const effectiveCustomScenes = timeline.customScenes ?? buildInput.customScenes;
+  const tsxCode = generateYouTubeCompositionTsx(compId, timeline.spec, effectiveCustomScenes);
   const fileName = `${compId}.tsx`;
 
   await withCustomMutationLock(async () => {
@@ -2386,7 +2387,7 @@ async function compileAndRespondYouTubeProject(params: {
           aspectRatio: timeline.aspectRatio,
           targetDurationSec: buildInput.targetDurationSec,
           spec: timeline.spec,
-          customScenes: buildInput.customScenes,
+          customScenes: effectiveCustomScenes,
           updatedAt: newMeta.updatedAt,
         },
         { skipSnapshot },

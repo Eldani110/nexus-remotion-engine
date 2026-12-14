@@ -313,6 +313,7 @@ export function normalizeAndComputeTimeline(
   options?: { mediaDir?: string; autoFitToAudio?: boolean; editedSceneIds?: Set<string> },
 ): {
   spec: YouTubeVideoSpec;
+  customScenes?: Record<string, string>;
   aspectRatio: YouTubeAspectRatio;
   totalDurationInFrames: number;
   totalDurationSec: number;
@@ -741,6 +742,47 @@ export function normalizeAndComputeTimeline(
     }
   }
 
+  // Auto-hoist any `customScenes` / `customCode` accidentally placed inside a scene object or patch,
+  // and strictly reject any `custom_tsx` scene whose renderer key is missing (prevents silent fallback loops!).
+  const resolvedCustomScenes: Record<string, string> = { ...(input.customScenes || {}) };
+  const hoistedKeys: string[] = [];
+  for (const s of normalizedScenes) {
+    const anyScene = s as unknown as Record<string, unknown>;
+    if (anyScene.customScenes && typeof anyScene.customScenes === "object" && !Array.isArray(anyScene.customScenes)) {
+      for (const [ck, code] of Object.entries(anyScene.customScenes as Record<string, unknown>)) {
+        if (ck.trim() && typeof code === "string" && code.trim().length > 0) {
+          resolvedCustomScenes[ck.trim()] = code;
+          hoistedKeys.push(ck.trim());
+        }
+      }
+      delete anyScene.customScenes;
+    } else if ("customScenes" in anyScene) {
+      delete anyScene.customScenes;
+    }
+    if (typeof anyScene.customCode === "string" && anyScene.customCode.trim().length > 0) {
+      const targetKey = (s.customKey || s.id).trim();
+      resolvedCustomScenes[targetKey] = anyScene.customCode;
+      if (!s.customKey) s.customKey = targetKey;
+      hoistedKeys.push(targetKey);
+      delete anyScene.customCode;
+    }
+  }
+  if (hoistedKeys.length > 0) {
+    syncWarnings.push(
+      `Se promovieron automáticamente ${hoistedKeys.length} componente(s) custom_tsx (${Array.from(new Set(hoistedKeys)).join(", ")}) desde el patch de escena hacia la raíz customScenes.`,
+    );
+  }
+  for (const s of normalizedScenes) {
+    if (s.type === "custom_tsx") {
+      const key = (s.customKey || s.id || "").trim();
+      if (!key || typeof resolvedCustomScenes[key] !== "string" || !resolvedCustomScenes[key].trim()) {
+        throw new Error(
+          `MISSING_CUSTOM_SCENE_RENDERER: la escena "${s.id}" tiene type="custom_tsx" con customKey="${key}", pero no existe ese componente en customScenes (raíz del body). Envía customScenes: { "${key}": "(props) => <AbsoluteFill>...</AbsoluteFill>" } en la raíz de build_youtube_video o update_youtube_scene.`,
+        );
+      }
+    }
+  }
+
   const totalDurationInFrames = Math.max(30, cursorFrames);
   const totalDurationSec = Number((totalDurationInFrames / fps).toFixed(2));
   const audioRefSec = Number((inferredTargetSec || 0).toFixed(2));
@@ -764,6 +806,7 @@ export function normalizeAndComputeTimeline(
 
   return {
     spec,
+    customScenes: Object.keys(resolvedCustomScenes).length > 0 ? resolvedCustomScenes : undefined,
     aspectRatio: dims.aspectRatio,
     totalDurationInFrames,
     totalDurationSec,
