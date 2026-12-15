@@ -5470,6 +5470,22 @@ function resolveLocalAudioPath(input: { fileName?: string; url?: string; localPa
   if (input.localPath && fs.existsSync(input.localPath) && fs.statSync(input.localPath).isFile()) {
     return input.localPath;
   }
+  // 1) Direct relative resolution from /media/<subdir>/<file> URLs (covers voiceovers/, music/, sfx/, youtube/, etc.)
+  if (input.url) {
+    try {
+      const cleanUrl = String(input.url).split("?")[0];
+      const mediaIdx = cleanUrl.indexOf("/media/");
+      if (mediaIdx >= 0) {
+        const rel = decodeURIComponent(cleanUrl.slice(mediaIdx + "/media/".length));
+        if (rel && !rel.includes("..")) {
+          const direct = path.join(MEDIA_DIR, rel);
+          if (fs.existsSync(direct) && fs.statSync(direct).isFile()) return direct;
+        }
+      }
+    } catch {
+      // ignore invalid URL
+    }
+  }
   const candidates: string[] = [];
   if (input.fileName) candidates.push(path.basename(input.fileName));
   if (input.url) {
@@ -5481,12 +5497,18 @@ function resolveLocalAudioPath(input: { fileName?: string; url?: string; localPa
       // ignore invalid URL
     }
   }
-  const musicDir = getMusicDir(MEDIA_DIR);
+  const searchDirs = [
+    MEDIA_DIR,
+    getVoiceoversDir(MEDIA_DIR),
+    getMusicDir(MEDIA_DIR),
+    getSfxDir(MEDIA_DIR),
+    getYoutubeDir(MEDIA_DIR),
+  ];
   for (const name of candidates) {
-    const inMedia = path.join(MEDIA_DIR, name);
-    if (fs.existsSync(inMedia) && fs.statSync(inMedia).isFile()) return inMedia;
-    const inMusic = path.join(musicDir, name);
-    if (fs.existsSync(inMusic) && fs.statSync(inMusic).isFile()) return inMusic;
+    for (const dir of searchDirs) {
+      const full = path.join(dir, name);
+      if (fs.existsSync(full) && fs.statSync(full).isFile()) return full;
+    }
   }
   return null;
 }
@@ -7082,13 +7104,16 @@ apiRouter.post("/pipeline/prepare-assets", async (req, res) => {
     // 1) Normalize voice config (accepts `voice: { text, ... }` OR top-level `voiceText` / `text`)
     const voiceInput: Record<string, any> | null =
       body.voice && typeof body.voice === "object"
-        ? body.voice
+        ? {
+            ...body.voice,
+            model: body.voice.model || body.voice.voiceModel || body.voice.model_id || body.voice.modelId || body.voiceModel || body.model,
+          }
         : typeof body.voiceText === "string" || typeof body.text === "string"
           ? {
               text: String(body.voiceText || body.text || ""),
-              provider: body.provider,
+              provider: body.provider || body.voiceProvider,
               voiceId: body.voiceId || body.reference_id || body.referenceId || body.voice_id,
-              model: body.model || body.model_id || body.modelId,
+              model: body.voiceModel || body.model || body.model_id || body.modelId || body.ttsModel,
               format: body.format,
               speed: body.speed,
               latency: body.latency,
@@ -7132,8 +7157,10 @@ apiRouter.post("/pipeline/prepare-assets", async (req, res) => {
     // Run independent stages in parallel: (Voice + Timestamps), (Music select), (SFX batch), (Vectors batch)
     const voicePromise = (async () => {
       if (voiceInput && typeof voiceInput.text === "string" && voiceInput.text.trim()) {
-        const generated = await generateVoiceover({
-          provider: typeof voiceInput.provider === "string" ? voiceInput.provider : undefined,
+        const requestedProvider = typeof voiceInput.provider === "string" ? voiceInput.provider : undefined;
+        const requestedModel = typeof voiceInput.model === "string" && voiceInput.model.trim() ? voiceInput.model.trim() : undefined;
+        const baseVoiceArgs = {
+          provider: requestedProvider,
           text: voiceInput.text.trim(),
           voiceId:
             typeof voiceInput.voiceId === "string"
@@ -7143,19 +7170,48 @@ apiRouter.post("/pipeline/prepare-assets", async (req, res) => {
                 : typeof voiceInput.voice_id === "string"
                   ? voiceInput.voice_id
                   : undefined,
-          model: typeof voiceInput.model === "string" ? voiceInput.model : undefined,
-          format: voiceInput.format === "mp3" ? "mp3" : "wav",
-          latency:
+          format: (voiceInput.format === "mp3" ? "mp3" : "wav") as "mp3" | "wav",
+          latency: (
             voiceInput.latency === "normal" || voiceInput.latency === "balanced" || voiceInput.latency === "low"
               ? voiceInput.latency
-              : "normal",
+              : "normal"
+          ) as "normal" | "balanced" | "low",
           speed: voiceInput.speed !== undefined ? Number(voiceInput.speed) : undefined,
           normalizeLufs: voiceInput.normalizeLufs !== false,
           fileName: typeof voiceInput.fileName === "string" ? voiceInput.fileName : undefined,
           apiKey: typeof voiceInput.apiKey === "string" ? voiceInput.apiKey : undefined,
           mediaDir: MEDIA_DIR,
           baseUrl,
-        });
+        };
+
+        let generated: Awaited<ReturnType<typeof generateVoiceover>> | undefined;
+        try {
+          generated = await generateVoiceover({ ...baseVoiceArgs, model: requestedModel });
+        } catch (firstErr) {
+          const isFish = !requestedProvider || requestedProvider.toLowerCase().includes("fish");
+          const fallbackModel =
+            requestedModel === "s3-pro-free" || requestedModel === "s3-pro"
+              ? "s2.1-pro-free"
+              : "s3-pro-free";
+          if (isFish && fallbackModel !== requestedModel) {
+            try {
+              generated = await generateVoiceover({ ...baseVoiceArgs, model: fallbackModel });
+              warnings.push(
+                `Fish Audio modelo "${requestedModel || "default"}" falló (${firstErr instanceof Error ? firstErr.message.slice(0, 100) : String(firstErr)}); se usó fallback "${fallbackModel}" con éxito.`,
+              );
+            } catch (secondErr) {
+              warnings.push(
+                `Generación de voz falló incluso con fallback "${fallbackModel}": ${secondErr instanceof Error ? secondErr.message : String(secondErr)}`,
+              );
+              return { voice: undefined, transcription: undefined };
+            }
+          } else {
+            warnings.push(
+              `Generación de voz falló: ${firstErr instanceof Error ? firstErr.message : String(firstErr)}`,
+            );
+            return { voice: undefined, transcription: undefined };
+          }
+        }
 
         let transcription: Record<string, unknown> | undefined;
         const wantsTs = voiceInput.withTimestamps !== false && body.withTimestamps !== false;
