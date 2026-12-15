@@ -31,7 +31,8 @@ const RESERVED_IDS = new Set([
   "customcompositions",
 ]);
 
-const SAFE_ID_REGEX = /^[A-Za-z][A-Za-z0-9_-]{1,63}$/;
+// Remotion <Composition id="..."> only allows [A-Za-z0-9-] (underscores fail silently at registration!)
+const SAFE_ID_REGEX = /^[A-Za-z][A-Za-z0-9-]{1,63}$/;
 
 const FORBIDDEN_CODE_PATTERNS: Array<{ pattern: RegExp; reason: string }> = [
   {
@@ -65,11 +66,16 @@ export function getCustomIndexPath(projectRoot: string): string {
 }
 
 export function validateCompositionId(rawId: string): { ok: true; id: string } | { ok: false; error: string } {
-  const id = String(rawId || "").trim();
+  // Auto-sanitize underscores and spaces into hyphens so Remotion <Composition id> never rejects e.g. "CostoDelNo_V1"
+  const id = String(rawId || "")
+    .trim()
+    .replace(/[_\s]+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-+|-+$/g, "");
   if (!SAFE_ID_REGEX.test(id)) {
     return {
       ok: false,
-      error: `ID de composición inválido "${id}". Debe empezar con letra y contener solo letras, números, "-" o "_" (2 a 64 caracteres).`,
+      error: `ID de composición inválido "${rawId}". Debe empezar con letra y contener solo letras, números o "-" (2 a 64 caracteres, sin espacios ni símbolos especiales).`,
     };
   }
   if (RESERVED_IDS.has(id.toLowerCase())) {

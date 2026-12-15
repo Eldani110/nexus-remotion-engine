@@ -1666,6 +1666,102 @@ apiRouter.post("/rebuild", async (_req, res) => {
   }
 });
 
+// Tracks consecutive polish patch rounds per custom composition to prevent endless micro-tweak loops (#5)
+const customPatchRoundTracker = new Map<string, { count: number; lastAt: number }>();
+const PATCH_ROUND_TTL_MS = 15 * 60 * 1000;
+
+function resetCustomPatchRounds(compId: string): void {
+  customPatchRoundTracker.delete(compId);
+}
+
+function incrementCustomPatchRounds(compId: string): number {
+  const now = Date.now();
+  const prev = customPatchRoundTracker.get(compId);
+  const nextCount = prev && now - prev.lastAt < PATCH_ROUND_TTL_MS ? prev.count + 1 : 1;
+  customPatchRoundTracker.set(compId, { count: nextCount, lastAt: now });
+  return nextCount;
+}
+
+/**
+ * Fallback whitespace-tolerant matcher for patch_composition when find differs only by indentation/CRLF.
+ * Returns { start, end } in `source` ONLY if there is a single unique match.
+ */
+function findWhitespaceNormalizedRange(source: string, findStr: string): { start: number; end: number } | null {
+  const normLines = (s: string) =>
+    s
+      .replace(/\r\n/g, "\n")
+      .split("\n")
+      .map((l) => l.trim().replace(/\s+/g, " "));
+  const needleLines = normLines(findStr).filter((l) => l.length > 0);
+  if (needleLines.length === 0) return null;
+
+  const srcRawLines = source.replace(/\r\n/g, "\n").split("\n");
+  const srcNormLines = srcRawLines.map((l) => l.trim().replace(/\s+/g, " "));
+
+  // Map each line index to its exact character offset in original `source`
+  const lineStarts: number[] = [];
+  let cursor = 0;
+  for (const rawLine of source.split("\n")) {
+    lineStarts.push(cursor);
+    cursor += rawLine.length + 1;
+  }
+
+  const matches: Array<{ start: number; end: number }> = [];
+  for (let i = 0; i < srcNormLines.length; i++) {
+    if (srcNormLines[i] !== needleLines[0]) continue;
+    let si = i;
+    let ni = 0;
+    while (si < srcNormLines.length && ni < needleLines.length) {
+      if (srcNormLines[si].length === 0 && needleLines[ni].length > 0) {
+        si++;
+        continue;
+      }
+      if (srcNormLines[si] !== needleLines[ni]) break;
+      si++;
+      ni++;
+    }
+    if (ni === needleLines.length) {
+      const startOffset = lineStarts[i];
+      const endLineIdx = si - 1;
+      const endOffset = endLineIdx + 1 < lineStarts.length ? lineStarts[endLineIdx + 1] - 1 : source.length;
+      matches.push({ start: startOffset, end: endOffset });
+      if (matches.length > 1) return null; // Ambiguous -> do not guess
+    }
+  }
+  return matches.length === 1 ? matches[0] : null;
+}
+
+/**
+ * Extracts up to 8 closest matching lines (with 1-based line numbers) from `source` for a failed `find`
+ * so the agent can fix its patch immediately WITHOUT downloading 50KB+ via GET /source!
+ */
+function findNearbySourceLines(source: string, findStr: string, maxLines = 8): string[] {
+  const tokens = Array.from(
+    new Set(
+      findStr
+        .replace(/[^A-Za-z0-9_$-]+/g, " ")
+        .split(/\s+/)
+        .map((t) => t.trim())
+        .filter((t) => t.length >= 3 && !/^(const|return|style|div|span|true|false|px|flex)$/.test(t)),
+    ),
+  ).slice(0, 12);
+  if (tokens.length === 0) return [];
+  const lines = source.split("\n");
+  const scored: Array<{ idx: number; score: number }> = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (!line.trim()) continue;
+    let score = 0;
+    for (const tok of tokens) {
+      if (line.includes(tok)) score += tok.length >= 6 ? 2 : 1;
+    }
+    if (score > 0) scored.push({ idx: i, score });
+  }
+  scored.sort((a, b) => b.score - a.score || a.idx - b.idx);
+  const picked = scored.slice(0, maxLines).sort((a, b) => a.idx - b.idx);
+  return picked.map(({ idx }) => `L${idx + 1}: ${lines[idx].slice(0, 180)}`);
+}
+
 async function handleUpsertCustomComposition(req: Request, res: Response) {
   const parsed = upsertCompositionSchema.safeParse({
     ...req.body,
@@ -1761,6 +1857,7 @@ async function handleUpsertCustomComposition(req: Request, res: Response) {
 
       const baseUrl = getBaseUrl(req);
       const studioLinks = buildStudioUrls(baseUrl, verified.id);
+      resetCustomPatchRounds(verified.id);
       const liveFeedback =
         req.body?.autoPreview === false
           ? {}
@@ -1777,6 +1874,9 @@ async function handleUpsertCustomComposition(req: Request, res: Response) {
             });
       res.json({
         status: "ready",
+        ...(rawId.trim() !== verified.id
+          ? { idSanitizedFrom: rawId.trim(), idNote: `ID normalizado de "${rawId.trim()}" a "${verified.id}" (Remotion no permite "_" en IDs).` }
+          : {}),
         message: `Composición personalizada "${compId}" creada/actualizada y compilada con éxito. Puedes abrirla en Remotion Studio (${studioLinks.studioUrl}) o renderizarla con POST /renders usando composition: "${compId}".`,
         ...studioLinks,
         ...liveFeedback,
@@ -1908,6 +2008,7 @@ async function buildLiveCompositionFeedback(params: {
     const firstSheetUrl = auditRes.sheets?.[0]?.downloadUrl;
     return {
       kind: "motion_graphics_live_preview",
+      previewIncluded: true,
       compositionId: verified.id,
       ...(firstSheetUrl ? { sheetUrl: firstSheetUrl, downloadUrl: firstSheetUrl } : {}),
       stills: auditRes.stills,
@@ -1916,6 +2017,10 @@ async function buildLiveCompositionFeedback(params: {
       layoutAudit: auditRes.layoutAudit,
       issues: auditRes.issues,
       timelineAuditHint: auditRes.timelineAuditHint,
+      visualCheckHint:
+        auditRes.passedVisualCheck && (auditRes.issueCount ?? 0) === 0
+          ? "Ya recibiste la hoja visual 3×2 en stills[] + auditoría Chromium 1:1 en esta misma respuesta (0 errores de layout). NO gastes turnos extra llamando a /stills ni a /audit-timeline para re-verificar los mismos frames; solo parchea si ves un defecto real o entrega ahora."
+          : "Ya recibiste la hoja visual 3×2 en stills[] + la lista exacta de issues[]. Corrige todos los defectos en UN SOLO patch_composition en lote sin llamar a /stills primero.",
       renderElapsedMs: Date.now() - tPrev,
       ...(assetReminders.length > 0 ? { assetReminders } : {}),
     };
@@ -1929,7 +2034,53 @@ apiRouter.post("/compositions", handleUpsertCustomComposition);
 apiRouter.put("/compositions/:id", handleUpsertCustomComposition);
 
 async function handlePatchCustomComposition(req: Request, res: Response) {
-  const rawId = String(req.params.id || req.body?.id || req.body?.compositionId || "").trim();
+  let rawId = String(
+    req.params.id || req.body?.id || req.body?.compositionId || req.body?.composition || req.body?.name || "",
+  ).trim();
+
+  const rawEdits = Array.isArray(req.body?.edits)
+    ? req.body.edits
+    : typeof req.body?.find === "string" && typeof req.body?.replace === "string"
+      ? [{ find: req.body.find, replace: req.body.replace, replaceAll: Boolean(req.body.replaceAll) }]
+      : [];
+
+  let autoResolvedFromRecent = false;
+  if (!rawId) {
+    // Auto-resolve missing composition ID by matching edits[0].find against the 5 most recently edited compositions
+    const recentEntries = readCustomRegistry(PROJECT_ROOT)
+      .slice()
+      .sort((a, b) => String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")))
+      .slice(0, 5);
+    const firstFind =
+      typeof rawEdits[0]?.find === "string"
+        ? rawEdits[0].find
+        : typeof rawEdits[0]?.target === "string"
+          ? rawEdits[0].target
+          : "";
+    if (firstFind && recentEntries.length > 0) {
+      const matchedIds: string[] = [];
+      for (const entry of recentEntries) {
+        const fp = path.join(getCustomDir(PROJECT_ROOT), entry.fileName);
+        if (!fs.existsSync(fp)) continue;
+        const src = fs.readFileSync(fp, "utf-8");
+        if (src.includes(firstFind) || findWhitespaceNormalizedRange(src, firstFind)) {
+          matchedIds.push(entry.id);
+        }
+      }
+      if (matchedIds.length === 1) {
+        rawId = matchedIds[0];
+        autoResolvedFromRecent = true;
+      }
+    }
+    if (!rawId) {
+      res.status(400).json({
+        error: `Falta el ID de la composición ('id' o 'compositionId') en patch_composition.`,
+        recentIds: recentEntries.slice(0, 5).map((e) => e.id),
+      });
+      return;
+    }
+  }
+
   const idCheck = validateCompositionId(rawId);
   if (!idCheck.ok) {
     res.status(400).json({ error: idCheck.error });
@@ -1947,12 +2098,6 @@ async function handlePatchCustomComposition(req: Request, res: Response) {
     });
     return;
   }
-
-  const rawEdits = Array.isArray(req.body?.edits)
-    ? req.body.edits
-    : typeof req.body?.find === "string" && typeof req.body?.replace === "string"
-      ? [{ find: req.body.find, replace: req.body.replace, replaceAll: Boolean(req.body.replaceAll) }]
-      : [];
 
   const hasMetaUpdate =
     req.body?.durationInSeconds !== undefined ||
@@ -2002,9 +2147,20 @@ async function handlePatchCustomComposition(req: Request, res: Response) {
       }
       const matchPos = patchedCode.indexOf(findStr);
       if (matchPos < 0) {
+        // Fallback: try whitespace-tolerant unique match before failing (saves full GET /source round-trips!)
+        const fuzzyRange = !ed.replaceAll ? findWhitespaceNormalizedRange(patchedCode, findStr) : null;
+        if (fuzzyRange) {
+          patchedCharOffsets.push(fuzzyRange.start);
+          patchedCode =
+            patchedCode.slice(0, fuzzyRange.start) + replaceStr + patchedCode.slice(fuzzyRange.end);
+          totalReplacements += 1;
+          continue;
+        }
+        const nearbyLines = findNearbySourceLines(patchedCode, findStr, 8);
         res.status(400).json({
-          error: `No se encontró el fragmento edits[${i}].find dentro de "${compId}". Llama primero a GET /compositions/${compId}/source para copiar el texto exacto.`,
+          error: `No se encontró el fragmento edits[${i}].find dentro de "${compId}". Usa 'nearbyLines' abajo para corregir tu 'find' sin releer todo el archivo con GET /source.`,
           missingFindPreview: findStr.slice(0, 160),
+          nearbyLines,
         });
         return;
       }
@@ -2097,11 +2253,24 @@ async function handlePatchCustomComposition(req: Request, res: Response) {
                 : undefined,
             });
 
+      const polishRound = incrementCustomPatchRounds(verified.id);
+      const passedCleanly =
+        livePatchPreview &&
+        (livePatchPreview as Record<string, unknown>).passedVisualCheck === true &&
+        Number((livePatchPreview as Record<string, unknown>).issueCount || 0) === 0;
+      const polishBudgetNotice =
+        polishRound >= 2 && passedCleanly
+          ? `PRESUPUESTO DE PULIDO COMPLETADO (${polishRound} rondas consecutivas, 0 errores de layout): la composición "${verified.id}" ya pasó la auditoría visual 1:1 sin solapamientos ni recortes. NO hagas más micro-parches estéticos ni llames a /stills; entrega ahora al usuario con studioUrl o ejecuta POST /renders si pidió el MP4.`
+          : undefined;
+
       res.json({
         status: "ready",
         patched: true,
+        ...(autoResolvedFromRecent ? { autoResolvedId: verified.id } : {}),
+        polishRound,
+        ...(polishBudgetNotice ? { polishBudgetNotice } : {}),
         replacementsApplied: totalReplacements,
-        message: `Composición "${compId}" parcheada quirúrgicamente (${totalReplacements} reemplazo(s)) y recompilada con éxito. Enlace en Remotion Studio: ${studioLinks.studioUrl}`,
+        message: `Composición "${compId}" parcheada quirúrgicamente (${totalReplacements} reemplazo(s), ronda #${polishRound}) y recompilada con éxito. Enlace en Remotion Studio: ${studioLinks.studioUrl}`,
         ...studioLinks,
         ...livePatchPreview,
         composition: {
@@ -4521,6 +4690,64 @@ apiRouter.post("/sfx/select", async (req, res) => {
   }
 });
 
+// Batch SFX Select: resuelve y cachea hasta 12 efectos de sonido en paralelo en 1 sola llamada
+apiRouter.post("/sfx/batch", async (req, res) => {
+  try {
+    const body = req.body || {};
+    const rawItems: any[] = Array.isArray(body.items)
+      ? body.items
+      : Array.isArray(body.sfx)
+        ? body.sfx
+        : Array.isArray(body.requests)
+          ? body.requests
+          : Array.isArray(body.categories)
+            ? body.categories
+            : [];
+    if (rawItems.length === 0) {
+      res.status(400).json({
+        error: "Debes enviar 'items' (array de hasta 12 SFX, ej. ['whoosh', 'pop', 'impact'] o [{ label, category, query }]).",
+      });
+      return;
+    }
+    const baseUrl = getBaseUrl(req);
+    const capped = rawItems.slice(0, 12);
+    const results = await Promise.all(
+      capped.map(async (raw: any, idx: number) => {
+        const item = typeof raw === "string" ? { category: raw, query: raw, label: raw } : raw || {};
+        const label = String(item.label || item.category || item.query || item.title || `sfx_${idx + 1}`).trim();
+        try {
+          const selected = await selectAndCacheSfx({
+            mediaDir: MEDIA_DIR,
+            baseUrl,
+            category: item.category ? String(item.category) : undefined,
+            query: item.query ? String(item.query) : undefined,
+            url: item.url ? String(item.url) : undefined,
+            title: item.title ? String(item.title) : undefined,
+            forceDownload: Boolean(item.forceDownload),
+          });
+          return { index: idx, label, ok: true, ...selected };
+        } catch (err) {
+          return { index: idx, label, ok: false, error: err instanceof Error ? err.message : String(err) };
+        }
+      }),
+    );
+    const byLabel: Record<string, string> = {};
+    for (const r of results) {
+      if (r.ok && (r as any).url) byLabel[r.label] = (r as any).url;
+    }
+    res.json({
+      ok: true,
+      batch: true,
+      count: results.length,
+      succeeded: results.filter((r) => r.ok).length,
+      byLabel,
+      items: results,
+    });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
 // =========================================================================
 // Stock Media Vault & Multi-Source Search (Pexels + Pixabay + Openverse CC0)
 // Supports strict `image`, strict `video`, or balanced `both` (single or batch!)
@@ -6832,6 +7059,350 @@ apiRouter.post("/vectors/batch", async (req, res) => {
       count: results.length,
       succeeded: results.filter((r) => r && r.ok !== false && !r.error).length,
       results,
+    });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+// =========================================================================
+// #1 ALL-IN-ONE ASSET PIPELINE: POST /pipeline/prepare-assets
+// Generates voice + Whisper timestamps + selects music + mixes steady audio
+// + resolves SFX batch + downloads Iconify vectors batch in ONE SINGLE CALL!
+// Cuts ~12-18 LLM round-trips down to 1 with ZERO loss in output quality.
+// =========================================================================
+apiRouter.post("/pipeline/prepare-assets", async (req, res) => {
+  const tStart = Date.now();
+  try {
+    const body = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, any>;
+    const baseUrl = getBaseUrl(req);
+    const fps = Math.max(15, Math.min(60, Number(body.fps) || 30));
+    const warnings: string[] = [];
+
+    // 1) Normalize voice config (accepts `voice: { text, ... }` OR top-level `voiceText` / `text`)
+    const voiceInput: Record<string, any> | null =
+      body.voice && typeof body.voice === "object"
+        ? body.voice
+        : typeof body.voiceText === "string" || typeof body.text === "string"
+          ? {
+              text: String(body.voiceText || body.text || ""),
+              provider: body.provider,
+              voiceId: body.voiceId || body.reference_id || body.referenceId || body.voice_id,
+              model: body.model || body.model_id || body.modelId,
+              format: body.format,
+              speed: body.speed,
+              latency: body.latency,
+              normalizeLufs: body.normalizeLufs,
+              apiKey: body.apiKey,
+              withTimestamps: body.withTimestamps,
+              language: body.language || body.languageCode,
+              wordsPerCaption: body.wordsPerCaption,
+            }
+          : null;
+
+    // 2) Normalize music config (accepts `music: { mood, query, url, ... }` OR top-level `musicMood`/`musicQuery`/`musicUrl`)
+    const musicInput: Record<string, any> | null =
+      body.music && typeof body.music === "object"
+        ? body.music
+        : body.musicMood || body.musicQuery || body.musicUrl || body.musicTopic
+          ? {
+              mood: body.musicMood,
+              query: body.musicQuery,
+              topic: body.musicTopic,
+              url: body.musicUrl,
+              volume: body.musicVolume ?? body.musicBaseVolume,
+              fadeInSec: body.fadeInSec,
+              fadeOutSec: body.fadeOutSec,
+              forceNew: body.forceNewMusic,
+            }
+          : null;
+
+    // 3) Normalize SFX batch & Vectors batch
+    const rawSfx: any[] = Array.isArray(body.sfx)
+      ? body.sfx
+      : Array.isArray(body.sfxItems)
+        ? body.sfxItems
+        : [];
+    const rawVectors: any[] = Array.isArray(body.vectors)
+      ? body.vectors
+      : Array.isArray(body.vectorItems)
+        ? body.vectorItems
+        : [];
+
+    // Run independent stages in parallel: (Voice + Timestamps), (Music select), (SFX batch), (Vectors batch)
+    const voicePromise = (async () => {
+      if (voiceInput && typeof voiceInput.text === "string" && voiceInput.text.trim()) {
+        const generated = await generateVoiceover({
+          provider: typeof voiceInput.provider === "string" ? voiceInput.provider : undefined,
+          text: voiceInput.text.trim(),
+          voiceId:
+            typeof voiceInput.voiceId === "string"
+              ? voiceInput.voiceId
+              : typeof voiceInput.reference_id === "string"
+                ? voiceInput.reference_id
+                : typeof voiceInput.voice_id === "string"
+                  ? voiceInput.voice_id
+                  : undefined,
+          model: typeof voiceInput.model === "string" ? voiceInput.model : undefined,
+          format: voiceInput.format === "mp3" ? "mp3" : "wav",
+          latency:
+            voiceInput.latency === "normal" || voiceInput.latency === "balanced" || voiceInput.latency === "low"
+              ? voiceInput.latency
+              : "normal",
+          speed: voiceInput.speed !== undefined ? Number(voiceInput.speed) : undefined,
+          normalizeLufs: voiceInput.normalizeLufs !== false,
+          fileName: typeof voiceInput.fileName === "string" ? voiceInput.fileName : undefined,
+          apiKey: typeof voiceInput.apiKey === "string" ? voiceInput.apiKey : undefined,
+          mediaDir: MEDIA_DIR,
+          baseUrl,
+        });
+
+        let transcription: Record<string, unknown> | undefined;
+        const wantsTs = voiceInput.withTimestamps !== false && body.withTimestamps !== false;
+        if (wantsTs && generated?.localPath && fs.existsSync(generated.localPath)) {
+          try {
+            const tr = await transcribeMediaFile({
+              filePath: generated.localPath,
+              fileName: generated.fileName || path.basename(generated.localPath),
+              mediaDir: MEDIA_DIR,
+              workerScriptPath: WHISPER_WORKER_SCRIPT,
+              language: String(voiceInput.language || voiceInput.languageCode || body.language || "es"),
+              wordsPerCaption:
+                voiceInput.wordsPerCaption !== undefined
+                  ? Number(voiceInput.wordsPerCaption)
+                  : body.wordsPerCaption !== undefined
+                    ? Number(body.wordsPerCaption)
+                    : 4,
+            });
+            transcription = {
+              ok: true,
+              cached: Boolean(tr.cached),
+              durationSec: tr.durationSec,
+              segments: tr.segments,
+              captions: tr.captions,
+            };
+          } catch (trErr) {
+            warnings.push(`Whisper timestamps falló: ${trErr instanceof Error ? trErr.message : String(trErr)}`);
+          }
+        }
+        return { voice: generated, transcription };
+      }
+
+      // Optional reuse of existing voiceUrl without regenerating
+      if (typeof body.voiceUrl === "string" && body.voiceUrl.trim()) {
+        const localPath = resolveLocalAudioPath({ url: body.voiceUrl.trim() });
+        if (localPath) {
+          return {
+            voice: {
+              ok: true,
+              url: body.voiceUrl.trim(),
+              localPath,
+              fileName: path.basename(localPath),
+              durationSec: probeLocalAudioDurationSec(MEDIA_DIR, localPath) ?? undefined,
+            },
+            transcription: undefined,
+          };
+        }
+        warnings.push(`voiceUrl "${body.voiceUrl}" no se encontró en MEDIA_DIR.`);
+      }
+      return { voice: undefined, transcription: undefined };
+    })();
+
+    const musicPromise = (async () => {
+      if (!musicInput) return undefined;
+      try {
+        return await selectAndCacheMusicTrack({
+          mediaDir: MEDIA_DIR,
+          baseUrl,
+          mood: musicInput.mood ? String(musicInput.mood) : undefined,
+          topic: musicInput.topic ? String(musicInput.topic) : undefined,
+          query: musicInput.query ? String(musicInput.query) : undefined,
+          url: musicInput.url ? String(musicInput.url) : undefined,
+          title: musicInput.title ? String(musicInput.title) : undefined,
+          forceNew: Boolean(musicInput.forceNew),
+        });
+      } catch (err) {
+        warnings.push(`Selección de música falló: ${err instanceof Error ? err.message : String(err)}`);
+        return undefined;
+      }
+    })();
+
+    const sfxPromise = (async () => {
+      if (rawSfx.length === 0) return { items: [] as any[], byLabel: {} as Record<string, string> };
+      const capped = rawSfx.slice(0, 12);
+      const items = await Promise.all(
+        capped.map(async (raw: any, idx: number) => {
+          const item = typeof raw === "string" ? { category: raw, query: raw, label: raw } : raw || {};
+          const label = String(item.label || item.category || item.query || item.title || `sfx_${idx + 1}`).trim();
+          try {
+            const sel = await selectAndCacheSfx({
+              mediaDir: MEDIA_DIR,
+              baseUrl,
+              category: item.category ? String(item.category) : undefined,
+              query: item.query ? String(item.query) : undefined,
+              url: item.url ? String(item.url) : undefined,
+              title: item.title ? String(item.title) : undefined,
+              forceDownload: Boolean(item.forceDownload),
+            });
+            return { label, ok: true, url: (sel as any).url, category: (sel as any).category, title: (sel as any).title };
+          } catch (err) {
+            warnings.push(`SFX "${label}": ${err instanceof Error ? err.message : String(err)}`);
+            return { label, ok: false, error: err instanceof Error ? err.message : String(err) };
+          }
+        }),
+      );
+      const byLabel: Record<string, string> = {};
+      for (const r of items) {
+        if (r.ok && r.url) byLabel[r.label] = r.url;
+      }
+      return { items, byLabel };
+    })();
+
+    const vectorsPromise = (async () => {
+      if (rawVectors.length === 0) return { items: [] as any[], byLabel: {} as Record<string, string> };
+      const capped = rawVectors.slice(0, 20);
+      const items: any[] = new Array(capped.length);
+      const CONCURRENCY = 5;
+      for (let start = 0; start < capped.length; start += CONCURRENCY) {
+        const slice = capped.slice(start, start + CONCURRENCY);
+        await Promise.all(
+          slice.map(async (raw: any, offset: number) => {
+            const idx = start + offset;
+            const item = typeof raw === "string" ? { query: raw, label: raw } : raw || {};
+            const label = String(item.label || item.id || item.query || `vector_${idx + 1}`).trim();
+            try {
+              let iconId = String(item.id || item.iconId || item.vectorId || "").trim();
+              if (!iconId) {
+                const q = String(item.query || item.q || "").trim();
+                const rawStyle = String(item.style || body.vectorStyle || "color").toLowerCase();
+                const style: VectorStyleFilter =
+                  rawStyle === "color" || rawStyle === "duotone" || rawStyle === "logos" || rawStyle === "outline"
+                    ? rawStyle
+                    : "all";
+                const sr: any = await searchIconifyVectors({ query: q, style, limit: 3, withPreviewSheet: false });
+                const firstIcon =
+                  Array.isArray(sr?.items) && sr.items.length > 0
+                    ? sr.items[0]
+                    : Array.isArray(sr?.icons) && sr.icons.length > 0
+                      ? sr.icons[0]
+                      : Array.isArray(sr?.results) && sr.results.length > 0
+                        ? sr.results[0]
+                        : null;
+                iconId = String(firstIcon?.id || firstIcon?.iconId || "").trim();
+              }
+              if (!iconId) {
+                items[idx] = { label, ok: false, error: `Sin resultados Iconify para "${item.query || label}"` };
+                return;
+              }
+              const dl = await selectIconifyVector({
+                id: iconId,
+                color: typeof item.color === "string" ? item.color : undefined,
+                size: item.size !== undefined ? Number(item.size) : 512,
+                mediaDir: MEDIA_DIR,
+                baseUrl,
+              });
+              items[idx] = { label, ok: true, iconId, url: (dl as any).url };
+            } catch (err) {
+              warnings.push(`Vector "${label}": ${err instanceof Error ? err.message : String(err)}`);
+              items[idx] = { label, ok: false, error: err instanceof Error ? err.message : String(err) };
+            }
+          }),
+        );
+      }
+      const byLabel: Record<string, string> = {};
+      for (const r of items) {
+        if (r?.ok && r.url) byLabel[r.label] = r.url;
+      }
+      return { items, byLabel };
+    })();
+
+    const [voiceStage, musicTrack, sfxStage, vectorsStage] = await Promise.all([
+      voicePromise,
+      musicPromise,
+      sfxPromise,
+      vectorsPromise,
+    ]);
+
+    // 4) Mix Voice + Steady Music automatically when both exist (unless mixAudio === false)
+    let mixedAudio: Record<string, unknown> | undefined;
+    const shouldMix = body.mixAudio !== false && Boolean(voiceStage.voice?.localPath && (musicTrack as any)?.localPath);
+    if (shouldMix) {
+      try {
+        fs.mkdirSync(MEDIA_DIR, { recursive: true });
+        const safeOutStem = String(body.mixOutputName || `mix_${Date.now()}`)
+          .replace(/\.mp3$/i, "")
+          .replace(/[^a-zA-Z0-9._-]/g, "_")
+          .slice(0, 64);
+        const outFileName = `${safeOutStem}.mp3`;
+        const outPath = path.join(MEDIA_DIR, outFileName);
+        const musicVol =
+          musicInput?.volume !== undefined
+            ? Number(musicInput.volume)
+            : body.musicBaseVolume !== undefined
+              ? Number(body.musicBaseVolume)
+              : 0.16;
+        const mixed = await renderStudioAudioMix({
+          voicePath: voiceStage.voice!.localPath,
+          musicPath: (musicTrack as any).localPath,
+          outputPath: outPath,
+          musicBaseVolume: musicVol,
+          fadeInSec: musicInput?.fadeInSec !== undefined ? Number(musicInput.fadeInSec) : 0.6,
+          fadeOutSec: musicInput?.fadeOutSec !== undefined ? Number(musicInput.fadeOutSec) : 1.4,
+          totalDurationSec: body.totalDurationSec !== undefined ? Number(body.totalDurationSec) : undefined,
+        });
+        const audioUrl = `${baseUrl}/media/${encodeURIComponent(outFileName)}`;
+        mixedAudio = {
+          ok: true,
+          fileName: outFileName,
+          url: audioUrl,
+          audioUrl,
+          durationSec: mixed.durationSec,
+          durationInFrames: Math.ceil(mixed.durationSec * fps),
+          finalLufs: mixed.finalLufs,
+        };
+      } catch (mixErr) {
+        warnings.push(`Mezcla de audio falló: ${mixErr instanceof Error ? mixErr.message : String(mixErr)}`);
+      }
+    }
+
+    const realDurationSec =
+      Number((mixedAudio as any)?.durationSec) ||
+      Number((voiceStage.transcription as any)?.durationSec) ||
+      Number((voiceStage.voice as any)?.durationSec) ||
+      0;
+    const recommendedDurationInFrames = realDurationSec > 0 ? Math.ceil(realDurationSec * fps) : undefined;
+
+    res.json({
+      ok: true,
+      elapsedMs: Date.now() - tStart,
+      fps,
+      recommendedDurationSec: realDurationSec > 0 ? Number(realDurationSec.toFixed(2)) : undefined,
+      recommendedDurationInFrames,
+      ...(voiceStage.voice
+        ? {
+            voice: {
+              url: (voiceStage.voice as any).url,
+              fileName: (voiceStage.voice as any).fileName,
+              durationSec: (voiceStage.voice as any).durationSec,
+            },
+          }
+        : {}),
+      ...(voiceStage.transcription ? { transcription: voiceStage.transcription } : {}),
+      ...(musicTrack
+        ? {
+            music: {
+              url: (musicTrack as any).url,
+              title: (musicTrack as any).title,
+              mood: (musicTrack as any).mood,
+            },
+          }
+        : {}),
+      ...(mixedAudio ? { mixedAudio } : {}),
+      ...(sfxStage.items.length > 0 ? { sfx: sfxStage.byLabel, sfxItems: sfxStage.items } : {}),
+      ...(vectorsStage.items.length > 0 ? { vectors: vectorsStage.byLabel, vectorItems: vectorsStage.items } : {}),
+      ...(warnings.length > 0 ? { warnings } : {}),
+      nextStepHint:
+        "Todos los activos están listos en disco (NO llames a /media/import, /transcribe, /audio/mix ni /sfx/select por separado). Usa directamente mixedAudio.url (o voice.url), sfx{} y vectors{} dentro de create_composition o build_youtube_video.",
     });
   } catch (err) {
     res.status(500).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
