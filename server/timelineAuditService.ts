@@ -216,10 +216,77 @@ interface EditorialAuditContext {
  * so audit_timeline can burn [sceneId + exact spoken audio phrase] beneath every tile and run
  * automatic ffprobe duration checks on B-roll clips!
  */
-function loadEditorialAuditContext(mediaDir: string | undefined, compositionId: string): EditorialAuditContext | null {
+function loadEditorialAuditContext(
+  mediaDir: string | undefined,
+  compositionId: string,
+  tsxSourcePath?: string,
+): EditorialAuditContext | null {
   if (!mediaDir) return null;
   const project = loadYouTubeProject(mediaDir, compositionId);
-  if (!project) return null;
+  if (!project) {
+    // Fallback for custom TSX Reels / Motion Graphics: load cached Whisper words (or inline CAPTIONS)
+    // so every audited Reel tile still burns the exact spoken phrase beneath the frame!
+    if (!tsxSourcePath || !fs.existsSync(tsxSourcePath)) return null;
+    try {
+      const tsxSrc = fs.readFileSync(tsxSourcePath, "utf-8");
+      const words: Array<{ gs: number; word: string }> = [];
+      const transcriptsDir = path.join(mediaDir, ".transcripts");
+      if (fs.existsSync(transcriptsDir)) {
+        const allCacheFiles = fs.readdirSync(transcriptsDir);
+        const audioMatches = Array.from(
+          tsxSrc.matchAll(/\/media\/(?:voiceovers\/)?([A-Za-z0-9._-]+\.(?:wav|mp3|m4a|ogg|flac|aac))/gi),
+        ).map((m) => m[1]);
+        const uniqueFiles = Array.from(new Set(audioMatches)).filter((f) => !/^(?:studio_|whoosh|pop|boom|click|ding|stamp|camera|riser|error|cash)/i.test(f));
+        for (const audioFile of uniqueFiles) {
+          const matchFile =
+            allCacheFiles.find((f) => f.startsWith(`${audioFile}.large-v3-turbo`)) ||
+            allCacheFiles.find((f) => f.startsWith(`${audioFile}.`));
+          if (!matchFile) continue;
+          const trJson = JSON.parse(fs.readFileSync(path.join(transcriptsDir, matchFile), "utf-8"));
+          if (Array.isArray(trJson?.words)) {
+            for (const w of trJson.words) {
+              const text = String(w.word || "").trim();
+              if (!text) continue;
+              words.push({ gs: Number(w.startSec ?? w.start ?? 0), word: text });
+            }
+          } else if (Array.isArray(trJson?.segments)) {
+            for (const seg of trJson.segments) {
+              const text = String(seg.text || "").trim();
+              if (!text) continue;
+              words.push({ gs: Number(seg.start ?? seg.startSec ?? 0), word: text });
+            }
+          }
+          if (words.length > 0) break;
+        }
+      }
+      // Inline TSX fallback if audio was pre-mixed (mix_*.mp3) without a direct voiceover filename reference
+      if (words.length === 0) {
+        const capRe = /\{\s*(?:text|t)\s*:\s*['"]([^'"]{2,120})['"]\s*,\s*(?:startSec|start|s)\s*:\s*(\d+(?:\.\d+)?)/g;
+        let cm: RegExpExecArray | null;
+        while ((cm = capRe.exec(tsxSrc)) !== null) {
+          words.push({ gs: Number(cm[2]), word: cm[1].trim() });
+        }
+        const segRe = /\{\s*(?:s|startSec|start)\s*:\s*(\d+(?:\.\d+)?)\s*,\s*(?:e|endSec|end)\s*:\s*\d+(?:\.\d+)?\s*,\s*(?:t|text)\s*:\s*['"]([^'"]{2,180})['"]/g;
+        while ((cm = segRe.exec(tsxSrc)) !== null) {
+          words.push({ gs: Number(cm[1]), word: cm[2].trim() });
+        }
+      }
+      if (words.length === 0) return null;
+      words.sort((a, b) => a.gs - b.gs);
+      return {
+        scenes: [],
+        chapters: [],
+        lookupSceneAtSec: () => undefined,
+        lookupSpokenText: (startSec: number, endSec: number) => {
+          const matched = words.filter((w) => w.gs >= startSec - 0.35 && w.gs <= endSec + 0.35);
+          return matched.map((w) => w.word).join(" ").replace(/\s+/g, " ").trim();
+        },
+        probeClipDurationSec: () => null,
+      };
+    } catch {
+      return null;
+    }
+  }
 
   let timeline: ReturnType<typeof normalizeAndComputeTimeline>;
   try {
@@ -507,10 +574,12 @@ export function pickSmartTsxPreviewTimestamps(params: {
   fps: number;
   durationInFrames: number;
   patchedCharOffsets?: number[];
+  maxTiles?: number;
 }): number[] {
   const fps = Math.max(1, params.fps || 30);
   const totalDurSec = Math.max(0.2, params.durationInFrames / fps);
   const src = params.tsxCode || "";
+  const maxTiles = Math.max(4, Math.min(16, Math.round(params.maxTiles ?? 16)));
 
   interface LocatedScene {
     startSec: number;
@@ -611,22 +680,27 @@ export function pickSmartTsxPreviewTimestamps(params: {
     }
   }
 
-  // Case B: Panoramic 6-tile spread across the entire video!
+  // Case B: Panoramic multi-scene spread across the entire video (up to maxTiles, e.g. 16 in 4x4 so Reels have ZERO blind spots!)
   if (scenes.length > 0) {
-    if (scenes.length <= 6) {
+    if (scenes.length <= maxTiles) {
       return Array.from(new Set(scenes.map((sc) => midOf(sc, 0.52)))).sort((a, b) => a - b);
     }
     const chosen: number[] = [];
-    for (let k = 0; k < 6; k++) {
-      const idx = Math.min(scenes.length - 1, Math.round(((scenes.length - 1) * k) / 5));
+    for (let k = 0; k < maxTiles; k++) {
+      const idx = Math.min(scenes.length - 1, Math.round(((scenes.length - 1) * k) / Math.max(1, maxTiles - 1)));
       chosen.push(midOf(scenes[idx], 0.52));
     }
     return Array.from(new Set(chosen)).sort((a, b) => a - b);
   }
 
-  // Fallback when no static scene bounds exist: 6 evenly spaced timestamps across 4% -> 94% of the video
-  const fracs = [0.04, 0.22, 0.4, 0.58, 0.76, 0.94];
-  return Array.from(new Set(fracs.map((f) => clampSec(totalDurSec * f)))).sort((a, b) => a - b);
+  // Fallback when no static scene bounds exist: evenly spaced timestamps across 4% -> 94% of the video
+  const fallbackCount = Math.min(maxTiles, 8);
+  const chosenFallback: number[] = [];
+  for (let k = 0; k < fallbackCount; k++) {
+    const frac = 0.04 + (0.9 * k) / Math.max(1, fallbackCount - 1);
+    chosenFallback.push(clampSec(totalDurSec * frac));
+  }
+  return Array.from(new Set(chosenFallback)).sort((a, b) => a - b);
 }
 
 /**
@@ -929,7 +1003,7 @@ export async function executeTimelineVisualAudit(params: {
     inputProps: params.inputProps || {},
   });
 
-  const editorialContext = loadEditorialAuditContext(params.mediaDir, params.compositionId);
+  const editorialContext = loadEditorialAuditContext(params.mediaDir, params.compositionId, params.tsxSourcePath);
   const totalChapters = editorialContext && editorialContext.chapters.length > 0 ? editorialContext.chapters.length : undefined;
 
   let effectiveStartSec = params.startSec;
@@ -983,7 +1057,7 @@ export async function executeTimelineVisualAudit(params: {
   // Target tile size keeps text/subtitles sharp and readable while keeping each JPEG ~150-280 KB
   const tileW = params.highResTiles ? (isPortrait ? 300 : 440) : isPortrait ? 240 : 384;
   const tileH = params.highResTiles ? (isPortrait ? 532 : 248) : isPortrait ? 426 : 216;
-  const hasEditorialFooter = Boolean(editorialContext && editorialContext.scenes.length > 0);
+  const hasEditorialFooter = Boolean(editorialContext);
   const footerH = hasEditorialFooter ? 42 : 0;
   const fullTileH = tileH + footerH;
   const renderScale = Number(

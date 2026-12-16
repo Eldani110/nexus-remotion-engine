@@ -1962,8 +1962,9 @@ async function buildLiveCompositionFeedback(params: {
       };
     }
 
-    // Case B: Motion Graphics / Animated Video (> 5 frames) -> instant 3x2 HD storyboard + Chromium 1:1 collision map!
-    // Automatically chooses focused timestamps (on patched scene) or panoramic timestamps (across entire video)!
+    // Case B: Motion Graphics / Animated Video (> 5 frames) -> instant multi-scene HD storyboard (up to 4x4 = 16 scenes)
+    // + Chromium 1:1 DOM collision/alignment audit + spoken Whisper audio footer on every tile!
+    const isFocusedPatch = Array.isArray(patchedCharOffsets) && patchedCharOffsets.length > 0;
     const resolvedPreviewTs =
       Array.isArray(explicitTimestampsSec) && explicitTimestampsSec.length > 0
         ? explicitTimestampsSec
@@ -1972,19 +1973,24 @@ async function buildLiveCompositionFeedback(params: {
             fps: verified.fps,
             durationInFrames: verified.durationInFrames,
             patchedCharOffsets,
+            maxTiles: isFocusedPatch ? 6 : 16,
           });
     const hasExplicitTs = resolvedPreviewTs.length > 0;
+    const tileCount = resolvedPreviewTs.length;
+    const dynamicCols = tileCount > 9 ? 4 : 3;
+    const dynamicRows = tileCount > 12 ? 4 : tileCount > 6 ? 3 : 2;
     const auditRes = await executeTimelineVisualAudit({
       serveUrl,
       compositionId: verified.id,
       inputProps: defaultProps || undefined,
       stillsDir: STILLS_DIR,
+      mediaDir: MEDIA_DIR,
       baseUrl,
       tsxSourcePath,
       mode: hasExplicitTs ? "explicit" : "hybrid",
       ...(hasExplicitTs ? { timestampsSec: resolvedPreviewTs } : {}),
-      cols: 3,
-      rows: 2,
+      cols: dynamicCols,
+      rows: dynamicRows,
       page: 1,
       maxSheets: 1,
       concurrency: 3,
@@ -2019,8 +2025,8 @@ async function buildLiveCompositionFeedback(params: {
       timelineAuditHint: auditRes.timelineAuditHint,
       visualCheckHint:
         auditRes.passedVisualCheck && (auditRes.issueCount ?? 0) === 0
-          ? "Ya recibiste la hoja visual 3×2 en stills[] + auditoría Chromium 1:1 en esta misma respuesta (0 errores de layout). NO gastes turnos extra llamando a /stills ni a /audit-timeline para re-verificar los mismos frames; solo parchea si ves un defecto real o entrega ahora."
-          : "Ya recibiste la hoja visual 3×2 en stills[] + la lista exacta de issues[]. Corrige todos los defectos en UN SOLO patch_composition en lote sin llamar a /stills primero.",
+          ? `Ya recibiste la hoja visual ${dynamicCols}×${dynamicRows} (${tileCount} cuadros con frase hablada al pie) + auditoría Chromium 1:1 en esta misma respuesta (0 errores de layout/alineación). NO gastes turnos extra llamando a /stills ni a /audit-timeline para re-verificar los mismos frames; solo parchea si ves un defecto real o entrega ahora.`
+          : `Ya recibiste la hoja visual ${dynamicCols}×${dynamicRows} (${tileCount} cuadros) + la lista exacta de issues[] (colisiones, Safe Zone o desbalance vertical). Corrige todos los defectos en UN SOLO patch_composition en lote sin llamar a /stills primero.`,
       renderElapsedMs: Date.now() - tPrev,
       ...(assetReminders.length > 0 ? { assetReminders } : {}),
     };
@@ -7230,12 +7236,20 @@ apiRouter.post("/pipeline/prepare-assets", async (req, res) => {
                     ? Number(body.wordsPerCaption)
                     : 4,
             });
+            const compactWords = Array.isArray(tr.words)
+              ? tr.words.slice(0, 450).map((w: any) => ({
+                  w: String(w.word || "").trim(),
+                  s: Number(Number(w.startSec ?? w.start ?? 0).toFixed(2)),
+                  e: Number(Number(w.endSec ?? w.end ?? 0).toFixed(2)),
+                })).filter((w: any) => w.w.length > 0)
+              : [];
             transcription = {
               ok: true,
               cached: Boolean(tr.cached),
               durationSec: tr.durationSec,
               segments: tr.segments,
               captions: tr.captions,
+              ...(compactWords.length > 0 ? { words: compactWords } : {}),
             };
           } catch (trErr) {
             warnings.push(`Whisper timestamps falló: ${trErr instanceof Error ? trErr.message : String(trErr)}`);

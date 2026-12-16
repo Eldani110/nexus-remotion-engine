@@ -253,6 +253,27 @@ export function validateAndNormalizeComponentCode(
     }
   }
 
+  // VERTICAL REELS / SHORTS STRUCTURAL ALIGNMENT GUARDRAIL:
+  // Prevents freeform vertical Reels from stacking cards/text with raw `position: "absolute"` coordinates
+  // calculated by eye (which causes off-center misalignment, top-crammed dead space, and safe-zone bleed).
+  const isVerticalMotionVideo =
+    (meta?.height ?? 0) > (meta?.width ?? 0) &&
+    (meta?.durationInFrames ?? 0) > 20 &&
+    !/@nexus-youtube-modular\b/.test(code) &&
+    !/@nexus-design-composer\b/.test(code);
+
+  if (isVerticalMotionVideo) {
+    const usesSafeCanvas = /<SafeCanvas\b/.test(code) || /\buseSafeArea\s*\(/.test(code);
+    const absPosCount = (code.match(/\bposition\s*:\s*['"]absolute['"]/g) || []).length;
+    if (!usesSafeCanvas && absPosCount >= 4) {
+      return {
+        ok: false,
+        error:
+          "⛔ MAQUETACIÓN VERTICAL RECHAZADA (SIN <SafeCanvas>): Detectamos múltiples elementos con `position: 'absolute'` calculados a ojo en un Reel 9:16 sin usar `<SafeCanvas>` (esto produce desalineación, invasión de la botonera derecha de Reels/TikTok y grandes vacíos verticales). Importa `{ SafeCanvas, SafeStack, SafeRow, FitText }` desde `'../LayoutKit'` y envuelve cada escena en `<SafeCanvas preset=\"reels_tiktok\" justify=\"center\" align=\"center\" gap={28} background={...}>` (pon fondos/papel/B-roll en `background={...}` y subtítulos en `caption={...}` para que todo cuadre automáticamente dentro del eje seguro).",
+      };
+    }
+  }
+
   // ANTI-STICK-FIGURE GUARDRAIL (Applies to ALL videos, Reels & motion graphics!):
   // Reject crude hand-drawn inline <svg> illustrations (e.g. stick houses, poles, people made from <line>/<rect>/<path>).
   if (!/@nexus-design-composer\b/.test(code)) {

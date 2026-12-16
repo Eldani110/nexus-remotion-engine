@@ -339,7 +339,7 @@ function analyzeFrameDomGeometry(params: {
         const invRight = Math.round(right - safeRight);
         const maxInv = Math.max(invTop, invBottom, invLeft, invRight);
 
-        // Allow 18px soft tolerance before warning, >42px is an error on text
+        // Allow 18px soft tolerance before warning; in vertical Reels (>26px on text/cards) or >42px on landscape text is an error
         if (maxInv > 18 && maxBleed <= 10) {
           const zoneName =
             invBottom === maxInv
@@ -352,13 +352,17 @@ function analyzeFrameDomGeometry(params: {
           const key = `sz_${zoneName}_${Math.round(n.y / 50)}`;
           if (!seenSafeKeys.has(key)) {
             seenSafeKeys.add(key);
-            const severity: "error" | "warning" = n.hasDirectText && maxInv > 42 ? "error" : "warning";
+            const severity: "error" | "warning" =
+              (isVertical && maxInv > 26 && (n.hasDirectText || n.isCardOrBox)) ||
+              (n.hasDirectText && maxInv > 42)
+                ? "error"
+                : "warning";
             const clamped = clampRect(rect, width, height);
             defects.push({
               type: "safe_zone_violation",
               severity,
               message: `Invasión de Safe Zone ${zoneName} por ${maxInv}px: ${describeNode(n)}.`,
-              fixHint: "Envuelve la escena en <SafeCanvas> (invisible) o ajusta márgenes usando useSafeArea() para mantener aire limpio.",
+              fixHint: "Envuelve la escena en <SafeCanvas preset=\"reels_tiktok\" justify=\"center\" align=\"center\"> (invisible) y usa <SafeStack>/<SafeRow> en vez de coordenadas absolute para mantener alineación exacta.",
               box: clamped,
             });
             highlightBoxes.push({ ...clamped, severity });
@@ -483,17 +487,43 @@ function analyzeFrameDomGeometry(params: {
       bottomGapPct,
     };
 
-    // Flag severe vertical imbalance when 2+ foreground elements are crammed into one extreme corner leaving >62% dead void
-    if (stageNodes.length >= 2 && fillHeightPct < 32 && (topGapPct > 62 || bottomGapPct > 62)) {
+    // Flag severe vertical imbalance:
+    // - Vertical Reels: top-crammed or bottom-crammed leaving >36% dead void on the opposite side
+    // - General: tiny content crammed into one corner (<32% height and >55% empty opposite side)
+    const isTopCrammedReel = isVertical && stageNodes.length >= 2 && bottomGapPct > 36 && topGapPct < 12;
+    const isBottomCrammedReel = isVertical && stageNodes.length >= 2 && topGapPct > 36 && bottomGapPct < 12;
+    const isGeneralCornerCram = stageNodes.length >= 2 && fillHeightPct < 32 && (topGapPct > 55 || bottomGapPct > 55);
+    if (isTopCrammedReel || isBottomCrammedReel || isGeneralCornerCram) {
       const pushedWhere = topGapPct > bottomGapPct ? "abajo" : "arriba";
       const emptyPct = Math.round(Math.max(topGapPct, bottomGapPct));
+      const severity: "error" | "warning" = isVertical && emptyPct >= 40 ? "error" : "warning";
+      const box = clampRect({ x: minX, y: minY, w: envW, h: envH }, width, height);
       defects.push({
         type: "vertical_imbalance",
-        severity: "warning",
-        message: `Desbalance vertical: el contenido queda concentrado ${pushedWhere} (${fillHeightPct}% de altura útil) dejando ~${emptyPct}% de vacío en el lado opuesto.`,
-        fixHint: "Reequilibra la composición vertical (ej. justify='center' o distribuyendo peso visual arriba/abajo) salvo que sea un corte minimalista intencional.",
-        box: clampRect({ x: minX, y: minY, w: envW, h: envH }, width, height),
+        severity,
+        message: `Desbalance vertical: el contenido queda concentrado ${pushedWhere} (${fillHeightPct}% de altura útil) dejando ~${emptyPct}% de espacio vacío en el lado opuesto.`,
+        fixHint: "Centra la escena verticalmente usando <SafeCanvas justify=\"center\" align=\"center\" gap={28}> en lugar de apilar bloques con top fijo.",
+        box,
       });
+      highlightBoxes.push({ ...box, severity });
+    }
+
+    // Horizontal alignment drift check in vertical Reels (detects content shifted off the safe-zone optical axis)
+    if (isVertical && stageNodes.length >= 2) {
+      const safeW = Math.max(120, safeRight - safeLeft);
+      const safeCenterX = safeLeft + safeW / 2;
+      const stageCenterX = (minX + maxX) / 2;
+      const horizDriftPx = Math.round(stageCenterX - safeCenterX);
+      if (Math.abs(horizDriftPx) > Math.round(width * 0.11) && envW < safeW * 0.85) {
+        const dir = horizDriftPx > 0 ? "la derecha" : "la izquierda";
+        defects.push({
+          type: "cramped_edge",
+          severity: "warning",
+          message: `Desalineación horizontal: el bloque principal está corrido ${Math.abs(horizDriftPx)}px hacia ${dir} respecto al eje seguro.`,
+          fixHint: "Usa <SafeCanvas preset=\"reels_tiktok\" align=\"center\"> con <SafeStack>/<SafeRow> para alinear al centro óptico de la Safe Zone (no al centro bruto de 1080px).",
+          box: clampRect({ x: minX, y: minY, w: envW, h: envH }, width, height),
+        });
+      }
     }
   }
 
@@ -636,8 +666,18 @@ const DOM_SNAPSHOT_IIFE = `(function(canvasW, canvasH) {
     var tag = el.tagName.toLowerCase();
     if (skipTags[tag]) continue;
     if (isIgnoredByAttr(el)) continue;
-    if (getEffectiveOpacity(el) < 0.12) continue;
+    var effOp = getEffectiveOpacity(el);
+    if (effOp < 0.12) continue;
     var style = window.getComputedStyle(el);
+    var parsedFontSize = parseFloat(style.fontSize || "0") || 0;
+    // Ignore faint decorative giant background watermarks (e.g. huge ghost words behind foreground cards)
+    var colorAlpha = 1;
+    var rgbaMatch = (style.color || "").match(/rgba\([^,]+,[^,]+,[^,]+,\s*([\d.]+)\s*\)/i);
+    if (rgbaMatch) {
+      var ca = parseFloat(rgbaMatch[1]);
+      if (isFinite(ca)) colorAlpha = ca;
+    }
+    if (parsedFontSize >= 120 && effOp * colorAlpha <= 0.28) continue;
     var rect = el.getBoundingClientRect();
     if (rect.width < 10 || rect.height < 10) continue;
     var directText = "";
