@@ -82,10 +82,10 @@ export function getSafeAreaInsets(
     return {
       resolvedPreset,
       insets: {
-        top: Math.round(200 * scalePortrait),
-        bottom: Math.round(350 * scalePortrait),
-        left: Math.round(68 * scalePortrait),
-        right: Math.round(92 * scalePortrait), // Extra clearance for TikTok/Reels right action rail
+        top: Math.round(170 * scalePortrait),
+        bottom: Math.round(220 * scalePortrait),
+        left: Math.round(64 * scalePortrait),
+        right: Math.round(80 * scalePortrait), // Balanced vertical frame with right-rail clearance
       },
     };
   }
@@ -94,10 +94,10 @@ export function getSafeAreaInsets(
     return {
       resolvedPreset,
       insets: {
-        top: Math.round(180 * scalePortrait),
-        bottom: Math.round(330 * scalePortrait),
-        left: Math.round(64 * scalePortrait),
-        right: Math.round(88 * scalePortrait),
+        top: Math.round(160 * scalePortrait),
+        bottom: Math.round(210 * scalePortrait),
+        left: Math.round(60 * scalePortrait),
+        right: Math.round(76 * scalePortrait),
       },
     };
   }

@@ -421,10 +421,11 @@ function analyzeFrameDomGeometry(params: {
       // Require meaningful visual collision (>= 14% of the smaller element)
       if (overlapRatio < 0.14) continue;
 
-      // Avoid flagging subtle intentional badge pinned on corner of a photo/media unless BOTH have direct text
+      // Avoid flagging subtle intentional badge or decorative tape/accent pinned on corner of a photo/card
       const oneIsPureMedia = (a.isMedia && !a.hasDirectText) || (b.isMedia && !b.hasDirectText);
-      const smallerIsTinyOverlay = minArea < Math.max(areaA, areaB) * 0.14;
-      if (oneIsPureMedia && smallerIsTinyOverlay && !(a.hasDirectText && b.hasDirectText)) {
+      const neitherHasText = !a.hasDirectText && !b.hasDirectText;
+      const smallerIsTinyOverlay = minArea < Math.max(areaA, areaB) * 0.16;
+      if ((oneIsPureMedia || neitherHasText) && smallerIsTinyOverlay && !(a.hasDirectText && b.hasDirectText)) {
         continue;
       }
 
