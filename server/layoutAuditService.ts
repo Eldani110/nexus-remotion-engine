@@ -61,6 +61,8 @@ export interface FrameLayoutAuditResult {
   defects: LayoutDefect[];
   highlightBoxes: Array<CanvasRect & { severity: "error" | "warning" }>;
   textBoxes?: TextBoxSnapshot[];
+  /** Compact coordinate map of foreground elements sorted top-to-bottom (for zero-guesswork surgical fixes) */
+  spatialSummary?: string;
 }
 
 export interface CompositionLayoutAuditSummary {
@@ -74,6 +76,8 @@ export interface CompositionLayoutAuditSummary {
   byFrame: Record<number, FrameLayoutAuditResult>;
   issues: string[];
   warnings: string[];
+  /** Compact per-frame spatial coordinate maps for frames that had layout errors */
+  spatialReports?: Array<{ frame: number; timecode: string; layoutMap: string }>;
 }
 
 const STATIC_MIME: Record<string, string> = {
@@ -362,7 +366,7 @@ function analyzeFrameDomGeometry(params: {
               type: "safe_zone_violation",
               severity,
               message: `Invasión de Safe Zone ${zoneName} por ${maxInv}px: ${describeNode(n)}.`,
-              fixHint: "Envuelve la escena en <SafeCanvas preset=\"reels_tiktok\" justify=\"center\" align=\"center\"> (invisible) y usa <SafeStack>/<SafeRow> en vez de coordenadas absolute para mantener alineación exacta.",
+              fixHint: `Desplaza ${maxInv + 10}px hacia adentro desde el borde ${zoneName} (o envuelve en <SafeCanvas preset="reels_tiktok" justify="center" align="center">).`,
               box: clamped,
             });
             highlightBoxes.push({ ...clamped, severity });
@@ -447,14 +451,15 @@ function analyzeFrameDomGeometry(params: {
       const boxA = clampRect({ x: a.x, y: a.y, w: a.w, h: a.h }, width, height);
       const boxB = clampRect({ x: b.x, y: b.y, w: b.w, h: b.h }, width, height);
 
+      const pushPx = Math.round(oh + 24);
       defects.push({
         type: "element_overlap",
         severity,
-        message: `Colisión real (${Math.round(ow)}×${Math.round(oh)}px, ${Math.round(overlapRatio * 100)}%): ${describeNode(a)} se solapa con ${describeNode(b)}.`,
+        message: `Colisión real (${Math.round(ow)}×${Math.round(oh)}px, ${Math.round(overlapRatio * 100)}%): ${describeNode(a)} [y=${Math.round(a.y)}..${Math.round(a.y + a.h)}] se solapa con ${describeNode(b)} [y=${Math.round(b.y)}..${Math.round(b.y + b.h)}].`,
         fixHint:
           a.isCaptionCandidate || b.isCaptionCandidate
-            ? "Separa los subtítulos en el slot `caption` de <SafeCanvas> para que jamás pisen el contenido central."
-            : "Evita coordenadas absolutas superpuestas: coloca ambos bloques en un flujo flex (<SafeStack>/<SafeRow>) con `gap` o separa sus rangos verticales.",
+            ? `Sube el bloque superior al menos ${pushPx}px o coloca el subtítulo en <SafeCanvas caption={...} reserveCaptionHeight={190}>.`
+            : `Separa ambos bloques al menos +${pushPx}px en Y (o reduce la altura del bloque superior en ${pushPx}px) usando <SafeStack gap={24}>.`,
         box: interRect,
         secondBox: boxB,
       });
@@ -488,22 +493,23 @@ function analyzeFrameDomGeometry(params: {
       bottomGapPct,
     };
 
-    // Flag severe vertical imbalance:
-    // - Vertical Reels: top-crammed or bottom-crammed leaving >36% dead void on the opposite side
-    // - General: tiny content crammed into one corner (<32% height and >55% empty opposite side)
-    const isTopCrammedReel = isVertical && stageNodes.length >= 2 && bottomGapPct > 36 && topGapPct < 12;
-    const isBottomCrammedReel = isVertical && stageNodes.length >= 2 && topGapPct > 36 && bottomGapPct < 12;
-    const isGeneralCornerCram = stageNodes.length >= 2 && fillHeightPct < 32 && (topGapPct > 55 || bottomGapPct > 55);
+    // Flag severe vertical imbalance ONLY when content is genuinely lopsided toward one extreme
+    // (centered minimalist scenes where |topGapPct - bottomGapPct| <= 16 are clean design, NOT imbalance!)
+    const asymmetryPct = Math.abs(topGapPct - bottomGapPct);
+    const isTopCrammedReel = isVertical && stageNodes.length >= 2 && asymmetryPct > 24 && bottomGapPct > 38 && topGapPct < 14;
+    const isBottomCrammedReel = isVertical && stageNodes.length >= 2 && asymmetryPct > 24 && topGapPct > 38 && bottomGapPct < 14;
+    const isGeneralCornerCram = stageNodes.length >= 2 && asymmetryPct > 30 && fillHeightPct < 32 && (topGapPct > 55 || bottomGapPct > 55);
     if (isTopCrammedReel || isBottomCrammedReel || isGeneralCornerCram) {
       const pushedWhere = topGapPct > bottomGapPct ? "abajo" : "arriba";
       const emptyPct = Math.round(Math.max(topGapPct, bottomGapPct));
-      const severity: "error" | "warning" = isVertical && emptyPct >= 40 ? "error" : "warning";
+      const shiftPx = Math.round(((Math.abs(topGapPct - bottomGapPct) / 2) / 100) * safeH);
+      const severity: "error" | "warning" = isVertical && emptyPct >= 42 ? "error" : "warning";
       const box = clampRect({ x: minX, y: minY, w: envW, h: envH }, width, height);
       defects.push({
         type: "vertical_imbalance",
         severity,
-        message: `Desbalance vertical: el contenido queda concentrado ${pushedWhere} (${fillHeightPct}% de altura útil) dejando ~${emptyPct}% de espacio vacío en el lado opuesto.`,
-        fixHint: "Centra la escena verticalmente usando <SafeCanvas justify=\"center\" align=\"center\" gap={28}> en lugar de apilar bloques con top fijo.",
+        message: `Desbalance vertical: el contenido queda cargado ${pushedWhere} (topGap=${topGapPct}%, bottomGap=${bottomGapPct}%) dejando ~${emptyPct}% de vacío en el lado opuesto.`,
+        fixHint: `Desplaza el bloque ~${shiftPx}px hacia el centro vertical (o usa <SafeCanvas justify="center" align="center"> sin top fijo).`,
         box,
       });
       highlightBoxes.push({ ...box, severity });
@@ -576,6 +582,20 @@ function analyzeFrameDomGeometry(params: {
       hasStroke: n.hasStroke,
     }));
 
+  // Compact coordinate map for frames with defects so the agent fixes exact pixels in 1 round
+  let spatialSummary: string | undefined;
+  if (errorCount > 0 || warningCount > 0) {
+    const ordered = [...foreground]
+      .filter((n) => n.hasDirectText || n.isMedia || (n.isCardOrBox && n.w * n.h < canvasArea * 0.55))
+      .sort((a, b) => a.y - b.y || a.x - b.x)
+      .slice(0, 10);
+    const lines = ordered.map(
+      (n) =>
+        `[y=${Math.round(n.y)}..${Math.round(n.y + n.h)}, x=${Math.round(n.x)}..${Math.round(n.x + n.w)}, ${Math.round(n.w)}×${Math.round(n.h)}${n.fontSize ? `, fs=${Math.round(n.fontSize)}` : ""}${n.isCaptionCandidate ? ", CAPTION" : ""}] ${describeNode(n)}`,
+    );
+    spatialSummary = `SafeZone(${resolvedPreset}): x=${safeLeft}..${safeRight} (w=${safeRight - safeLeft}), y=${safeTop}..${safeBottom} (h=${safeBottom - safeTop}) | ${lines.join(" ; ")}`;
+  }
+
   return {
     frame,
     timeSec,
@@ -590,6 +610,7 @@ function analyzeFrameDomGeometry(params: {
     defects: sortedDefects,
     highlightBoxes: highlightBoxes.slice(0, 12),
     textBoxes,
+    ...(spatialSummary ? { spatialSummary } : {}),
   };
 }
 
@@ -1012,9 +1033,84 @@ export async function auditCompositionLayoutGeometry(params: {
       }
     }
 
+    // Temporal Anti-Vibration Sensor (CAPTION_PUSHES_STAGE):
+    // Probes up to 2 frames +18 frames later (~0.6s) inside the same Chromium tab to detect if
+    // the exact same main headline jumps vertically (>= 14px) when captions appear/resize!
+    if (composition.height > composition.width && uniqueFrames.length >= 2 && composition.durationInFrames > 45) {
+      const candidateFrames = uniqueFrames
+        .filter((f) => f >= 20 && f + 18 < composition.durationInFrames - 5)
+        .filter((f) => {
+          const rep = byFrame[f];
+          return Boolean(rep?.textBoxes && rep.textBoxes.some((tb) => tb.fontSize >= 42 && tb.y < composition.height * 0.65));
+        });
+      const probeList =
+        candidateFrames.length <= 2
+          ? candidateFrames
+          : [candidateFrames[0], candidateFrames[Math.floor(candidateFrames.length / 2)]];
+
+      for (const f1 of probeList) {
+        const f2 = f1 + 18;
+        try {
+          await cdpEval(
+            page,
+            (f: number, compId: string) => {
+              const w = window as any;
+              if (typeof w.remotion_setFrame === "function") w.remotion_setFrame(f, compId, 0);
+            },
+            f2,
+            composition.id,
+          );
+          await waitForExpr(
+            page,
+            "window.remotion_renderReady === true || window.remotion_cancelledError !== undefined",
+            4_000,
+          );
+          await cdpEval(
+            page,
+            () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
+          );
+          const snap2: RawDomFrameSnapshot = await cdpEvalExpr<RawDomFrameSnapshot>(
+            page,
+            `${DOM_SNAPSHOT_IIFE}(${composition.width}, ${composition.height})`,
+          );
+          const rep1 = byFrame[f1];
+          const rep2 = analyzeFrameDomGeometry({
+            snapshot: snap2,
+            width: composition.width,
+            height: composition.height,
+            frame: f2,
+            fps: composition.fps,
+            requestedPreset,
+          });
+          for (const tb1 of rep1.textBoxes || []) {
+            if (tb1.fontSize < 42 || tb1.y >= composition.height * 0.65) continue;
+            const match2 = (rep2.textBoxes || []).find(
+              (tb2) => tb2.text === tb1.text && Math.abs(tb2.fontSize - tb1.fontSize) <= 2,
+            );
+            if (!match2) continue;
+            const dy = Math.round(Math.abs(match2.y - tb1.y));
+            if (dy >= 14 && dy <= 140) {
+              issues.push(
+                `[${rep1.timecode} f${f1}→f${f2}] CAPTION_PUSHES_STAGE: el titular "${tb1.text.slice(0, 32)}" saltó ${dy}px en Y entre cuadros consecutivos (vibración vertical). → Coloca los subtítulos en <SafeCanvas caption={...} reserveCaptionHeight={190}> con altura fija y evita springs con rebote en subtítulos.`,
+              );
+              rep1.errorCount += 1;
+              rep1.passed = false;
+              break;
+            }
+          }
+        } catch {
+          // Non-fatal temporal probe
+        }
+      }
+    }
+
     const allResults = Object.values(byFrame);
     const totalErrors = allResults.reduce((sum, r) => sum + r.errorCount, 0);
     const totalWarnings = allResults.reduce((sum, r) => sum + r.warningCount, 0);
+    const spatialReports = allResults
+      .filter((r) => r.errorCount > 0 && r.spatialSummary)
+      .slice(0, 6)
+      .map((r) => ({ frame: r.frame, timecode: r.timecode, layoutMap: r.spatialSummary! }));
 
     return {
       auditedFrames: allResults.length,
@@ -1027,6 +1123,7 @@ export async function auditCompositionLayoutGeometry(params: {
       byFrame,
       issues: issues.slice(0, 24),
       warnings: warnings.slice(0, 16),
+      ...(spatialReports.length > 0 ? { spatialReports } : {}),
     };
   } finally {
     if (page) {

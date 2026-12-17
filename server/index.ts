@@ -1668,10 +1668,13 @@ apiRouter.post("/rebuild", async (_req, res) => {
 
 // Tracks consecutive polish patch rounds per custom composition to prevent endless micro-tweak loops (#5)
 const customPatchRoundTracker = new Map<string, { count: number; lastAt: number }>();
+// Remembers timestamps of frames that had DOM layout errors in the previous round so patch_composition re-audits ALL of them!
+const lastFailedTimestampsByComp = new Map<string, number[]>();
 const PATCH_ROUND_TTL_MS = 15 * 60 * 1000;
 
 function resetCustomPatchRounds(compId: string): void {
   customPatchRoundTracker.delete(compId);
+  lastFailedTimestampsByComp.delete(compId);
 }
 
 function incrementCustomPatchRounds(compId: string): number {
@@ -1963,9 +1966,10 @@ async function buildLiveCompositionFeedback(params: {
     }
 
     // Case B: Motion Graphics / Animated Video (> 5 frames) -> instant multi-scene HD storyboard (up to 4x4 = 16 scenes)
-    // + Chromium 1:1 DOM collision/alignment audit + spoken Whisper audio footer on every tile!
+    // + Chromium 1:1 DOM collision/alignment/anti-vibration audit + spoken Whisper audio footer on every tile!
     const isFocusedPatch = Array.isArray(patchedCharOffsets) && patchedCharOffsets.length > 0;
-    const resolvedPreviewTs =
+    const prevFailedTs = isFocusedPatch ? (lastFailedTimestampsByComp.get(verified.id) || []) : [];
+    const autoPickedTs =
       Array.isArray(explicitTimestampsSec) && explicitTimestampsSec.length > 0
         ? explicitTimestampsSec
         : pickSmartTsxPreviewTimestamps({
@@ -1975,6 +1979,14 @@ async function buildLiveCompositionFeedback(params: {
             patchedCharOffsets,
             maxTiles: isFocusedPatch ? 6 : 16,
           });
+    // Merge all previously failed timestamps into the patch re-audit (deduplicated within 0.3s, up to 9 tiles = 3x3)
+    const mergedTs: number[] = [];
+    for (const t of [...prevFailedTs.slice(0, 6), ...autoPickedTs]) {
+      if (!Number.isFinite(t)) continue;
+      if (!mergedTs.some((x) => Math.abs(x - t) < 0.3)) mergedTs.push(Number(t.toFixed(2)));
+    }
+    mergedTs.sort((a, b) => a - b);
+    const resolvedPreviewTs = isFocusedPatch ? mergedTs.slice(0, 9) : mergedTs.slice(0, 16);
     const hasExplicitTs = resolvedPreviewTs.length > 0;
     const tileCount = resolvedPreviewTs.length;
     const dynamicCols = tileCount > 9 ? 4 : 3;
@@ -2000,6 +2012,17 @@ async function buildLiveCompositionFeedback(params: {
       drawGuides: true,
       highResTiles: false,
     });
+
+    // Remember which timestamps still have errors for the next patch_composition re-audit
+    const failedFramesNow = (auditRes.sheets || [])
+      .flatMap((s) => s.frames || [])
+      .filter((f) => (f.layoutErrorCount || 0) > 0 || f.status === "layout_issue")
+      .map((f) => f.timeSec);
+    if (failedFramesNow.length > 0) {
+      lastFailedTimestampsByComp.set(verified.id, Array.from(new Set(failedFramesNow)).slice(0, 8));
+    } else if (auditRes.passedVisualCheck && (auditRes.issueCount ?? 0) === 0) {
+      lastFailedTimestampsByComp.delete(verified.id);
+    }
 
     // Non-blocking reminder if agent hand-drew complex <svg> illustrations instead of downloading real assets!
     const svgShapeCount = (tsxCode.match(/<(?:path|polygon|ellipse|rect|circle)\b/gi) || []).length;

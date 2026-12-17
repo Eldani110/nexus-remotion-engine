@@ -1602,6 +1602,7 @@ export async function executeTimelineVisualAudit(params: {
               elapsedMs: layoutSummary.elapsedMs,
               issues: layoutSummary.issues,
               warnings: layoutSummary.warnings,
+              ...(layoutSummary.spatialReports ? { spatialReports: layoutSummary.spatialReports } : {}),
             },
           }
         : {}),
