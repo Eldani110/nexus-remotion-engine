@@ -548,6 +548,29 @@ function extractSceneMidpointsFromTsx(tsxPath: string | undefined, fps: number, 
       }
     }
 
+    // Pattern 6: Beat arrays with sequential start times `{ s: 0.00, ... }` (common in Reels using <Series>)
+    if (points.length < 3) {
+      const beatStarts: number[] = [];
+      const beatStartRe = /\{\s*(?:s|startSec|start)\s*:\s*(\d+(?:\.\d+)?)\s*,/g;
+      while ((m = beatStartRe.exec(src)) !== null) {
+        const st = Number(m[1]);
+        if (Number.isFinite(st) && st >= 0 && st < durationSec) {
+          if (beatStarts.length === 0 || st > beatStarts[beatStarts.length - 1] + 0.25) {
+            beatStarts.push(st);
+          }
+        }
+      }
+      if (beatStarts.length >= 3) {
+        for (let i = 0; i < beatStarts.length; i++) {
+          const st = beatStarts[i];
+          const en = i < beatStarts.length - 1 ? beatStarts[i + 1] : durationSec;
+          if (en > st + 0.25) {
+            points.push(Number(((st + en) / 2).toFixed(2)));
+          }
+        }
+      }
+    }
+
     // Deduplicate sorted points separated by >= 0.4s (never drop short 2-4s scenes!)
     points.sort((a, b) => a - b);
     const deduped: number[] = [];
@@ -557,6 +580,77 @@ function extractSceneMidpointsFromTsx(tsxPath: string | undefined, fps: number, 
       }
     }
     return deduped;
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Extracts explicit [startSec, endSec] scene ranges from a custom TSX composition
+ * so `mode: "motion"` can emit [15% | 50% | 85%] per scene on Reels just like YouTube.
+ */
+function extractTsxSceneRanges(
+  tsxPath: string | undefined,
+  fps: number,
+  durationSec: number,
+): Array<{ id: string; startSec: number; endSec: number }> {
+  if (!tsxPath || !fs.existsSync(tsxPath)) return [];
+  try {
+    const src = fs.readFileSync(tsxPath, "utf-8");
+    const ranges: Array<{ startSec: number; endSec: number }> = [];
+    let m: RegExpExecArray | null;
+
+    // 1. Explicit { s, e } / { startSec, endSec }
+    const objRangeRe = /\{\s*(?:s|startSec|start)\s*:\s*(\d+(?:\.\d+)?)\s*,\s*(?:e|endSec|end)\s*:\s*(\d+(?:\.\d+)?)\b/g;
+    while ((m = objRangeRe.exec(src)) !== null) {
+      const a = Number(m[1]);
+      const b = Number(m[2]);
+      if (Number.isFinite(a) && Number.isFinite(b) && b > a + 0.25 && a < durationSec) {
+        ranges.push({ startSec: a, endSec: Math.min(durationSec, b) });
+      }
+    }
+
+    // 2. Sequential beat arrays `{ s: 0.00, ... }` (e.g. BEATS + <Series>)
+    if (ranges.length < 3) {
+      const beatStarts: number[] = [];
+      const beatStartRe = /\{\s*(?:s|startSec|start)\s*:\s*(\d+(?:\.\d+)?)\s*,/g;
+      while ((m = beatStartRe.exec(src)) !== null) {
+        const st = Number(m[1]);
+        if (Number.isFinite(st) && st >= 0 && st < durationSec) {
+          if (beatStarts.length === 0 || st > beatStarts[beatStarts.length - 1] + 0.25) {
+            beatStarts.push(st);
+          }
+        }
+      }
+      if (beatStarts.length >= 3) {
+        for (let i = 0; i < beatStarts.length; i++) {
+          const st = beatStarts[i];
+          const en = i < beatStarts.length - 1 ? beatStarts[i + 1] : durationSec;
+          if (en > st + 0.25) ranges.push({ startSec: st, endSec: en });
+        }
+      }
+    }
+
+    // 3. <Sequence from={...} durationInFrames={...}>
+    if (ranges.length < 3) {
+      const seqRe = /<Sequence\b[^>]*\bfrom=\{\s*(\d+)\s*\}[^>]*\bdurationInFrames=\{\s*(\d+)\s*\}/g;
+      while ((m = seqRe.exec(src)) !== null) {
+        const fromF = Number(m[1]);
+        const durF = Number(m[2]);
+        if (Number.isFinite(fromF) && Number.isFinite(durF) && durF >= 12) {
+          const st = fromF / fps;
+          const en = Math.min(durationSec, (fromF + durF) / fps);
+          if (en > st + 0.25 && st < durationSec) ranges.push({ startSec: st, endSec: en });
+        }
+      }
+    }
+
+    ranges.sort((a, b) => a.startSec - b.startSec);
+    return ranges.map((r, idx) => ({
+      id: `scene_${idx + 1}`,
+      startSec: Number(r.startSec.toFixed(2)),
+      endSec: Number(r.endSec.toFixed(2)),
+    }));
   } catch {
     return [];
   }
@@ -778,8 +872,15 @@ function buildAuditSamplePlan(params: {
     const modularScenes = (params.editorialContext?.scenes || []).filter(
       (s) => s.endSec > rangeStartSec + 0.05 && s.startSec < rangeEndSec - 0.05,
     );
-    if (modularScenes.length > 0) {
-      for (const sc of modularScenes) {
+    const tsxScenes =
+      modularScenes.length === 0
+        ? extractTsxSceneRanges(params.tsxSourcePath, params.fps, totalDurSec).filter(
+            (s) => s.endSec > rangeStartSec + 0.05 && s.startSec < rangeEndSec - 0.05,
+          )
+        : [];
+    const effectiveMotionScenes = modularScenes.length > 0 ? modularScenes : tsxScenes;
+    if (effectiveMotionScenes.length > 0) {
+      for (const sc of effectiveMotionScenes) {
         const dur = Math.max(0.6, sc.endSec - sc.startSec);
         const stops: Array<{ frac: number; role: "15%" | "50%" | "85%"; src: TimelineSamplePoint["source"] }> = [
           { frac: 0.15, role: "15%", src: "motion_start" },
@@ -1026,12 +1127,17 @@ export async function executeTimelineVisualAudit(params: {
   const isPortrait = composition.height > composition.width;
   const isMotionMode = params.mode === "motion";
   // In motion filmstrip mode, 3 columns = 1 complete scene [15% | 50% | 85%] per row!
+  // For vertical Reels (9:16), default to crisp 2x2 sheets (4 large tiles/sheet, ~4x more pixel area)
+  // while keeping landscape YouTube (16:9) sheets 100% untouched (4x4 / 3x4).
   const cols = isMotionMode
     ? 3
-    : Math.max(2, Math.min(5, Math.round(params.cols ?? 4)));
-  const rows = Math.max(2, Math.min(5, Math.round(params.rows ?? (isMotionMode ? 4 : isPortrait ? 3 : 4))));
+    : Math.max(2, Math.min(5, Math.round(params.cols ?? (isPortrait ? 2 : 4))));
+  const rows = Math.max(
+    2,
+    Math.min(5, Math.round(params.rows ?? (isMotionMode ? (isPortrait ? 2 : 4) : isPortrait ? 2 : 4))),
+  );
   const tilesPerSheet = cols * rows;
-  const maxSheets = Math.max(1, Math.min(10, Math.round(params.maxSheets ?? (isMotionMode ? 4 : 8))));
+  const maxSheets = Math.max(1, Math.min(12, Math.round(params.maxSheets ?? (isMotionMode ? (isPortrait ? 6 : 4) : 8))));
   const maxFramesPerPage = tilesPerSheet * maxSheets;
   const page = Math.max(1, Math.round(params.page ?? 1));
   const concurrency = Math.max(1, Math.min(5, Math.round(params.concurrency ?? 3)));
@@ -1054,9 +1160,26 @@ export async function executeTimelineVisualAudit(params: {
   const pageStartIdx = (safePage - 1) * maxFramesPerPage;
   const pagePoints = allPoints.slice(pageStartIdx, pageStartIdx + maxFramesPerPage);
 
-  // Target tile size keeps text/subtitles sharp and readable while keeping each JPEG ~150-280 KB
-  const tileW = params.highResTiles ? (isPortrait ? 300 : 440) : isPortrait ? 240 : 384;
-  const tileH = params.highResTiles ? (isPortrait ? 532 : 248) : isPortrait ? 426 : 216;
+  // Target tile size: vertical 2x2 Reels get large sharp 500x888 tiles so VLMs see fine lines, cutouts & kerning;
+  // landscape YouTube (16:9) stays at its proven 384x216 / 440x248 sizing.
+  const tileW = isPortrait
+    ? cols <= 2
+      ? 500
+      : params.highResTiles || isMotionMode
+        ? 340
+        : 280
+    : params.highResTiles
+      ? 440
+      : 384;
+  const tileH = isPortrait
+    ? cols <= 2
+      ? 888
+      : params.highResTiles || isMotionMode
+        ? 604
+        : 498
+    : params.highResTiles
+      ? 248
+      : 216;
   const hasEditorialFooter = Boolean(editorialContext);
   const footerH = hasEditorialFooter ? 42 : 0;
   const fullTileH = tileH + footerH;

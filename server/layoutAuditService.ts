@@ -12,7 +12,9 @@ export type LayoutDefectType =
   | "text_clipping"
   | "cramped_edge"
   | "vertical_imbalance"
-  | "floating_subject";
+  | "floating_subject"
+  | "strike_overshoot"
+  | "cramped_word_gap";
 
 export interface CanvasRect {
   x: number;
@@ -163,6 +165,7 @@ interface RawDomNodeInfo {
   hasDirectText: boolean;
   isCardOrBox: boolean;
   isMedia: boolean;
+  isThinBar?: boolean;
   isCaptionCandidate: boolean;
   x: number;
   y: number;
@@ -561,6 +564,89 @@ function analyzeFrameDomGeometry(params: {
     }
   }
 
+  // 5. Strike-through / Underline Overshoot Detector (`strike_overshoot`):
+  // Catches thin horizontal bars (2-14px tall) placed over/under text inside a flex:1 wrapper
+  // where width:'100%' stretches far past the actual text width into empty space.
+  const seenStrikeParents = new Set<number>();
+  for (const bar of nodes) {
+    if (!bar.isThinBar || bar.parentIdx < 0 || seenStrikeParents.has(bar.parentIdx)) continue;
+    const barCenterY = bar.y + bar.h / 2;
+    const siblingTexts = nodes.filter(
+      (t) =>
+        t.hasDirectText &&
+        t.parentIdx === bar.parentIdx &&
+        t.text.trim().length >= 2 &&
+        barCenterY >= t.y - 4 &&
+        barCenterY <= t.y + t.h + 18,
+    );
+    if (siblingTexts.length === 0) continue;
+    const minTextX = Math.min(...siblingTexts.map((t) => t.x));
+    const maxTextRight = Math.max(...siblingTexts.map((t) => t.x + t.w));
+    const textSpanW = Math.max(1, maxTextRight - minTextX);
+    const overshootPx = Math.round(bar.w - textSpanW);
+    if (overshootPx > 32 && bar.w > textSpanW * 1.25) {
+      seenStrikeParents.add(bar.parentIdx);
+      const box = clampRect({ x: bar.x, y: Math.min(bar.y, siblingTexts[0].y), w: bar.w, h: Math.max(bar.h + 12, siblingTexts[0].h) }, width, height);
+      defects.push({
+        type: "strike_overshoot",
+        severity: "error",
+        message: `Línea de tachado/subrayado (${Math.round(bar.w)}px) sobrepasa el texto ${describeNode(siblingTexts[0])} (${Math.round(textSpanW)}px) por ${overshootPx}px.`,
+        fixHint: "Envuelve el <span> del texto en un contenedor con display: 'inline-block' y position: 'relative' (NO flex: 1) para que width: '100%' de la línea mida exactamente el texto.",
+        box,
+      });
+      highlightBoxes.push({ ...box, severity: "error" });
+    }
+  }
+
+  // 6. Cramped Word-Gap Detector (`cramped_word_gap`):
+  // Catches flex-row word-by-word typography where `columnGap: '0.26em'` was placed on a flex <div>
+  // WITHOUT fontSize (making 0.26em = 0.26 * 16px = 4px so words visually glue together like "LOFUNARON").
+  const wordsByParent = new Map<number, RawDomNodeInfo[]>();
+  for (const n of foreground) {
+    if (!n.hasDirectText || n.parentIdx < 0 || n.fontSize < 24) continue;
+    const trimmed = n.text.trim();
+    if (!trimmed || trimmed.length > 28 || /\s/.test(trimmed)) continue;
+    const arr = wordsByParent.get(n.parentIdx) || [];
+    arr.push(n);
+    wordsByParent.set(n.parentIdx, arr);
+  }
+  for (const [, wordNodes] of wordsByParent) {
+    if (wordNodes.length < 2) continue;
+    const sorted = [...wordNodes].sort((a, b) => a.y - b.y || a.x - b.x);
+    let reportedParent = false;
+    for (let i = 0; i < sorted.length - 1 && !reportedParent; i++) {
+      const a = sorted[i];
+      const b = sorted[i + 1];
+      const maxFs = Math.max(a.fontSize, b.fontSize);
+      const minFs = Math.min(a.fontSize, b.fontSize);
+      if (Math.abs(a.y - b.y) > maxFs * 0.45) continue;
+      const gap = b.x - (a.x + a.w);
+      const minExpectedGap = Math.max(6, Math.round(minFs * 0.14));
+      if (gap >= -2 && gap < minExpectedGap) {
+        reportedParent = true;
+        const box = clampRect(
+          {
+            x: a.x,
+            y: Math.min(a.y, b.y),
+            w: Math.max(a.x + a.w, b.x + b.w) - a.x,
+            h: Math.max(a.y + a.h, b.y + b.h) - Math.min(a.y, b.y),
+          },
+          width,
+          height,
+        );
+        const recGapPx = Math.max(12, Math.round(minFs * 0.28));
+        defects.push({
+          type: "cramped_word_gap",
+          severity: "error",
+          message: `Palabras pegadas sin espacio visible (${Math.round(gap)}px entre "${a.text.trim()}" y "${b.text.trim()}" a fontSize=${Math.round(minFs)}px).`,
+          fixHint: `Usaste columnGap en 'em' sobre un <div> flex sin fontSize (donde 1em = 16px, dejando ~4px). Cambia a columnGap: ${recGapPx} (en píxeles) o declara fontSize: ${Math.round(minFs)} en el <div> flex padre.`,
+          box,
+        });
+        highlightBoxes.push({ ...box, severity: "error" });
+      }
+    }
+  }
+
   // Cap defects per frame so output stays razor-focused and readable for the agent
   const sortedDefects = [
     ...defects.filter((d) => d.severity === "error"),
@@ -701,7 +787,12 @@ const DOM_SNAPSHOT_IIFE = `(function(canvasW, canvasH) {
     }
     if (parsedFontSize >= 120 && effOp * colorAlpha <= 0.28) continue;
     var rect = el.getBoundingClientRect();
-    if (rect.width < 10 || rect.height < 10) continue;
+    var isThinBar =
+      rect.width >= 36 &&
+      rect.height >= 2 &&
+      rect.height <= 14 &&
+      rect.width / Math.max(1, rect.height) >= 5;
+    if (!isThinBar && (rect.width < 10 || rect.height < 10)) continue;
     var directText = "";
     var children = el.childNodes;
     for (var c = 0; c < children.length; c++) {
@@ -719,13 +810,15 @@ const DOM_SNAPSHOT_IIFE = `(function(canvasW, canvasH) {
     var hasVisibleBorder =
       parseFloat(style.borderTopWidth || "0") > 0 ||
       parseFloat(style.borderLeftWidth || "0") > 0;
+    var isThinStrikeOrRule = isThinBar && !hasDirectText && !isMedia && (hasVisibleBg || hasVisibleBorder);
     var isCardOrBox =
+      !isThinStrikeOrRule &&
       !hasDirectText &&
       !isMedia &&
       (hasVisibleBg || hasVisibleBorder) &&
       rect.width < canvasW * 0.94 &&
       rect.height < canvasH * 0.86;
-    if (!hasDirectText && !isMedia && !isCardOrBox) continue;
+    if (!hasDirectText && !isMedia && !isCardOrBox && !isThinStrikeOrRule) continue;
     var innerTxt = (el.innerText || "").trim();
     var centerX = rect.left + rect.width / 2;
     var centeredHoriz = Math.abs(centerX - canvasW / 2) < canvasW * 0.18;
@@ -751,6 +844,7 @@ const DOM_SNAPSHOT_IIFE = `(function(canvasW, canvasH) {
       hasDirectText: hasDirectText,
       isCardOrBox: isCardOrBox,
       isMedia: isMedia,
+      isThinBar: isThinStrikeOrRule,
       isCaptionCandidate: isCaptionCandidate,
       x: rect.left,
       y: rect.top,

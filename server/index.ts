@@ -1986,11 +1986,15 @@ async function buildLiveCompositionFeedback(params: {
       if (!mergedTs.some((x) => Math.abs(x - t) < 0.3)) mergedTs.push(Number(t.toFixed(2)));
     }
     mergedTs.sort((a, b) => a - b);
-    const resolvedPreviewTs = isFocusedPatch ? mergedTs.slice(0, 9) : mergedTs.slice(0, 16);
+    const resolvedPreviewTs = isFocusedPatch ? mergedTs.slice(0, 8) : mergedTs.slice(0, 16);
     const hasExplicitTs = resolvedPreviewTs.length > 0;
     const tileCount = resolvedPreviewTs.length;
-    const dynamicCols = tileCount > 9 ? 4 : 3;
-    const dynamicRows = tileCount > 12 ? 4 : tileCount > 6 ? 3 : 2;
+    const isPortraitComp = (verified.height || 0) > (verified.width || 0);
+    // Vertical Reels (9:16): crisp 2x2 sheets (4 large 500x888 tiles/sheet) so the VLM clearly sees fine lines, kerning & cutouts.
+    // Landscape (16:9 / YouTube): keep single-sheet 3x2..4x4 untouched.
+    const dynamicCols = isPortraitComp ? 2 : tileCount > 9 ? 4 : 3;
+    const dynamicRows = isPortraitComp ? 2 : tileCount > 12 ? 4 : tileCount > 6 ? 3 : 2;
+    const dynamicMaxSheets = isPortraitComp ? Math.max(1, Math.min(4, Math.ceil(Math.max(1, tileCount) / 4))) : 1;
     const auditRes = await executeTimelineVisualAudit({
       serveUrl,
       compositionId: verified.id,
@@ -2004,7 +2008,7 @@ async function buildLiveCompositionFeedback(params: {
       cols: dynamicCols,
       rows: dynamicRows,
       page: 1,
-      maxSheets: 1,
+      maxSheets: dynamicMaxSheets,
       concurrency: 3,
       returnBase64: true,
       checkLayout: true,
@@ -2013,10 +2017,17 @@ async function buildLiveCompositionFeedback(params: {
       highResTiles: false,
     });
 
-    // Remember which timestamps still have errors for the next patch_composition re-audit
+    // Remember ALL frames that failed (layout, render !ERROR, black/blank) for the next patch_composition re-audit
     const failedFramesNow = (auditRes.sheets || [])
       .flatMap((s) => s.frames || [])
-      .filter((f) => (f.layoutErrorCount || 0) > 0 || f.status === "layout_issue")
+      .filter(
+        (f) =>
+          (f.layoutErrorCount || 0) > 0 ||
+          f.status === "layout_issue" ||
+          f.status === "render_error" ||
+          f.status === "black_frame" ||
+          f.status === "blank_solid_frame",
+      )
       .map((f) => f.timeSec);
     if (failedFramesNow.length > 0) {
       lastFailedTimestampsByComp.set(verified.id, Array.from(new Set(failedFramesNow)).slice(0, 8));
