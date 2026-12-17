@@ -1,5 +1,5 @@
-import React, { useMemo } from "react";
-import { AbsoluteFill, interpolate, spring, useCurrentFrame, useVideoConfig } from "remotion";
+import React, { createContext, useContext, useMemo } from "react";
+import { AbsoluteFill, Easing, interpolate, spring, useCurrentFrame, useVideoConfig } from "remotion";
 
 /**
  * LayoutKit — Invisible Spatial Guardrails & Style-Agnostic Auto-Fitting Typography for Remotion.
@@ -1063,6 +1063,311 @@ export const SmartCaptions: React.FC<SmartCaptionsProps> = ({
           );
         })}
       </div>
+    </div>
+  );
+};
+
+// ============================================================================
+// MotionScene & MotionItem — Official 30fps Physics Animation Kit (Zero Lag, Auto Exit)
+// ============================================================================
+
+export type MotionEnterPreset =
+  | "slide-up"
+  | "slide-down"
+  | "slide-left"
+  | "slide-right"
+  | "pop"
+  | "zoom-in"
+  | "blur-in"
+  | "stamp"
+  | "wipe-x"
+  | "fade"
+  | "none";
+
+export type MotionExitPreset =
+  | "fade"
+  | "slide-up"
+  | "slide-down"
+  | "slide-left"
+  | "slide-right"
+  | "zoom-out"
+  | "blur-out"
+  | "none";
+
+export type MotionFeel = "smooth" | "snappy" | "bouncy" | "cinematic" | "subtle";
+export type MotionIdlePreset = "none" | "float" | "pulse" | "ken-burns";
+
+interface MotionSceneContextValue {
+  durationInFrames: number;
+  feel: MotionFeel;
+  exit: MotionExitPreset;
+  exitFrames: number;
+}
+
+const MotionSceneContext = createContext<MotionSceneContextValue | null>(null);
+
+export interface MotionSceneProps {
+  /** Exact duration of this scene in frames (enables automatic coordinated exit on all child MotionItems) */
+  durationInFrames: number;
+  /** Default animation feel inherited by child <MotionItem> elements (default: "smooth") */
+  feel?: MotionFeel;
+  /** Default exit preset inherited by child <MotionItem> elements (default: "fade") */
+  exit?: MotionExitPreset;
+  /** Number of frames for smooth exit before scene ends (default: 7) */
+  exitFrames?: number;
+  /** Flex gap between children (default: 22) */
+  gap?: number;
+  align?: React.CSSProperties["alignItems"];
+  justify?: React.CSSProperties["justifyContent"];
+  style?: React.CSSProperties;
+  children: React.ReactNode;
+}
+
+/**
+ * MotionScene — Scene wrapper that automatically shares scene duration and smooth exit timing
+ * with all nested <MotionItem /> components so nothing ever cuts out abruptly or lags.
+ */
+export const MotionScene: React.FC<MotionSceneProps> = ({
+  durationInFrames,
+  feel = "smooth",
+  exit = "fade",
+  exitFrames = 7,
+  gap = 22,
+  align = "center",
+  justify = "center",
+  style,
+  children,
+}) => {
+  const ctxValue = useMemo<MotionSceneContextValue>(
+    () => ({
+      durationInFrames: Math.max(1, Math.round(durationInFrames)),
+      feel,
+      exit,
+      exitFrames: Math.max(3, Math.min(18, Math.round(exitFrames))),
+    }),
+    [durationInFrames, feel, exit, exitFrames],
+  );
+
+  return (
+    <MotionSceneContext.Provider value={ctxValue}>
+      <div
+        data-layout-role="motion-scene"
+        style={{
+          display: "flex",
+          flexDirection: "column",
+          alignItems: align,
+          justifyContent: justify,
+          gap,
+          width: "100%",
+          minWidth: 0,
+          boxSizing: "border-box",
+          ...style,
+        }}
+      >
+        {children}
+      </div>
+    </MotionSceneContext.Provider>
+  );
+};
+
+export interface MotionItemProps {
+  /** Entrance animation preset (default: "slide-up") */
+  enter?: MotionEnterPreset;
+  /** Exit animation preset; inherits from <MotionScene> if omitted (default: "fade") */
+  exit?: MotionExitPreset;
+  /** Physics feel; inherits from <MotionScene> if omitted (default: "smooth") */
+  feel?: MotionFeel;
+  /** Subtle continuous motion while on screen (default: "none") */
+  idle?: MotionIdlePreset;
+  /** Stagger delay in frames from scene start (default: 0) */
+  delay?: number;
+  /** Override scene duration in frames when not wrapped in <MotionScene> */
+  durationInFrames?: number;
+  /** Override exit duration in frames (default: 7) */
+  exitFrames?: number;
+  /** Slide travel distance in px (default: 28) */
+  distance?: number;
+  /** Optional extra rotation in degrees preserved alongside motion transforms (e.g. -5 for stamps) */
+  rotateDeg?: number;
+  style?: React.CSSProperties;
+  children: React.ReactNode;
+}
+
+const EASE_OUT_EXPO = Easing.bezier(0.22, 1, 0.36, 1);
+const EASE_IN_CUBIC = Easing.bezier(0.4, 0, 1, 1);
+
+function getFeelSpringConfig(feel: MotionFeel): { damping: number; stiffness: number; mass: number } {
+  switch (feel) {
+    case "snappy":
+      return { damping: 18, stiffness: 240, mass: 0.65 };
+    case "bouncy":
+      return { damping: 11, stiffness: 200, mass: 0.7 };
+    case "cinematic":
+      return { damping: 26, stiffness: 110, mass: 1.0 };
+    case "subtle":
+      return { damping: 28, stiffness: 140, mass: 0.9 };
+    case "smooth":
+    default:
+      return { damping: 22, stiffness: 170, mass: 0.8 };
+  }
+}
+
+function getFeelEnterFrames(feel: MotionFeel): number {
+  switch (feel) {
+    case "snappy":
+      return 9;
+    case "bouncy":
+      return 12;
+    case "cinematic":
+      return 16;
+    case "subtle":
+      return 12;
+    case "smooth":
+    default:
+      return 12;
+  }
+}
+
+/**
+ * MotionItem — Style-agnostic 30fps physics wrapper for any text, card, badge, chart, photo or icon.
+ * Provides smooth cinema-grade entrance + automatic exit before scene end with zero manual math.
+ */
+export const MotionItem: React.FC<MotionItemProps> = ({
+  enter = "slide-up",
+  exit,
+  feel,
+  idle = "none",
+  delay = 0,
+  durationInFrames,
+  exitFrames,
+  distance = 28,
+  rotateDeg = 0,
+  style,
+  children,
+}) => {
+  const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
+  const sceneCtx = useContext(MotionSceneContext);
+
+  const resolvedFeel: MotionFeel = feel ?? sceneCtx?.feel ?? "smooth";
+  const resolvedExit: MotionExitPreset = exit ?? sceneCtx?.exit ?? "fade";
+  const resolvedSceneDur = durationInFrames ?? sceneCtx?.durationInFrames;
+  const resolvedExitFrames = exitFrames ?? sceneCtx?.exitFrames ?? 7;
+
+  const safeDelay = Math.max(0, Math.round(delay));
+  const localF = frame - safeDelay;
+  const enterFrames = getFeelEnterFrames(resolvedFeel);
+
+  // 1. Smooth 30fps Entrance Progress (0 -> 1)
+  let enterP = 1;
+  if (enter !== "none") {
+    if (localF <= 0) {
+      enterP = 0;
+    } else if (enter === "pop" || enter === "stamp" || resolvedFeel === "bouncy" || resolvedFeel === "snappy") {
+      enterP = spring({
+        frame: localF,
+        fps,
+        config: enter === "stamp" ? { damping: 13, stiffness: 230, mass: 0.6 } : getFeelSpringConfig(resolvedFeel),
+      });
+    } else {
+      enterP = interpolate(localF, [0, enterFrames], [0, 1], {
+        extrapolateLeft: "clamp",
+        extrapolateRight: "clamp",
+        easing: EASE_OUT_EXPO,
+      });
+    }
+  }
+
+  // 2. Smooth Coordinated Exit Progress (1 -> 0 in the last `resolvedExitFrames` of the scene)
+  let exitP = 1;
+  if (resolvedExit !== "none" && resolvedSceneDur && resolvedSceneDur > safeDelay + resolvedExitFrames + 6) {
+    const exitStart = resolvedSceneDur - resolvedExitFrames;
+    if (frame > exitStart) {
+      exitP = interpolate(frame, [exitStart, resolvedSceneDur], [1, 0], {
+        extrapolateLeft: "clamp",
+        extrapolateRight: "clamp",
+        easing: EASE_IN_CUBIC,
+      });
+    }
+  }
+
+  // 3. Compose Transforms, Opacity, Filter & ClipPath
+  let tx = 0;
+  let ty = 0;
+  let sc = 1;
+  let opacity = enter === "none" ? 1 : Math.max(0, Math.min(1, enterP * 1.15));
+  let blurPx = 0;
+  let clipPath: string | undefined;
+
+  if (enter === "slide-up") ty += (1 - enterP) * distance;
+  else if (enter === "slide-down") ty -= (1 - enterP) * distance;
+  else if (enter === "slide-left") tx += (1 - enterP) * distance;
+  else if (enter === "slide-right") tx -= (1 - enterP) * distance;
+  else if (enter === "pop") sc *= 0.84 + 0.16 * enterP;
+  else if (enter === "zoom-in") sc *= 0.9 + 0.1 * enterP;
+  else if (enter === "stamp") sc *= 1.45 - 0.45 * enterP;
+  else if (enter === "blur-in") {
+    blurPx += Math.max(0, (1 - enterP) * 10);
+    ty += (1 - enterP) * 10;
+  } else if (enter === "wipe-x") {
+    const pctRight = Math.max(0, Math.min(100, (1 - enterP) * 100));
+    clipPath = `inset(0 ${pctRight.toFixed(1)}% 0 0)`;
+    opacity = 1;
+  }
+
+  // Apply Exit
+  if (exitP < 1) {
+    opacity *= exitP;
+    const outAmt = 1 - exitP;
+    if (resolvedExit === "slide-up") ty -= outAmt * Math.round(distance * 0.65);
+    else if (resolvedExit === "slide-down") ty += outAmt * Math.round(distance * 0.65);
+    else if (resolvedExit === "slide-left") tx -= outAmt * Math.round(distance * 0.65);
+    else if (resolvedExit === "slide-right") tx += outAmt * Math.round(distance * 0.65);
+    else if (resolvedExit === "zoom-out") sc *= 1 - outAmt * 0.1;
+    else if (resolvedExit === "blur-out") blurPx += outAmt * 8;
+  }
+
+  // Apply Subtle Idle Motion
+  if (idle !== "none" && localF > 0) {
+    const tSec = localF / Math.max(1, fps);
+    if (idle === "float") {
+      ty += Math.sin(tSec * 2.4) * 5;
+    } else if (idle === "pulse") {
+      sc *= 1 + Math.sin(tSec * 3.0) * 0.018;
+    } else if (idle === "ken-burns") {
+      const kbDur = Math.max(30, resolvedSceneDur ?? 120);
+      sc *= interpolate(frame, [0, kbDur], [1.0, 1.07], { extrapolateRight: "clamp" });
+    }
+  }
+
+  const transforms: string[] = [];
+  if (Math.abs(tx) > 0.05 || Math.abs(ty) > 0.05) {
+    transforms.push(`translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, 0)`);
+  }
+  if (rotateDeg !== 0) {
+    transforms.push(`rotate(${rotateDeg}deg)`);
+  }
+  if (Math.abs(sc - 1) > 0.001) {
+    transforms.push(`scale(${sc.toFixed(4)})`);
+  }
+
+  return (
+    <div
+      style={{
+        display: "flex",
+        flexDirection: "column",
+        alignItems: "center",
+        maxWidth: "100%",
+        boxSizing: "border-box",
+        opacity: Math.max(0, Math.min(1, opacity)),
+        transform: transforms.length > 0 ? transforms.join(" ") : undefined,
+        filter: blurPx > 0.15 ? `blur(${blurPx.toFixed(1)}px)` : undefined,
+        clipPath,
+        willChange: "transform, opacity",
+        ...style,
+      }}
+    >
+      {children}
     </div>
   );
 };
