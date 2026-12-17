@@ -290,7 +290,9 @@ export const SafeCanvas: React.FC<{
             style={{
               flexShrink: 0,
               width: "100%",
-              minHeight: reserveCaptionHeight,
+              height: reserveCaptionHeight && reserveCaptionHeight > 0 ? reserveCaptionHeight : safe.isPortrait ? 190 : 120,
+              minHeight: reserveCaptionHeight && reserveCaptionHeight > 0 ? reserveCaptionHeight : safe.isPortrait ? 190 : 120,
+              overflow: "visible",
               display: "flex",
               alignItems: "center",
               justifyContent: "center",
