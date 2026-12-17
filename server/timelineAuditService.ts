@@ -1663,12 +1663,58 @@ export async function executeTimelineVisualAudit(params: {
     const renderErrors = allAuditedFrames.filter((f) => f.status === "render_error");
     const layoutIssues = layoutSummary ? layoutSummary.issues : [];
 
+    // Sensor: CAPTION_DESYNC_LOCAL_FRAME
+    // Compares the visible caption text on screen (at t >= 8s) against the real Whisper transcript at that second.
+    // If it has 0 overlap with the real spoken audio at `t` AND matches the opening 0..6.5s of the video,
+    // the agent mounted a caption component inside <Sequence> using local useCurrentFrame() (restarting at 00:00)!
+    const captionDesyncIssues: string[] = [];
+    if (editorialContext) {
+      const normWords = (s: string): string[] =>
+        String(s || "")
+          .toLowerCase()
+          .normalize("NFD")
+          .replace(/[\u0300-\u036f]/g, "")
+          .replace(/[^a-z0-9]+/g, " ")
+          .trim()
+          .split(" ")
+          .filter((w) => w.length >= 4);
+
+      const openingTokens = new Set(normWords(editorialContext.lookupSpokenText(0, 6.5)));
+      if (openingTokens.size >= 3) {
+        for (const tile of renderedTiles) {
+          if (!tile || tile.point.timeSec < 8.0 || !tile.layoutFrame?.textBoxes?.length) continue;
+          const capBoxes = tile.layoutFrame.textBoxes.filter((tb) => tb.y >= composition.height * 0.64);
+          if (capBoxes.length === 0) continue;
+          const onScreenCap = capBoxes.map((b) => b.text).join(" ").trim();
+          const capTokens = normWords(onScreenCap);
+          if (capTokens.length < 2) continue;
+
+          const spokenWindow = editorialContext.lookupSpokenText(
+            Math.max(0, tile.point.timeSec - 3.5),
+            tile.point.timeSec + 3.5,
+          );
+          const nowTokens = new Set(normWords(spokenWindow));
+          if (nowTokens.size < 2) continue;
+
+          const matchesNow = capTokens.filter((tk) => nowTokens.has(tk)).length;
+          const matchesOpening = capTokens.filter((tk) => openingTokens.has(tk)).length;
+          if (matchesNow === 0 && matchesOpening >= 2 && matchesOpening / capTokens.length >= 0.5) {
+            captionDesyncIssues.push(
+              `[CAPTION_DESYNC_LOCAL_FRAME @ ${tile.point.timecode}] El subtítulo en pantalla ("${onScreenCap.slice(0, 60)}") corresponde al inicio del video (00:00) y NO al audio real de ${tile.point.timecode} ("${spokenWindow.slice(0, 70)}"). Causa: montaste subtítulos dentro de un <Sequence> usando useCurrentFrame() local sin sumar el inicio de la escena. Usa <SmartCaptions words={...} /> (de '../LayoutKit') montado UNA SOLA VEZ en la raíz FUERA de <Sequence> (o pásale offsetSec={b.s}).`,
+            );
+            if (captionDesyncIssues.length >= 2) break;
+          }
+        }
+      }
+    }
+
     const issues: string[] = [
       ...renderErrors.map((f) => `[${f.timecode} / f${f.frame}] ${f.note}`),
       ...blackFrames.map((f) => `[${f.timecode} / f${f.frame}] ${f.note}`),
       ...blankFrames.map((f) => `[${f.timecode} / f${f.frame}] ${f.note}`),
       ...frozenRuns.map((r) => r.reason),
       ...motionAlerts.map((a) => `[${a.code} · ${a.sceneId} @ ${a.timecode}] ${a.detail}`),
+      ...captionDesyncIssues,
       ...layoutIssues,
     ];
 

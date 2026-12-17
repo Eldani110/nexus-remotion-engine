@@ -301,6 +301,25 @@ export function validateAndNormalizeComponentCode(
       }
     }
 
+    // 0B. LOCAL_FRAME_CAPTION_INSIDE_SEQUENCE: catch custom Caption component reading local useCurrentFrame()
+    //     with NO scene offset while mounted inside <SafeCanvas caption={<MyCaption />} /> inside <Sequence>!
+    if ((meta?.durationInFrames ?? 0) > 20 && !/<SmartCaptions\b/.test(code)) {
+      const capPropMatch = code.match(/\bcaption\s*=\s*\{\s*<([A-Z][A-Za-z0-9_]*)\s*\/>\s*\}/);
+      const usesSceneSequences = /<(?:Series\.)?Sequence\b/.test(code);
+      if (capPropMatch && usesSceneSequences) {
+        const capCompName = capPropMatch[1];
+        const compDefRe = new RegExp(
+          `const\\s+${capCompName}(?:\\s*:\\s*React\\.FC(?:<[^>]*>)?)?\\s*=\\s*\\(\\s*\\)\\s*=>`,
+        );
+        if (compDefRe.test(code)) {
+          return {
+            ok: false,
+            error: `⛔ SUBTÍTULOS DESINCRONIZADOS (<${capCompName} /> SIN OFFSET DENTRO DE <Sequence>): Montaste '<${capCompName} />' (sin recibir el segundo inicial de la escena) dentro de '<SafeCanvas caption={...}>' adentro de un '<Sequence>'. En Remotion, 'useCurrentFrame()' se reinicia a 0 en cada '<Sequence>', así que tus subtítulos volverían a 00:00 en cada escena! Usa el componente oficial '<SmartCaptions words={...} segments={...} />' importado de '../LayoutKit' y móntalo UNA SOLA VEZ en la raíz del video (FUERA de los '<Sequence>').`,
+          };
+        }
+      }
+    }
+
     // 1. UNDEFINED_ASSET_KEY: detect `const A = { ... "/media/..." }` referenced via a nonexistent key (e.g. `A.camera` -> undefined)
     const assetDictRe = /\bconst\s+(A|ASSETS|MEDIA|SFX|V|VIDEOS|IMG|IMAGES)\s*(?::[^=]+)?=\s*\{([\s\S]*?)\};/g;
     let dm: RegExpExecArray | null;

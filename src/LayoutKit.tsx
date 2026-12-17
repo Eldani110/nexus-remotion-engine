@@ -1,5 +1,5 @@
 import React, { useMemo } from "react";
-import { AbsoluteFill, useVideoConfig } from "remotion";
+import { AbsoluteFill, interpolate, spring, useCurrentFrame, useVideoConfig } from "remotion";
 
 /**
  * LayoutKit — Invisible Spatial Guardrails & Style-Agnostic Auto-Fitting Typography for Remotion.
@@ -668,3 +668,401 @@ export const SafeRow: React.FC<{
     {children}
   </div>
 );
+
+// ============================================================================
+// SmartCaptions — Official Zero-Desync, Zero-Vibration Subtitle Engine for Reels & Video
+// ============================================================================
+
+export interface SmartCaptionWord {
+  w?: string;
+  word?: string;
+  text?: string;
+  s?: number;
+  startSec?: number;
+  start?: number;
+  e?: number;
+  endSec?: number;
+  end?: number;
+}
+
+export interface SmartCaptionSegment {
+  t?: string;
+  text?: string;
+  s?: number;
+  startSec?: number;
+  start?: number;
+  e?: number;
+  endSec?: number;
+  end?: number;
+}
+
+export type SmartCaptionAnimation = "pop" | "slide-up" | "fade" | "karaoke-scale" | "none";
+export type SmartCaptionPosition = "bottom" | "middle" | "top";
+export type SmartCaptionBoxStyle = "shadow" | "pill" | "box" | "none";
+
+export interface SmartCaptionsProps {
+  /** Word-level timestamps from Whisper / prepare_assets (`{ w, s, e }` or `{ word, startSec, endSec }`) */
+  words?: SmartCaptionWord[];
+  /** Segment-level timestamps fallback (`{ t, s, e }` or `{ text, startSec, endSec }`) */
+  segments?: SmartCaptionSegment[];
+  /** Words displayed together per caption beat (default: 3) */
+  wordsPerGroup?: number;
+  /** Max characters per group before breaking to the next beat (default: 28) */
+  maxCharsPerGroup?: number;
+  /** Entrance / active word animation style (default: "pop") */
+  animation?: SmartCaptionAnimation;
+  /** Vertical placement preset (default: "bottom") */
+  position?: SmartCaptionPosition;
+  /** Explicit bottom offset in px when position="bottom" (defaults inside safe zone: 235 vertical / 88 landscape) */
+  bottomPx?: number;
+  /** Explicit top offset in px when position="top" */
+  topPx?: number;
+  /** Safe-zone preset used for default margins (default: "auto") */
+  preset?: SafeZonePreset;
+  /** Font family (default: "Montserrat, Inter, sans-serif") */
+  fontFamily?: string;
+  /** Font size in px (default: 56 vertical / 44 landscape) */
+  fontSize?: number;
+  /** Font weight (default: 900) */
+  fontWeight?: number | string;
+  /** Letter spacing in px (default: 0.4) */
+  letterSpacing?: number;
+  /** Line height multiplier (default: 1.14) */
+  lineHeight?: number;
+  /** Text casing transform (default: "none") */
+  textTransform?: "none" | "uppercase" | "capitalize";
+  /** Base text color (default: "#FFFFFF") */
+  color?: string;
+  /** Active/spoken word color (default: "#FACC15") */
+  activeColor?: string;
+  /** Opacity of not-yet-spoken words in the current group (default: 0.72) */
+  inactiveOpacity?: number;
+  /** Optional keywords always highlighted with highlightColor (or activeColor) */
+  highlightWords?: string[];
+  /** Optional color for highlightWords (defaults to activeColor) */
+  highlightColor?: string;
+  /** Visual container treatment (default: "shadow") */
+  boxStyle?: SmartCaptionBoxStyle;
+  /** Background color for boxStyle="pill" | "box" */
+  boxBg?: string;
+  /** Custom padding for pill/box container */
+  boxPadding?: string;
+  /** Custom border radius for pill/box container */
+  boxRadius?: number;
+  /** Max width in px (defaults to safe inner width) */
+  maxWidth?: number;
+  /** Scene offset in seconds ONLY if mounted inside a <Sequence> (default: 0 — recommended to mount once at root!) */
+  offsetSec?: number;
+  /** Hide captions before this global second */
+  hideBeforeSec?: number;
+  /** Hide captions after this global second (great for brand outros) */
+  hideAfterSec?: number;
+  /** Additional [startSec, endSec] windows where captions stay hidden */
+  hideRanges?: Array<[number, number]>;
+  /** Extra container styles */
+  style?: React.CSSProperties;
+}
+
+interface NormalizedCaptionWord {
+  text: string;
+  s: number;
+  e: number;
+}
+
+interface CaptionGroup {
+  s: number;
+  e: number;
+  words: NormalizedCaptionWord[];
+}
+
+function normalizeWordKey(raw: string): string {
+  return String(raw || "")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]/g, "");
+}
+
+function normalizeSmartCaptionGroups(
+  words: SmartCaptionWord[] | undefined,
+  segments: SmartCaptionSegment[] | undefined,
+  wordsPerGroup: number,
+  maxCharsPerGroup: number,
+): CaptionGroup[] {
+  const flatWords: NormalizedCaptionWord[] = [];
+
+  if (Array.isArray(words) && words.length > 0) {
+    for (const item of words) {
+      const text = String(item?.w ?? item?.word ?? item?.text ?? "").trim();
+      if (!text) continue;
+      const s = Number(item?.s ?? item?.startSec ?? item?.start ?? 0);
+      const eRaw = Number(item?.e ?? item?.endSec ?? item?.end ?? s + 0.25);
+      const e = Number.isFinite(eRaw) && eRaw > s ? eRaw : s + 0.25;
+      if (Number.isFinite(s)) flatWords.push({ text, s, e });
+    }
+  } else if (Array.isArray(segments) && segments.length > 0) {
+    for (const seg of segments) {
+      const fullText = String(seg?.t ?? seg?.text ?? "").trim();
+      if (!fullText) continue;
+      const segS = Number(seg?.s ?? seg?.startSec ?? seg?.start ?? 0);
+      const segE = Number(seg?.e ?? seg?.endSec ?? seg?.end ?? segS + 1);
+      if (!Number.isFinite(segS) || !Number.isFinite(segE) || segE <= segS) continue;
+      const segWords = fullText.split(/\s+/).filter(Boolean);
+      const totalWeight = segWords.reduce((acc, w) => acc + w.length + 1, 0) || 1;
+      let cursor = 0;
+      for (const w of segWords) {
+        const ws = segS + (cursor / totalWeight) * (segE - segS);
+        cursor += w.length + 1;
+        const we = segS + (cursor / totalWeight) * (segE - segS);
+        flatWords.push({ text: w, s: ws, e: Math.max(ws + 0.06, we) });
+      }
+    }
+  }
+
+  if (flatWords.length === 0) return [];
+  flatWords.sort((a, b) => a.s - b.s);
+
+  const safeMaxWords = Math.max(1, Math.min(8, Math.round(wordsPerGroup || 3)));
+  const safeMaxChars = Math.max(10, Math.min(80, Math.round(maxCharsPerGroup || 28)));
+  const groups: CaptionGroup[] = [];
+  let cur: NormalizedCaptionWord[] = [];
+  let curChars = 0;
+
+  const flush = () => {
+    if (cur.length === 0) return;
+    groups.push({
+      s: cur[0].s,
+      e: cur[cur.length - 1].e,
+      words: cur,
+    });
+    cur = [];
+    curChars = 0;
+  };
+
+  for (let i = 0; i < flatWords.length; i++) {
+    const w = flatWords[i];
+    const prev = cur.length > 0 ? cur[cur.length - 1] : null;
+    const pauseGap = prev ? w.s - prev.e : 0;
+    const nextChars = curChars + (cur.length > 0 ? 1 : 0) + w.text.length;
+
+    if (
+      cur.length > 0 &&
+      (cur.length >= safeMaxWords || nextChars > safeMaxChars || pauseGap > 0.55)
+    ) {
+      flush();
+    }
+
+    cur.push(w);
+    curChars += (cur.length > 1 ? 1 : 0) + w.text.length;
+
+    if (/[.!?;:]$/.test(w.text) && cur.length >= 2) {
+      flush();
+    }
+  }
+  flush();
+  return groups;
+}
+
+/**
+ * SmartCaptions — Official zero-desync subtitle overlay for Reels, Shorts & YouTube.
+ * Mount ONCE at the root of the composition (outside <Sequence>) so it always reads global time
+ * and never resets to 00:00 on scene cuts, never glues words together, and never pushes/vibrates stage content.
+ */
+export const SmartCaptions: React.FC<SmartCaptionsProps> = ({
+  words,
+  segments,
+  wordsPerGroup = 3,
+  maxCharsPerGroup = 28,
+  animation = "pop",
+  position = "bottom",
+  bottomPx,
+  topPx,
+  preset = "auto",
+  fontFamily = "Montserrat, Inter, sans-serif",
+  fontSize,
+  fontWeight = 900,
+  letterSpacing = 0.4,
+  lineHeight = 1.14,
+  textTransform = "none",
+  color = "#FFFFFF",
+  activeColor = "#FACC15",
+  inactiveOpacity = 0.72,
+  highlightWords,
+  highlightColor,
+  boxStyle = "shadow",
+  boxBg = "rgba(8, 14, 18, 0.78)",
+  boxPadding = "12px 24px",
+  boxRadius,
+  maxWidth,
+  offsetSec = 0,
+  hideBeforeSec,
+  hideAfterSec,
+  hideRanges,
+  style,
+}) => {
+  const frame = useCurrentFrame();
+  const { width, height, fps } = useVideoConfig();
+  const safe = useSafeArea(preset);
+  const isVertical = height > width;
+  const resolvedFontSize = fontSize ?? (isVertical ? 56 : 44);
+  const resolvedMaxWidth = maxWidth ?? Math.min(safe.width - 16, isVertical ? 900 : 1480);
+
+  const groups = useMemo(
+    () => normalizeSmartCaptionGroups(words, segments, wordsPerGroup, maxCharsPerGroup),
+    [words, segments, wordsPerGroup, maxCharsPerGroup],
+  );
+
+  const highlightSet = useMemo(() => {
+    const set = new Set<string>();
+    if (Array.isArray(highlightWords)) {
+      for (const hw of highlightWords) {
+        const k = normalizeWordKey(hw);
+        if (k) set.add(k);
+      }
+    }
+    return set;
+  }, [highlightWords]);
+
+  const globalSec = (Number.isFinite(offsetSec) ? offsetSec : 0) + frame / Math.max(1, fps);
+
+  if (hideBeforeSec !== undefined && globalSec < hideBeforeSec) return null;
+  if (hideAfterSec !== undefined && globalSec > hideAfterSec) return null;
+  if (Array.isArray(hideRanges) && hideRanges.some(([a, b]) => globalSec >= a && globalSec <= b)) {
+    return null;
+  }
+
+  let activeGroup: CaptionGroup | null = null;
+  for (let i = 0; i < groups.length; i++) {
+    const g = groups[i];
+    const nextStart = i < groups.length - 1 ? groups[i + 1].s : g.e + 0.35;
+    const effectiveEnd = Math.min(g.e + 0.35, nextStart);
+    if (globalSec >= g.s - 0.03 && globalSec < effectiveEnd) {
+      activeGroup = g;
+      break;
+    }
+  }
+
+  if (!activeGroup) return null;
+
+  const groupLocalFrame = Math.max(0, Math.round((globalSec - activeGroup.s) * fps));
+  const enterSpring = spring({
+    frame: groupLocalFrame,
+    fps,
+    config: { damping: 18, stiffness: 220, mass: 0.65 },
+  });
+
+  let containerOpacity = 1;
+  let containerTransform = "none";
+  if (animation === "fade") {
+    containerOpacity = interpolate(groupLocalFrame, [0, 5], [0, 1], { extrapolateRight: "clamp" });
+  } else if (animation === "slide-up") {
+    containerOpacity = interpolate(groupLocalFrame, [0, 5], [0, 1], { extrapolateRight: "clamp" });
+    const ty = interpolate(enterSpring, [0, 1], [18, 0]);
+    containerTransform = `translateY(${ty.toFixed(1)}px)`;
+  } else if (animation === "pop") {
+    containerOpacity = interpolate(groupLocalFrame, [0, 4], [0, 1], { extrapolateRight: "clamp" });
+    const sc = interpolate(enterSpring, [0, 1], [0.88, 1]);
+    containerTransform = `scale(${sc.toFixed(3)})`;
+  }
+
+  const wordGapPx = Math.max(10, Math.round(resolvedFontSize * 0.28));
+  const resolvedBottom = bottomPx ?? (isVertical ? Math.max(228, safe.bottom + 12) : Math.max(76, safe.bottom + 12));
+  const resolvedTop = topPx ?? (isVertical ? safe.top + 16 : safe.top + 12);
+
+  const posStyle: React.CSSProperties =
+    position === "top"
+      ? { top: resolvedTop, alignItems: "flex-start" }
+      : position === "middle"
+        ? { top: 0, bottom: 0, alignItems: "center" }
+        : { bottom: resolvedBottom, alignItems: "flex-end" };
+
+  const wrapperBoxStyle: React.CSSProperties =
+    boxStyle === "pill"
+      ? {
+          backgroundColor: boxBg,
+          padding: boxPadding,
+          borderRadius: boxRadius ?? 999,
+          boxShadow: "0 10px 30px rgba(0,0,0,0.45)",
+        }
+      : boxStyle === "box"
+        ? {
+            backgroundColor: boxBg,
+            padding: boxPadding,
+            borderRadius: boxRadius ?? 16,
+            boxShadow: "0 10px 30px rgba(0,0,0,0.45)",
+          }
+        : {};
+
+  const wordShadow =
+    boxStyle === "none"
+      ? "none"
+      : "0 4px 18px rgba(0,0,0,0.92), 0 1px 4px rgba(0,0,0,0.95)";
+
+  return (
+    <div
+      data-layout-role="caption-slot"
+      style={{
+        position: "absolute",
+        left: safe.left,
+        right: safe.right,
+        display: "flex",
+        justifyContent: "center",
+        pointerEvents: "none",
+        zIndex: 50,
+        minHeight: isVertical ? 140 : 96,
+        ...posStyle,
+        ...style,
+      }}
+    >
+      <div
+        style={{
+          maxWidth: resolvedMaxWidth,
+          display: "flex",
+          flexDirection: "row",
+          flexWrap: "wrap",
+          justifyContent: "center",
+          alignItems: "center",
+          columnGap: wordGapPx,
+          rowGap: 4,
+          opacity: containerOpacity,
+          transform: containerTransform,
+          ...wrapperBoxStyle,
+        }}
+      >
+        {activeGroup.words.map((w, idx) => {
+          const isSpoken = globalSec >= w.s - 0.02;
+          const isCurrentlySpeaking = globalSec >= w.s - 0.02 && globalSec <= w.e + 0.05;
+          const isKeyword = highlightSet.has(normalizeWordKey(w.text));
+          const resolvedColor = isKeyword
+            ? highlightColor || activeColor
+            : isSpoken
+              ? activeColor
+              : color;
+          const wordScale =
+            animation === "karaoke-scale" && isCurrentlySpeaking ? 1.09 : 1;
+
+          return (
+            <span
+              key={`${activeGroup!.s}-${idx}`}
+              style={{
+                display: "inline-block",
+                fontFamily,
+                fontSize: resolvedFontSize,
+                fontWeight,
+                letterSpacing,
+                lineHeight,
+                textTransform,
+                color: resolvedColor,
+                opacity: isSpoken || isKeyword ? 1 : inactiveOpacity,
+                textShadow: wordShadow,
+                transform: wordScale !== 1 ? `scale(${wordScale})` : undefined,
+              }}
+            >
+              {w.text}
+            </span>
+          );
+        })}
+      </div>
+    </div>
+  );
+};
