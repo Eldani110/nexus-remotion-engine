@@ -272,6 +272,73 @@ export function validateAndNormalizeComponentCode(
           "⛔ MAQUETACIÓN VERTICAL RECHAZADA (SIN <SafeCanvas>): Detectamos múltiples elementos con `position: 'absolute'` calculados a ojo en un Reel 9:16 sin usar `<SafeCanvas>` (esto produce desalineación, invasión de la botonera derecha de Reels/TikTok y grandes vacíos verticales). Importa `{ SafeCanvas, SafeStack, SafeRow, FitText }` desde `'../LayoutKit'` y envuelve cada escena en `<SafeCanvas preset=\"reels_tiktok\" justify=\"center\" align=\"center\" gap={28} background={...}>` (pon fondos/papel/B-roll en `background={...}` y subtítulos en `caption={...}` para que todo cuadre automáticamente dentro del eje seguro).",
       };
     }
+    // Reject wrapping <SafeCanvas> inside a cropped <AbsoluteFill style={{ top: ..., height: ... }}>
+    if (/<AbsoluteFill\s+style=\{\{[^}]*\btop\s*:\s*\d+[^}]*\bheight\s*:\s*\d+[^}]*\}\}>\s*<SafeCanvas\b/.test(code)) {
+      return {
+        ok: false,
+        error:
+          "⛔ <SafeCanvas> MAL ANIDADO: Metiste `<SafeCanvas>` dentro de `<AbsoluteFill style={{ top, height }}>`, lo que aplica doble margen y provoca falsos errores de desbalance. Usa `<SafeCanvas preset=\"reels_tiktok\" background={...} overlay={...} caption={...}>` directamente a pantalla completa (1080×1920) sin recortarlo con `top`/`height`.",
+      };
+    }
+  }
+
+  // STATIC INTEGRITY GUARDS (0.01s before Chromium): catch blank scenes & undefined asset refs at compile time!
+  if (!/@nexus-youtube-modular\b/.test(code) && !/@nexus-design-composer\b/.test(code)) {
+    // 1. UNDEFINED_ASSET_KEY: detect `const A = { ... "/media/..." }` referenced via a nonexistent key (e.g. `A.camera` -> undefined)
+    const assetDictRe = /\bconst\s+(A|ASSETS|MEDIA|SFX|V|VIDEOS|IMG|IMAGES)\s*(?::[^=]+)?=\s*\{([\s\S]*?)\};/g;
+    let dm: RegExpExecArray | null;
+    while ((dm = assetDictRe.exec(code)) !== null) {
+      const objName = dm[1];
+      const body = dm[2];
+      if (!/\/media\/|https?:\/\//i.test(body)) continue;
+      const definedKeys = new Set<string>();
+      const keyRe = /(?:^|[\n,{])\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*:/g;
+      let km: RegExpExecArray | null;
+      while ((km = keyRe.exec(body)) !== null) {
+        definedKeys.add(km[1]);
+      }
+      if (definedKeys.size === 0) continue;
+      const refRe = new RegExp(`\\b${objName}\\.([A-Za-z_$][A-Za-z0-9_$]*)\\b`, "g");
+      let rm: RegExpExecArray | null;
+      while ((rm = refRe.exec(code)) !== null) {
+        const prop = rm[1];
+        if (!definedKeys.has(prop)) {
+          return {
+            ok: false,
+            error: `⛔ ASSET INEXISTENTE (${objName}.${prop}): Referenciaste '${objName}.${prop}' pero '${prop}' NO está definido en 'const ${objName} = { ... }' (evaluará a undefined y romperá <Audio>/<Img>/<OffthreadVideo> con !ERROR). Claves válidas en ${objName}: ${Array.from(definedKeys).join(", ")}.`,
+          };
+        }
+      }
+    }
+
+    // 2. UNHANDLED_BEAT_KIND: detect `kind: "solid"` in BEATS/SCENES arrays that is NEVER handled by `kind === "solid"` or `case "solid":`
+    const kindDeclRe = /\bkind\s*:\s*["']([A-Za-z0-9_-]+)["']/g;
+    const declaredKinds = new Set<string>();
+    let gm: RegExpExecArray | null;
+    while ((gm = kindDeclRe.exec(code)) !== null) {
+      declaredKinds.add(gm[1]);
+    }
+    const usesExplicitKindBranches = /\.\s*kind\s*===\s*["']/.test(code);
+    if (declaredKinds.size >= 2 && usesExplicitKindBranches) {
+      const missingKinds: string[] = [];
+      for (const k of declaredKinds) {
+        const escaped = k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const handledRe = new RegExp(
+          `(?:===|!==)\\s*["']${escaped}["']|\\bcase\\s+["']${escaped}["']\\s*:|\\b${escaped}\\s*:\\s*(?:\\(|<|[A-Z])`,
+        );
+        if (!handledRe.test(code)) {
+          missingKinds.push(k);
+        }
+      }
+      // Only reject if there isn't a clear catch-all return after if-returns (i.e. ternary chain `{beat.kind === ... ? ... : null}`)
+      const hasTernaryKindChain = /\{\s*[A-Za-z_$][A-Za-z0-9_$]*\.kind\s*===\s*["']/.test(code);
+      if (missingKinds.length > 0 && hasTernaryKindChain) {
+        return {
+          ok: false,
+          error: `⛔ ESCENA VACÍA / SIN RENDERIZAR (kind: ${missingKinds.map((x) => `"${x}"`).join(", ")}): Definiste escenas con kind ${missingKinds.map((x) => `"${x}"`).join(", ")} pero tu componente de escena nunca las renderiza (saldrían en NEGRO/VACÍO en el video). Añade el caso correspondiente (ej. beat.kind === "hero" || beat.kind === "${missingKinds[0]}") antes de compilar.`,
+        };
+      }
+    }
   }
 
   // ANTI-STICK-FIGURE GUARDRAIL (Applies to ALL videos, Reels & motion graphics!):

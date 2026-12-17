@@ -14,7 +14,8 @@ export type LayoutDefectType =
   | "vertical_imbalance"
   | "floating_subject"
   | "strike_overshoot"
-  | "cramped_word_gap";
+  | "cramped_word_gap"
+  | "empty_stage";
 
 export interface CanvasRect {
   x: number;
@@ -644,6 +645,42 @@ function analyzeFrameDomGeometry(params: {
         });
         highlightBoxes.push({ ...box, severity: "error" });
       }
+    }
+  }
+
+  // 7. Empty Center Stage Detector (`empty_stage`):
+  // Catches scenes that render ONLY background + tiny header logo + bottom caption with ZERO central content
+  // (e.g. an unhandled `beat.kind === "solid"` or stuck opacity: 0), leaving the main screen dark/empty.
+  if (frame >= 15 && isVertical) {
+    const centerStageNodes = foreground.filter((n) => {
+      if (n.isCaptionCandidate) return false;
+      if (n.h <= 14) return false; // ignore progress bars / thin rules
+      // Ignore small top header logo/badge pinned near safeTop
+      const isSmallTopHeader = n.y + n.h <= safeTop + 165 && n.h <= 140 && n.w <= 360;
+      if (isSmallTopHeader) return false;
+      // Ignore full-bleed background media
+      if (!n.hasDirectText && n.isMedia && (n.w >= width * 0.85 || n.h >= height * 0.85)) return false;
+      return n.w >= 36 && n.h >= 18;
+    });
+    if (centerStageNodes.length === 0) {
+      const box = clampRect(
+        {
+          x: safeLeft + 40,
+          y: safeTop + 220,
+          w: Math.max(200, safeRight - safeLeft - 80),
+          h: Math.max(260, safeBottom - safeTop - 480),
+        },
+        width,
+        height,
+      );
+      defects.push({
+        type: "empty_stage",
+        severity: "error",
+        message: `Escenario central VACÍO en ${timecode}: no hay ningún titular, tarjeta ni gráfico visible en la zona central (solo fondo/logo/subtítulo).`,
+        fixHint: "Verifica que el 'kind' o condición de esta escena esté renderizado en tu componente (ej. faltó 'beat.kind === \"solid\"') y que su opacidad/animación sea visible en este frame.",
+        box,
+      });
+      highlightBoxes.push({ ...box, severity: "error" });
     }
   }
 
