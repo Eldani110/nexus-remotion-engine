@@ -160,6 +160,12 @@ export interface SfxEntry {
   sfxUrl?: string;
   durationSec?: number;
   sizeBytes?: number;
+  /** Exact offset (seconds) from 0.000s to the maximum impact/whoosh peak after trimming leading silence */
+  peakOffsetSec?: number;
+  /** Exact offset in frames (30fps) to align the audio peak directly on a scene cut or animation beat */
+  peakOffsetFrames?: number;
+  /** True once leading silence has been stripped and multi-hit packs isolated to 1 clean event */
+  trimmedLeadingSilence?: boolean;
   recommendedVolume: number;
   cachedLocally: boolean;
 }
@@ -458,6 +464,195 @@ export async function searchSfxBank(params: {
   };
 }
 
+function getSfxMaxDurationCapSec(category: SfxCategory): number {
+  switch (category) {
+    case "pop":
+    case "click":
+    case "ding":
+    case "stamp":
+      return 1.25;
+    case "whoosh":
+    case "cash":
+    case "camera":
+    case "error":
+      return 1.85;
+    case "boom":
+    case "impact":
+      return 2.6;
+    case "riser":
+      return 3.5;
+    default:
+      return 2.4;
+  }
+}
+
+/**
+ * Measures the exact timestamp (in seconds & 30fps frames) of the maximum audio peak
+ * using 8kHz mono PCM windows (10ms resolution, ~12ms CPU) so whooshes/risers/impacts
+ * can align their climax directly on a scene cut or animation beat.
+ */
+async function measureAudioPeakOffset(audioPath: string): Promise<{ peakOffsetSec: number; peakOffsetFrames: number }> {
+  try {
+    const { stdout } = await execFileAsync(
+      "ffmpeg",
+      ["-hide_banner", "-loglevel", "error", "-i", audioPath, "-ac", "1", "-ar", "8000", "-f", "s16le", "pipe:1"],
+      { encoding: "buffer" as any, maxBuffer: 4 * 1024 * 1024, timeout: 10_000 },
+    );
+    const buf = Buffer.isBuffer(stdout) ? stdout : Buffer.from(stdout as any);
+    const sampleCount = Math.floor(buf.length / 2);
+    if (sampleCount < 80) return { peakOffsetSec: 0, peakOffsetFrames: 0 };
+    const winSamples = 80; // 10ms at 8kHz
+    let bestEnergy = -1;
+    let bestWinIdx = 0;
+    const totalWins = Math.floor(sampleCount / winSamples);
+    for (let w = 0; w < totalWins; w++) {
+      let sumSq = 0;
+      const base = w * winSamples * 2;
+      for (let i = 0; i < winSamples; i++) {
+        const s = buf.readInt16LE(base + i * 2);
+        sumSq += s * s;
+      }
+      if (sumSq > bestEnergy) {
+        bestEnergy = sumSq;
+        bestWinIdx = w;
+      }
+    }
+    const peakOffsetSec = Number((bestWinIdx * 0.01).toFixed(3));
+    return {
+      peakOffsetSec,
+      peakOffsetFrames: Math.round(peakOffsetSec * 30),
+    };
+  } catch {
+    return { peakOffsetSec: 0, peakOffsetFrames: 0 };
+  }
+}
+
+/**
+ * Trims leading silence (0.000s attack), isolates the first clean sound event from multi-hit CC0 packs,
+ * caps length per category with a smooth 40ms tail fade, normalizes to -16 LUFS 48kHz MP3,
+ * and measures exact peakOffsetSec / peakOffsetFrames.
+ */
+export async function trimNormalizeAndAnalyzeSfx(
+  inputPath: string,
+  outputPath: string,
+  category: SfxCategory,
+): Promise<{ durationSec: number; peakOffsetSec: number; peakOffsetFrames: number; trimmedLeadingSilence: boolean }> {
+  const maxCap = getSfxMaxDurationCapSec(category);
+  const stageTmp = `${outputPath}.stage_${Date.now()}.mp3`;
+  const isSingleHit =
+    category === "pop" ||
+    category === "click" ||
+    category === "ding" ||
+    category === "stamp" ||
+    category === "whoosh" ||
+    category === "camera" ||
+    category === "error" ||
+    category === "cash";
+
+  const runTrim = async (filterChain: string): Promise<number> => {
+    await execFileAsync(
+      "ffmpeg",
+      [
+        "-y",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-i",
+        inputPath,
+        "-vn",
+        "-af",
+        filterChain,
+        "-c:a",
+        "libmp3lame",
+        "-b:a",
+        "192k",
+        stageTmp,
+      ],
+      { timeout: 25_000 },
+    );
+    return (await probeSfxDuration(stageTmp)) || 0;
+  };
+
+  let trimmed = false;
+  let dur = 0;
+  try {
+    // Attempt 1: Strip leading silence + isolate first sound event on multi-hit packs
+    const filter1 = isSingleHit
+      ? `silenceremove=start_periods=1:start_threshold=-34dB:start_silence=0.004:stop_periods=1:stop_duration=0.18:stop_threshold=-38dB:detection=peak,atrim=0:${maxCap},aresample=48000,loudnorm=I=-16:TP=-1.5:LRA=7`
+      : `silenceremove=start_periods=1:start_threshold=-34dB:start_silence=0.004:detection=peak,atrim=0:${maxCap},aresample=48000,loudnorm=I=-16:TP=-1.5:LRA=7`;
+    dur = await runTrim(filter1);
+    trimmed = dur >= 0.1;
+
+    // Fallback if aggressive stop_periods cut too short (< 100ms)
+    if (!trimmed) {
+      const filter2 = `silenceremove=start_periods=1:start_threshold=-40dB:start_silence=0.004:detection=peak,atrim=0:${maxCap},aresample=48000,loudnorm=I=-16:TP=-1.5:LRA=7`;
+      dur = await runTrim(filter2);
+      trimmed = dur >= 0.08;
+    }
+
+    if (trimmed) {
+      // Apply a tiny 40ms tail fade-out so clipped pack sounds never click at the end
+      const fadeStart = Math.max(0.04, Number((dur - 0.045).toFixed(3)));
+      await execFileAsync(
+        "ffmpeg",
+        [
+          "-y",
+          "-hide_banner",
+          "-loglevel",
+          "error",
+          "-i",
+          stageTmp,
+          "-af",
+          `afade=t=out:st=${fadeStart}:d=0.045`,
+          "-c:a",
+          "libmp3lame",
+          "-b:a",
+          "192k",
+          outputPath,
+        ],
+        { timeout: 20_000 },
+      );
+      try { fs.unlinkSync(stageTmp); } catch {}
+    } else {
+      try { fs.unlinkSync(stageTmp); } catch {}
+      await execFileAsync(
+        "ffmpeg",
+        [
+          "-y",
+          "-hide_banner",
+          "-loglevel",
+          "error",
+          "-i",
+          inputPath,
+          "-vn",
+          "-af",
+          `atrim=0:${maxCap},aresample=48000,loudnorm=I=-16:TP=-1.5:LRA=7`,
+          "-c:a",
+          "libmp3lame",
+          "-b:a",
+          "192k",
+          outputPath,
+        ],
+        { timeout: 25_000 },
+      );
+    }
+  } catch {
+    try { if (fs.existsSync(stageTmp)) fs.unlinkSync(stageTmp); } catch {}
+    if (inputPath !== outputPath && fs.existsSync(inputPath)) {
+      fs.copyFileSync(inputPath, outputPath);
+    }
+  }
+
+  const finalDur = (await probeSfxDuration(outputPath)) || dur || 0.5;
+  const peak = await measureAudioPeakOffset(outputPath);
+  return {
+    durationSec: Number(finalDur.toFixed(3)),
+    peakOffsetSec: peak.peakOffsetSec,
+    peakOffsetFrames: peak.peakOffsetFrames,
+    trimmedLeadingSilence: trimmed,
+  };
+}
+
 export async function selectAndCacheSfx(params: {
   mediaDir: string;
   baseUrl: string;
@@ -471,10 +666,32 @@ export async function selectAndCacheSfx(params: {
   const spec = inferSfxCategory(params.category, params.query);
   const localItems = await listLocalSfx(params.mediaDir, params.baseUrl);
 
-  // Instant 0ms return from local SFX vault unless caller explicitly requests a custom remote query/URL
+  // Instant return from local SFX vault — auto-heal legacy untrimmed cached SFX in place once!
   if (!params.url && !params.forceDownload && !params.query) {
     const match = localItems.find((i) => i.category === spec.id);
-    if (match) return match;
+    if (match) {
+      if (!match.trimmedLeadingSilence && match.localPath && fs.existsSync(match.localPath)) {
+        const tmpIn = `${match.localPath}.pretrim_${Date.now()}.mp3`;
+        try {
+          fs.copyFileSync(match.localPath, tmpIn);
+          const analyzed = await trimNormalizeAndAnalyzeSfx(tmpIn, match.localPath, spec.id);
+          try { fs.unlinkSync(tmpIn); } catch {}
+          match.durationSec = analyzed.durationSec;
+          match.peakOffsetSec = analyzed.peakOffsetSec;
+          match.peakOffsetFrames = analyzed.peakOffsetFrames;
+          match.trimmedLeadingSilence = true;
+          match.sizeBytes = fs.statSync(match.localPath).size;
+          const catMap = readCatalogMap(sfxDir);
+          if (match.fileName) {
+            catMap[match.fileName] = { ...match };
+            writeCatalogMap(sfxDir, catMap);
+          }
+        } catch {
+          try { if (fs.existsSync(tmpIn)) fs.unlinkSync(tmpIn); } catch {}
+        }
+      }
+      return match;
+    }
   }
 
   let chosenUrl = params.url?.trim() || "";
@@ -531,35 +748,14 @@ export async function selectAndCacheSfx(params: {
   }
   await pipeline(Readable.fromWeb(resp.body as any), fs.createWriteStream(rawTmp));
 
-  // Normalize SFX cleanly to -16 LUFS stereo 48kHz MP3
+  // Trim leading silence (0.000s attack), isolate 1 clean event, normalize -16 LUFS & measure exact peak offset
+  const analyzed = await trimNormalizeAndAnalyzeSfx(rawTmp, destPath, spec.id);
   try {
-    await execFileAsync(
-      "ffmpeg",
-      [
-        "-y",
-        "-hide_banner",
-        "-loglevel",
-        "error",
-        "-i",
-        rawTmp,
-        "-vn",
-        "-af",
-        "aresample=48000,loudnorm=I=-16:TP=-1.5:LRA=7",
-        "-c:a",
-        "libmp3lame",
-        "-b:a",
-        "192k",
-        destPath,
-      ],
-      { timeout: 25_000 },
-    );
-    fs.unlinkSync(rawTmp);
-  } catch {
-    fs.renameSync(rawTmp, destPath);
-  }
+    if (fs.existsSync(rawTmp)) fs.unlinkSync(rawTmp);
+  } catch {}
 
   const st = fs.statSync(destPath);
-  const durationSec = await probeSfxDuration(destPath);
+  const durationSec = analyzed.durationSec;
   const finalUrl = `${params.baseUrl}/media/sfx/${encodeURIComponent(fileName)}`;
   const entry: SfxEntry = {
     id: `sfx_${fileName}`,
@@ -576,6 +772,9 @@ export async function selectAndCacheSfx(params: {
     url: finalUrl,
     sfxUrl: finalUrl,
     durationSec,
+    peakOffsetSec: analyzed.peakOffsetSec,
+    peakOffsetFrames: analyzed.peakOffsetFrames,
+    trimmedLeadingSilence: analyzed.trimmedLeadingSilence,
     sizeBytes: st.size,
     recommendedVolume: spec.recommendedVolume,
     cachedLocally: true,

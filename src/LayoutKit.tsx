@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useEffect, useMemo, useState } from "react";
-import { AbsoluteFill, Easing, continueRender, delayRender, interpolate, spring, useCurrentFrame, useVideoConfig } from "remotion";
+import { AbsoluteFill, Audio, Easing, Sequence, continueRender, delayRender, interpolate, spring, useCurrentFrame, useVideoConfig } from "remotion";
 
 /**
  * LayoutKit — Invisible Spatial Guardrails & Style-Agnostic Auto-Fitting Typography for Remotion.
@@ -1596,5 +1596,58 @@ export const MotionItem: React.FC<MotionItemProps> = ({
     >
       {children}
     </div>
+  );
+};
+
+// ============================================================================
+// SmartSfx — Peak-Aligned Sound Effects Wrapper (0ms Lag, Smooth Tail Fade)
+// ============================================================================
+
+export interface SmartSfxProps {
+  /** Audio URL returned by select_sfx / sfx_batch / prepare_assets */
+  src: string;
+  /** Exact frame where the visual hit/cut occurs (local frame if inside a scene <Sequence>, global frame if at root) */
+  at?: number;
+  /** Peak offset in frames returned by Remotion SFX metadata so whoosh/riser climaxes land right ON `at` (default: 0) */
+  peakOffsetFrames?: number;
+  /** Volume 0..1 (default: 0.34) */
+  volume?: number;
+  /** Duration in frames (default: 54 = 1.8s at 30fps) */
+  durationInFrames?: number;
+  /** Optional timeline label in Remotion Studio */
+  name?: string;
+}
+
+/**
+ * SmartSfx — Mounts a sound effect aligned by its real audio peak (`at - peakOffsetFrames`)
+ * with a clean 4-frame tail fade so SFX hit with frame-accurate punch and never click.
+ */
+export const SmartSfx: React.FC<SmartSfxProps> = ({
+  src,
+  at = 0,
+  peakOffsetFrames = 0,
+  volume = 0.34,
+  durationInFrames = 54,
+  name,
+}) => {
+  if (!src) return null;
+  const safeDur = Math.max(8, Math.round(durationInFrames));
+  const rawFrom = Math.round(at - Math.max(0, peakOffsetFrames));
+  const from = Math.max(0, rawFrom);
+  const startFrom = rawFrom < 0 ? Math.abs(rawFrom) : 0;
+
+  return (
+    <Sequence from={from} durationInFrames={safeDur} name={name || `SFX @ f${at}`}>
+      <Audio
+        src={src}
+        startFrom={startFrom}
+        volume={(f) =>
+          interpolate(f, [0, Math.max(1, safeDur - 4), safeDur], [volume, volume, 0], {
+            extrapolateLeft: "clamp",
+            extrapolateRight: "clamp",
+          })
+        }
+      />
+    </Sequence>
   );
 };
