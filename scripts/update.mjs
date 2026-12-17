@@ -96,14 +96,33 @@ function restartBackgroundService() {
 
   if (process.platform === "win32") {
     const taskName = "NexusRemotionAPI";
+    // Read PORT from .env if present (default 3030) so we free the exact listening port before restarting
+    let port = Number(process.env.PORT || 3030) || 3030;
+    try {
+      const envPath = path.join(PROJECT_ROOT, ".env");
+      if (fs.existsSync(envPath)) {
+        const m = fs.readFileSync(envPath, "utf-8").match(/^PORT\s*=\s*(\d+)/m);
+        if (m) port = Number(m[1]) || 3030;
+      }
+    } catch {}
+
     const query = run("schtasks", ["/Query", "/TN", taskName]);
+    // schtasks /End only kills cmd.exe, leaving the child node.exe holding port 3030 (EADDRINUSE).
+    // Force-stop any process listening on `port` first so the restarted task binds cleanly!
+    run("powershell.exe", [
+      "-NoProfile",
+      "-Command",
+      `schtasks /End /TN "${taskName}" 2>$null | Out-Null; ` +
+        `$conns = Get-NetTCPConnection -LocalPort ${port} -State Listen -ErrorAction SilentlyContinue; ` +
+        `foreach ($c in $conns) { Stop-Process -Id $c.OwningProcess -Force -ErrorAction SilentlyContinue }; ` +
+        `Start-Sleep -Milliseconds 1200`,
+    ]);
     if (query.ok) {
-      run("schtasks", ["/End", "/TN", taskName]);
       const started = run("schtasks", ["/Run", "/TN", taskName]);
-      log("[update] Restarted Windows Scheduled Task NexusRemotionAPI.");
-      return { attempted: true, restarted: started.ok, method: "schtasks" };
+      log(`[update] Restarted Windows Scheduled Task ${taskName} (freed port ${port}).`);
+      return { attempted: true, restarted: started.ok, method: "schtasks+port-cleanup" };
     }
-    return { attempted: false, restarted: false, method: "none (Scheduled Task not found)" };
+    return { attempted: true, restarted: false, method: "port-cleanup (Scheduled Task not found)" };
   }
 
   return { attempted: false, restarted: false, method: "unsupported-os" };

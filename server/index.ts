@@ -7833,7 +7833,14 @@ apiRouter.post("/system/update", async (req, res) => {
           });
           child.unref();
         } else if (process.platform === "win32") {
-          const child = spawn("cmd.exe", ["/c", "schtasks /End /TN NexusRemotionAPI & schtasks /Run /TN NexusRemotionAPI"], {
+          const psCmd =
+            `Start-Sleep -Milliseconds 1200; ` +
+            `Stop-Process -Id ${process.pid} -Force -ErrorAction SilentlyContinue; ` +
+            `$conns = Get-NetTCPConnection -LocalPort ${PORT} -State Listen -ErrorAction SilentlyContinue; ` +
+            `foreach ($c in $conns) { Stop-Process -Id $c.OwningProcess -Force -ErrorAction SilentlyContinue }; ` +
+            `Start-Sleep -Milliseconds 800; ` +
+            `schtasks /Run /TN NexusRemotionAPI`;
+          const child = spawn("powershell.exe", ["-NoProfile", "-WindowStyle", "Hidden", "-Command", psCmd], {
             detached: true,
             stdio: "ignore",
           });
