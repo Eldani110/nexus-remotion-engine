@@ -577,6 +577,60 @@ function alignSegmentsToWaveform(
   return aligned;
 }
 
+/**
+ * Estimates spoken phonetic length of a token in Spanish/English so numbers and codes
+ * (e.g. "224" -> "doscientas veinticuatro", "8.385" -> "ocho mil trescientos ochenta y cinco",
+ * "T-356/21", "2021") receive their REAL spoken duration weight instead of 3-4 raw digits!
+ */
+function estimateNumberSpokenWeight(numStr: string): number {
+  const digits = numStr.replace(/[^\d]/g, "");
+  if (!digits) return 1;
+  const n = Number(digits);
+  if (!Number.isFinite(n)) return digits.length * 4;
+  if (n <= 15) return Math.max(4, digits.length * 4);
+  if (n < 30) return 9; // "veinticuatro"
+  if (n < 100) return n % 10 === 0 ? 7 : 14; // "cuarenta y cinco"
+  if (n < 1000) {
+    const rem = n % 100;
+    return 10 + (rem === 0 ? 0 : rem < 30 ? 11 : 15); // "doscientas veinticuatro" ~ 21-25
+  }
+  if (n < 10000) {
+    const thousands = Math.floor(n / 1000);
+    const rem = n % 1000;
+    const thW = thousands === 1 ? 3 : 8; // "mil" vs "ocho mil"
+    return thW + (rem === 0 ? 0 : estimateNumberSpokenWeight(String(rem)));
+  }
+  if (n < 1000000) {
+    const thousands = Math.floor(n / 1000);
+    const rem = n % 1000;
+    return estimateNumberSpokenWeight(String(thousands)) + 4 + (rem === 0 ? 0 : estimateNumberSpokenWeight(String(rem)));
+  }
+  // Very long expedition/ID codes are read digit-by-digit or in pairs (~4.5 chars per digit)
+  return Math.round(digits.length * 4.5);
+}
+
+function estimateSpokenCharWeight(token: string): number {
+  const raw = String(token || "").trim();
+  if (!raw) return 1;
+  let weight = 0;
+  // Split into numeric chunks vs letter chunks (handles "T-8.125.071", "8.385", "224", "T-356/21", "2021")
+  const parts = raw.match(/\d+(?:[.,]\d+)*|[\p{L}]+/gu) || [];
+  for (const part of parts) {
+    if (/^\d/.test(part)) {
+      weight += estimateNumberSpokenWeight(part);
+    } else if (part.length === 1 && /^[A-ZÁÉÍÓÚÑ]$/u.test(part) && /[\d/-]/.test(raw)) {
+      // Single letter prefix in legal codes like "T-356" ("te")
+      weight += 3;
+    } else {
+      weight += part.length;
+    }
+  }
+  // Natural speech micro-pause after punctuation
+  if (/[.?!:;]$/.test(raw)) weight += 3.2;
+  else if (/[,]$/.test(raw)) weight += 2.0;
+  return Math.max(1.5, weight);
+}
+
 function buildWordsFromSegments(
   segments: TranscriptSegment[],
   islands?: SpeechIsland[],
@@ -619,7 +673,7 @@ function buildWordsFromSegments(
       return spans[spans.length - 1].endSec;
     };
 
-    const weights = tokens.map((w) => Math.max(1, w.replace(/[^\p{L}\p{N}]/gu, "").length));
+    const weights = tokens.map(estimateSpokenCharWeight);
     const totalWeight = weights.reduce((a, b) => a + b, 0);
     let activeCursor = 0;
 

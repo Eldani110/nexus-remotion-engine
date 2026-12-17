@@ -1576,6 +1576,96 @@ app.get("/media/music/:fileName", (req, res) => {
   fs.createReadStream(fullPath).pipe(res);
 });
 
+// Helper: mirror a voice file's official Whisper transcript onto its mixed MP3 so
+// <SmartCaptions audioUrl={mixUrl} /> and useAudioTranscript(mixUrl) ALWAYS share the exact same single clock!
+function linkVoiceTranscriptToMix(voiceLocalPath: string | undefined, mixFileName: string, mixDurationSec?: number): string | null {
+  try {
+    if (!voiceLocalPath || !mixFileName) return null;
+    const transcriptsDir = path.join(MEDIA_DIR, ".transcripts");
+    if (!fs.existsSync(transcriptsDir)) return null;
+    const voiceBase = path.basename(voiceLocalPath);
+    const candidates = fs
+      .readdirSync(transcriptsDir)
+      .filter((f) => f.endsWith(".json") && (f.startsWith(`${voiceBase}.`) || f.includes(`_${voiceBase}.`)));
+    if (candidates.length === 0) return null;
+    const pickBest =
+      candidates.find((f) => f.includes("large-v3")) ||
+      candidates.find((f) => f.includes("medium")) ||
+      candidates.find((f) => f.includes("small")) ||
+      candidates[0];
+    const parsed = JSON.parse(fs.readFileSync(path.join(transcriptsDir, pickBest), "utf-8"));
+    const linkedPath = path.join(transcriptsDir, `${path.basename(mixFileName)}.linked.json`);
+    const payload = {
+      ...parsed,
+      sourceVoiceFile: voiceBase,
+      linkedMixFile: path.basename(mixFileName),
+      ...(mixDurationSec ? { durationSec: mixDurationSec } : {}),
+    };
+    fs.writeFileSync(linkedPath, JSON.stringify(payload), "utf-8");
+    return linkedPath;
+  } catch {
+    return null;
+  }
+}
+
+// Public single-source-of-truth transcript lookup for <SmartCaptions audioUrl={...} /> & useAudioTranscript()
+app.get("/media/transcript", (req, res) => {
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Cache-Control", "no-store");
+  const raw = String(req.query.audioUrl || req.query.file || "").trim();
+  if (!raw) {
+    res.status(400).json({ ok: false, error: "Falta query param 'audioUrl' o 'file'." });
+    return;
+  }
+  const cleanPath = decodeURIComponent(raw).split("?")[0];
+  const fileName = path.basename(cleanPath);
+  const transcriptsDir = path.join(MEDIA_DIR, ".transcripts");
+  if (!fileName || !fs.existsSync(transcriptsDir)) {
+    res.status(404).json({ ok: false, error: `No se encontró transcripción para "${fileName}".`, words: [], segments: [] });
+    return;
+  }
+  try {
+    const allFiles = fs.readdirSync(transcriptsDir).filter((f) => f.endsWith(".json"));
+    const matching = allFiles.filter((f) => f.startsWith(`${fileName}.`) || f.includes(`_${fileName}.`));
+    const best =
+      matching.find((f) => f.endsWith(".linked.json")) ||
+      matching.find((f) => f.includes("large-v3")) ||
+      matching.find((f) => f.includes("medium")) ||
+      matching.find((f) => f.includes("small")) ||
+      matching[0];
+    if (!best) {
+      res.status(404).json({ ok: false, error: `No existe caché de transcripción para "${fileName}".`, words: [], segments: [] });
+      return;
+    }
+    const tr = JSON.parse(fs.readFileSync(path.join(transcriptsDir, best), "utf-8"));
+    const words = Array.isArray(tr?.words)
+      ? tr.words.map((w: any) => ({
+          w: String(w.word ?? w.w ?? w.text ?? "").trim(),
+          s: Number(w.startSec ?? w.s ?? w.start ?? 0),
+          e: Number(w.endSec ?? w.e ?? w.end ?? 0),
+        })).filter((w: any) => w.w.length > 0)
+      : [];
+    const segments = Array.isArray(tr?.segments)
+      ? tr.segments.map((sg: any) => ({
+          t: String(sg.text ?? sg.t ?? "").trim(),
+          s: Number(sg.startSec ?? sg.s ?? sg.start ?? 0),
+          e: Number(sg.endSec ?? sg.e ?? sg.end ?? 0),
+        })).filter((sg: any) => sg.t.length > 0)
+      : [];
+    res.json({
+      ok: true,
+      fileName,
+      transcriptFile: best,
+      durationSec: Number(tr?.durationSec || (words.length > 0 ? words[words.length - 1].e : segments.length > 0 ? segments[segments.length - 1].e : 0)),
+      words,
+      segments,
+      captions: Array.isArray(tr?.captions) ? tr.captions : [],
+    });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err instanceof Error ? err.message : String(err), words: [], segments: [] });
+  }
+});
+
 // Public Range-capable streaming for local/imported media clips so Remotion's Chromium renderer
 // can play <OffthreadVideo src="http://localhost:3030/media/..." /> seamlessly at full disk speed.
 app.get("/media/:fileName", (req, res) => {
@@ -5617,6 +5707,7 @@ apiRouter.post("/audio/mix", async (req, res) => {
     const st = fs.statSync(outPath);
     const baseUrl = getBaseUrl(req);
     const audioUrl = `${baseUrl}/media/${encodeURIComponent(outFileName)}`;
+    const linkedTranscript = linkVoiceTranscriptToMix(resolvedVoice, outFileName, mixed.durationSec);
 
     res.json({
       ok: true,
@@ -5627,7 +5718,8 @@ apiRouter.post("/audio/mix", async (req, res) => {
       sizeBytes: st.size,
       durationSec: mixed.durationSec,
       finalLufs: mixed.finalLufs,
-      note: "Mezcla maestra lista (voz -14 LUFS + música de fondo a volumen estable constante sin ducking + fade-in/out suave). Úsala directamente como única pista <Audio src={audioUrl} volume={1} />.",
+      transcriptLinked: Boolean(linkedTranscript),
+      note: "Mezcla maestra lista (voz -14 LUFS + música de fondo a volumen estable constante sin ducking + fade-in/out suave) con transcripción oficial vinculada automáticamente. Pasa 'audioUrl' a <Audio src={audioUrl} /> y <SmartCaptions audioUrl={audioUrl} /> para sincronización 100% desde un solo reloj.",
     });
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
@@ -7455,6 +7547,7 @@ apiRouter.post("/pipeline/prepare-assets", async (req, res) => {
           totalDurationSec: body.totalDurationSec !== undefined ? Number(body.totalDurationSec) : undefined,
         });
         const audioUrl = `${baseUrl}/media/${encodeURIComponent(outFileName)}`;
+        linkVoiceTranscriptToMix((voiceStage.voice as any)?.localPath, outFileName, mixed.durationSec);
         mixedAudio = {
           ok: true,
           fileName: outFileName,

@@ -1,5 +1,5 @@
-import React, { createContext, useContext, useMemo } from "react";
-import { AbsoluteFill, Easing, interpolate, spring, useCurrentFrame, useVideoConfig } from "remotion";
+import React, { createContext, useContext, useEffect, useMemo, useState } from "react";
+import { AbsoluteFill, Easing, continueRender, delayRender, interpolate, spring, useCurrentFrame, useVideoConfig } from "remotion";
 
 /**
  * LayoutKit — Invisible Spatial Guardrails & Style-Agnostic Auto-Fitting Typography for Remotion.
@@ -701,6 +701,8 @@ export type SmartCaptionPosition = "bottom" | "middle" | "top";
 export type SmartCaptionBoxStyle = "shadow" | "pill" | "box" | "none";
 
 export interface SmartCaptionsProps {
+  /** Audio URL (e.g. mixedAudio.url or voice.url) to auto-load its official Whisper transcript from Remotion — SINGLE CLOCK guarantee! */
+  audioUrl?: string;
   /** Word-level timestamps from Whisper / prepare_assets (`{ w, s, e }` or `{ word, startSec, endSec }`) */
   words?: SmartCaptionWord[];
   /** Segment-level timestamps fallback (`{ t, s, e }` or `{ text, startSec, endSec }`) */
@@ -863,12 +865,233 @@ function normalizeSmartCaptionGroups(
   return groups;
 }
 
+export interface LoadedAudioTranscript {
+  words: SmartCaptionWord[];
+  segments: SmartCaptionSegment[];
+  durationSec: number;
+  loaded: boolean;
+}
+
+const transcriptCacheByUrl = new Map<string, LoadedAudioTranscript>();
+const transcriptPromiseByUrl = new Map<string, Promise<LoadedAudioTranscript>>();
+
+function resolveTranscriptEndpoint(audioUrl: string): string {
+  try {
+    const u = new URL(audioUrl);
+    return `${u.origin}/media/transcript?audioUrl=${encodeURIComponent(audioUrl)}`;
+  } catch {
+    return `http://localhost:3030/media/transcript?audioUrl=${encodeURIComponent(audioUrl)}`;
+  }
+}
+
+async function fetchAudioTranscriptCached(audioUrl: string): Promise<LoadedAudioTranscript> {
+  const existing = transcriptCacheByUrl.get(audioUrl);
+  if (existing) return existing;
+  const inflight = transcriptPromiseByUrl.get(audioUrl);
+  if (inflight) return inflight;
+
+  const p = (async (): Promise<LoadedAudioTranscript> => {
+    try {
+      const endpoint = resolveTranscriptEndpoint(audioUrl);
+      const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+      const timer = setTimeout(() => ctrl?.abort(), 4000);
+      try {
+        const res = await fetch(endpoint, { signal: ctrl?.signal });
+        if (!res.ok) {
+          const empty: LoadedAudioTranscript = { words: [], segments: [], durationSec: 0, loaded: true };
+          transcriptCacheByUrl.set(audioUrl, empty);
+          return empty;
+        }
+        const json = await res.json();
+        const data: LoadedAudioTranscript = {
+          words: Array.isArray(json?.words) ? json.words : [],
+          segments: Array.isArray(json?.segments) ? json.segments : [],
+          durationSec: Number(json?.durationSec || 0),
+          loaded: true,
+        };
+        transcriptCacheByUrl.set(audioUrl, data);
+        return data;
+      } finally {
+        clearTimeout(timer);
+      }
+    } catch {
+      const empty: LoadedAudioTranscript = { words: [], segments: [], durationSec: 0, loaded: true };
+      transcriptCacheByUrl.set(audioUrl, empty);
+      return empty;
+    } finally {
+      transcriptPromiseByUrl.delete(audioUrl);
+    }
+  })();
+
+  transcriptPromiseByUrl.set(audioUrl, p);
+  return p;
+}
+
+/**
+ * useAudioTranscript — Loads the official Whisper word-level transcript linked to `audioUrl`
+ * (using Remotion's delayRender/continueRender + in-memory cache so Studio & headless Chromium stay 100% deterministic).
+ */
+export function useAudioTranscript(audioUrl?: string): LoadedAudioTranscript {
+  const [state, setState] = useState<LoadedAudioTranscript>(() => {
+    if (!audioUrl) return { words: [], segments: [], durationSec: 0, loaded: true };
+    return transcriptCacheByUrl.get(audioUrl) || { words: [], segments: [], durationSec: 0, loaded: false };
+  });
+
+  useEffect(() => {
+    if (!audioUrl) return;
+    const cached = transcriptCacheByUrl.get(audioUrl);
+    if (cached) {
+      setState(cached);
+      return;
+    }
+    let cancelled = false;
+    const handle = delayRender(`Loading transcript for ${audioUrl}`);
+    fetchAudioTranscriptCached(audioUrl)
+      .then((data) => {
+        if (!cancelled) setState(data);
+      })
+      .finally(() => {
+        continueRender(handle);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [audioUrl]);
+
+  return state;
+}
+
+export interface SyncedBeatResult {
+  s: number;
+  e: number;
+  startFrame: number;
+  durationInFrames: number;
+  matchedAnchor?: boolean;
+}
+
+/**
+ * syncBeatsToWords — SINGLE MASTER CLOCK for Reels & Motion Graphics!
+ * Resolves each scene's exact `s`, `e`, `startFrame`, and `durationInFrames` directly from the real Whisper `words[]`
+ * using `beat.anchorText` (the spoken phrase where that scene begins).
+ * When voice speed or script changes, audio + captions + scenes + scene-anchored SFX all stay 100% locked together!
+ */
+export function syncBeatsToWords<T extends { anchorText?: string; s?: number; e?: number }>(
+  beats: T[],
+  words: SmartCaptionWord[] | undefined,
+  totalDurationSec: number,
+  fps = 30,
+): Array<T & SyncedBeatResult> {
+  if (!Array.isArray(beats) || beats.length === 0) return [];
+  const normWords = (Array.isArray(words) ? words : [])
+    .map((w) => ({
+      key: normalizeWordKey(String(w?.w ?? w?.word ?? w?.text ?? "")),
+      s: Number(w?.s ?? w?.startSec ?? w?.start ?? 0),
+      e: Number(w?.e ?? w?.endSec ?? w?.end ?? 0),
+    }))
+    .filter((w) => w.key.length > 0 && Number.isFinite(w.s));
+
+  const safeTotalDur = Math.max(
+    1,
+    Number.isFinite(totalDurationSec) && totalDurationSec > 0
+      ? totalDurationSec
+      : normWords.length > 0
+        ? normWords[normWords.length - 1].e + 0.5
+        : beats.reduce((max, b) => Math.max(max, Number(b.e || 0)), 10),
+  );
+
+  let searchCursor = 0;
+  const resolvedStarts: Array<{ s: number; matched: boolean }> = [];
+
+  for (let i = 0; i < beats.length; i++) {
+    const b = beats[i];
+    const prevS = i > 0 ? resolvedStarts[i - 1].s : -1;
+
+    if (i === 0 && !b.anchorText) {
+      resolvedStarts.push({ s: Math.max(0, Number(b.s ?? 0)), matched: false });
+      continue;
+    }
+
+    if (b.anchorText && normWords.length > 0) {
+      const needle = String(b.anchorText)
+        .split(/\s+/)
+        .map(normalizeWordKey)
+        .filter((k) => k.length >= 2);
+
+      let bestIdx = -1;
+      let bestScore = 0;
+
+      if (needle.length > 0) {
+        const winLen = Math.min(needle.length, 6);
+        const target = needle.slice(0, winLen);
+        for (let wIdx = searchCursor; wIdx < normWords.length; wIdx++) {
+          let hits = 0;
+          let probe = wIdx;
+          let firstMatchIdx = -1;
+          for (let k = 0; k < target.length && probe < Math.min(normWords.length, wIdx + target.length + 3); k++) {
+            const want = target[k];
+            for (let look = probe; look < Math.min(normWords.length, probe + 3); look++) {
+              const have = normWords[look].key;
+              if (have === want || (want.length >= 4 && have.startsWith(want.slice(0, 4)))) {
+                if (firstMatchIdx < 0) firstMatchIdx = look;
+                hits++;
+                probe = look + 1;
+                break;
+              }
+            }
+          }
+          const score = hits / target.length;
+          if (firstMatchIdx >= 0 && score > bestScore && score >= (target.length === 1 ? 1.0 : 0.65)) {
+            bestScore = score;
+            bestIdx = firstMatchIdx;
+            if (score >= 0.99) break;
+          }
+        }
+      }
+
+      if (bestIdx >= 0) {
+        const rawSec = Math.max(0, normWords[bestIdx].s - 0.06);
+        const clampedS = i === 0 ? 0 : Math.max(prevS + 0.15, Math.min(safeTotalDur - 0.25, rawSec));
+        searchCursor = Math.min(normWords.length - 1, bestIdx + 1);
+        resolvedStarts.push({ s: Number(clampedS.toFixed(2)), matched: true });
+        continue;
+      }
+    }
+
+    // Fallback: explicit `b.s` or evenly spaced
+    const fallbackS =
+      typeof b.s === "number" && Number.isFinite(b.s)
+        ? Math.max(i === 0 ? 0 : prevS + 0.15, b.s)
+        : i === 0
+          ? 0
+          : Math.min(safeTotalDur - 0.25, prevS + (safeTotalDur - Math.max(0, prevS)) / Math.max(1, beats.length - i));
+    resolvedStarts.push({ s: Number(fallbackS.toFixed(2)), matched: false });
+  }
+
+  return beats.map((b, i) => {
+    const s = resolvedStarts[i].s;
+    const nextS = i < beats.length - 1 ? resolvedStarts[i + 1].s : typeof b.e === "number" && b.e > s ? Math.min(safeTotalDur, b.e) : safeTotalDur;
+    const e = Math.max(s + 0.1, Number(nextS.toFixed(2)));
+    const startFrame = Math.round(s * fps);
+    const endFrame = Math.round(e * fps);
+    const durationInFrames = Math.max(1, endFrame - startFrame);
+    return {
+      ...b,
+      s,
+      e,
+      startFrame,
+      durationInFrames,
+      matchedAnchor: resolvedStarts[i].matched,
+    };
+  });
+}
+
 /**
  * SmartCaptions — Official zero-desync subtitle overlay for Reels, Shorts & YouTube.
- * Mount ONCE at the root of the composition (outside <Sequence>) so it always reads global time
- * and never resets to 00:00 on scene cuts, never glues words together, and never pushes/vibrates stage content.
+ * Mount ONCE at the root of the composition (outside <Sequence>) passing `audioUrl={AUDIO}` (or `words`/`segments`)
+ * so it ALWAYS reads global time from the exact audio file playing, never resets to 00:00, and never vibrates.
  */
 export const SmartCaptions: React.FC<SmartCaptionsProps> = ({
+  audioUrl,
   words,
   segments,
   wordsPerGroup = 3,
@@ -903,13 +1126,17 @@ export const SmartCaptions: React.FC<SmartCaptionsProps> = ({
   const frame = useCurrentFrame();
   const { width, height, fps } = useVideoConfig();
   const safe = useSafeArea(preset);
+  const needsAutoLoad = Boolean(audioUrl && (!words || words.length === 0) && (!segments || segments.length === 0));
+  const fetchedTranscript = useAudioTranscript(needsAutoLoad ? audioUrl : undefined);
+  const effectiveWords = words && words.length > 0 ? words : fetchedTranscript.words;
+  const effectiveSegments = segments && segments.length > 0 ? segments : fetchedTranscript.segments;
   const isVertical = height > width;
   const resolvedFontSize = fontSize ?? (isVertical ? 56 : 44);
   const resolvedMaxWidth = maxWidth ?? Math.min(safe.width - 16, isVertical ? 900 : 1480);
 
   const groups = useMemo(
-    () => normalizeSmartCaptionGroups(words, segments, wordsPerGroup, maxCharsPerGroup),
-    [words, segments, wordsPerGroup, maxCharsPerGroup],
+    () => normalizeSmartCaptionGroups(effectiveWords, effectiveSegments, wordsPerGroup, maxCharsPerGroup),
+    [effectiveWords, effectiveSegments, wordsPerGroup, maxCharsPerGroup],
   );
 
   const highlightSet = useMemo(() => {
