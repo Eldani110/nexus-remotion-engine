@@ -368,6 +368,27 @@ export function validateAndNormalizeComponentCode(
     code = `import React from "react";\n${code}`;
   }
 
+  // ZERO-GAP FRAME ARITHMETIC & ZERO-FLASH PREMOUNT NORMALIZER (Reels & Motion Graphics):
+  // 1. Replace `Math.round((endExpr - startExpr) * fpsExpr)` with `(Math.round((endExpr) * fpsExpr) - Math.round((startExpr) * fpsExpr))`
+  //    so consecutive <Sequence from={Math.round(b.s * FPS)} durationInFrames={...}> NEVER leave 1-frame black gaps (33ms)!
+  // 2. Auto-inject `premountFor={30}` on visual <Sequence> / <Series.Sequence> blocks (skipping audio-only & layout="none")
+  //    so <OffthreadVideo> and <Img> decode 1s ahead with 0ms black flash in live playback & Studio!
+  if (!/@nexus-youtube-modular\b/.test(code) && !/@nexus-design-composer\b/.test(code)) {
+    code = code.replace(
+      /Math\.round\(\s*\(\s*([A-Za-z_$][A-Za-z0-9_$.]*)\s*-\s*([A-Za-z_$][A-Za-z0-9_$.]*)\s*\)\s*\*\s*([A-Za-z0-9_$.]+)\s*\)/g,
+      "(Math.round(($1) * $3) - Math.round(($2) * $3))",
+    );
+    code = code.replace(
+      /<((?:Series\.)?Sequence)\b([^>]*?)>(\s*(?:<(?!Audio\b)|\{))/g,
+      (full, tagName: string, attrs: string, nextStart: string) => {
+        if (/\bpremountFor\b/.test(attrs) || /\blayout\s*=\s*(?:["']none["']|\{\s*["']none["']\s*\})/.test(attrs)) {
+          return full;
+        }
+        return `<${tagName}${attrs} premountFor={30}>${nextStart}`;
+      },
+    );
+  }
+
   // Ensure a default export exists so src/custom/index.tsx can always mount it cleanly
   if (!/\bexport\s+default\b/.test(code)) {
     const safeIdentifier = id.replace(/[^A-Za-z0-9_$]/g, "");
