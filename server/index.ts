@@ -7628,6 +7628,133 @@ apiRouter.post("/system/storage", (req, res) => {
 });
 
 // ============================================================================
+// SYSTEM ENV API KEYS (Per-PC Configurable Stock & Voice API Keys in .env)
+// ============================================================================
+function maskSecretKey(raw?: string): string {
+  const clean = String(raw || "").trim();
+  if (!clean) return "";
+  if (clean.length <= 8) return "••••••••";
+  return `${clean.slice(0, 4)}••••••${clean.slice(-4)}`;
+}
+
+function buildEnvKeysStatusPayload() {
+  const pexels = String(process.env.PEXELS_API_KEY || "").trim();
+  const pixabay = String(process.env.PIXABAY_API_KEY || "").trim();
+  const fishKey = String(process.env.FISH_AUDIO_API_KEY || "").trim();
+  const fishVoice = String(process.env.FISH_AUDIO_DEFAULT_VOICE_ID || "").trim();
+  const fishModel = String(process.env.FISH_AUDIO_DEFAULT_MODEL || "s3-pro").trim();
+  const elevenKey = String(process.env.ELEVENLABS_API_KEY || "").trim();
+  const elevenVoice = String(process.env.ELEVENLABS_DEFAULT_VOICE_ID || "").trim();
+  const elevenModel = String(process.env.ELEVENLABS_DEFAULT_MODEL || "eleven_multilingual_v2").trim();
+  const maxConc = Number(process.env.MAX_CONCURRENT_RENDERS || 1) || 1;
+
+  return {
+    ok: true,
+    keys: {
+      pexelsConfigured: Boolean(pexels),
+      pexelsMasked: maskSecretKey(pexels),
+      pixabayConfigured: Boolean(pixabay),
+      pixabayMasked: maskSecretKey(pixabay),
+      fishAudioConfigured: Boolean(fishKey),
+      fishAudioMasked: maskSecretKey(fishKey),
+      fishAudioVoiceId: fishVoice,
+      fishAudioModel: fishModel,
+      elevenLabsConfigured: Boolean(elevenKey),
+      elevenLabsMasked: maskSecretKey(elevenKey),
+      elevenLabsVoiceId: elevenVoice,
+      elevenLabsModel: elevenModel,
+      maxConcurrentRenders: maxConc,
+    },
+    providersActive: {
+      pexels: Boolean(pexels),
+      pixabay: Boolean(pixabay),
+      openverse: true,
+      fishAudio: Boolean(fishKey),
+      elevenLabs: Boolean(elevenKey),
+    },
+  };
+}
+
+apiRouter.get("/system/env-keys", (_req, res) => {
+  res.json(buildEnvKeysStatusPayload());
+});
+
+apiRouter.post("/system/env-keys", (req, res) => {
+  try {
+    const body = req.body && typeof req.body === "object" ? (req.body as Record<string, any>) : {};
+    const updates: Record<string, string | null> = {};
+    const updatedFields: string[] = [];
+
+    const applyKey = (envName: string, rawVal: unknown, clearFlag?: unknown) => {
+      if (clearFlag === true) {
+        updates[envName] = null;
+        delete process.env[envName];
+        updatedFields.push(envName);
+        return;
+      }
+      if (typeof rawVal === "string") {
+        const trimmed = rawVal.trim();
+        if (trimmed.length > 0) {
+          updates[envName] = trimmed;
+          process.env[envName] = trimmed;
+          updatedFields.push(envName);
+        }
+      }
+    };
+
+    applyKey("PEXELS_API_KEY", body.pexelsApiKey, body.clearPexelsApiKey);
+    applyKey("PIXABAY_API_KEY", body.pixabayApiKey, body.clearPixabayApiKey);
+    applyKey("FISH_AUDIO_API_KEY", body.fishAudioApiKey, body.clearFishAudioApiKey);
+    applyKey("ELEVENLABS_API_KEY", body.elevenLabsApiKey, body.clearElevenLabsApiKey);
+
+    if (typeof body.fishAudioVoiceId === "string") {
+      const v = body.fishAudioVoiceId.trim();
+      updates.FISH_AUDIO_DEFAULT_VOICE_ID = v || null;
+      if (v) process.env.FISH_AUDIO_DEFAULT_VOICE_ID = v;
+      else delete process.env.FISH_AUDIO_DEFAULT_VOICE_ID;
+      updatedFields.push("FISH_AUDIO_DEFAULT_VOICE_ID");
+    }
+    if (typeof body.fishAudioModel === "string" && body.fishAudioModel.trim()) {
+      const v = body.fishAudioModel.trim();
+      updates.FISH_AUDIO_DEFAULT_MODEL = v;
+      process.env.FISH_AUDIO_DEFAULT_MODEL = v;
+      updatedFields.push("FISH_AUDIO_DEFAULT_MODEL");
+    }
+    if (typeof body.elevenLabsVoiceId === "string") {
+      const v = body.elevenLabsVoiceId.trim();
+      updates.ELEVENLABS_DEFAULT_VOICE_ID = v || null;
+      if (v) process.env.ELEVENLABS_DEFAULT_VOICE_ID = v;
+      else delete process.env.ELEVENLABS_DEFAULT_VOICE_ID;
+      updatedFields.push("ELEVENLABS_DEFAULT_VOICE_ID");
+    }
+    if (typeof body.elevenLabsModel === "string" && body.elevenLabsModel.trim()) {
+      const v = body.elevenLabsModel.trim();
+      updates.ELEVENLABS_DEFAULT_MODEL = v;
+      process.env.ELEVENLABS_DEFAULT_MODEL = v;
+      updatedFields.push("ELEVENLABS_DEFAULT_MODEL");
+    }
+
+    if (Object.keys(updates).length > 0) {
+      upsertEnvKeys(updates);
+    }
+
+    res.json({
+      ...buildEnvKeysStatusPayload(),
+      updatedFields,
+      note:
+        updatedFields.length > 0
+          ? `Se actualizaron ${updatedFields.length} clave(s) en el .env de este PC y quedaron activas al instante sin reiniciar.`
+          : "No hubo cambios nuevos para guardar.",
+    });
+  } catch (err) {
+    res.status(500).json({
+      ok: false,
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+});
+
+// ============================================================================
 // SYSTEM VERSION & SAFE ENGINE AUTO-UPDATE (Multi-PC Git Base Sync)
 // ============================================================================
 apiRouter.get("/system/version", async (_req, res) => {
