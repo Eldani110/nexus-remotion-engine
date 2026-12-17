@@ -161,6 +161,8 @@ export function useSafeArea(preset: SafeZonePreset = "auto"): SafeAreaMetrics {
  * typography, or animation) while making it physically impossible for stage content
  * to collide with `header`, `caption`, or Reels/TikTok/YouTube UI safe zones.
  */
+const SafeCanvasAlignContext = createContext<React.CSSProperties["alignItems"] | null>(null);
+
 export const SafeCanvas: React.FC<{
   /** Platform safe-zone preset. Defaults to "auto" (reels_tiktok for 9:16, youtube for 16:9, square for 1:1). */
   preset?: SafeZonePreset;
@@ -281,7 +283,9 @@ export const SafeCanvas: React.FC<{
             ...stageStyle,
           }}
         >
-          {children}
+          <SafeCanvasAlignContext.Provider value={align}>
+            {children}
+          </SafeCanvasAlignContext.Provider>
         </div>
 
         {caption || (reserveCaptionHeight && reserveCaptionHeight > 0) ? (
@@ -648,26 +652,37 @@ export const SafeRow: React.FC<{
   wrap?: boolean;
   style?: React.CSSProperties;
   children: React.ReactNode;
-}> = ({ gap = 20, align = "center", justify = "flex-start", wrap = false, style, children }) => (
-  <div
-    data-layout-role="safe-row"
-    style={{
-      display: "flex",
-      flexDirection: "row",
-      flexWrap: wrap ? "wrap" : "nowrap",
-      gap,
-      alignItems: align,
-      justifyContent: justify,
-      width: "100%",
-      minWidth: 0,
-      minHeight: 0,
-      boxSizing: "border-box",
-      ...style,
-    }}
-  >
-    {children}
-  </div>
-);
+}> = ({ gap = 20, align = "center", justify, wrap = false, style, children }) => {
+  const canvasAlign = useContext(SafeCanvasAlignContext);
+  const resolvedJustify: React.CSSProperties["justifyContent"] =
+    justify !== undefined
+      ? justify
+      : canvasAlign === "flex-start" || canvasAlign === "start"
+        ? "flex-start"
+        : canvasAlign === "flex-end" || canvasAlign === "end"
+          ? "flex-end"
+          : "center";
+  return (
+    <div
+      data-layout-role="safe-row"
+      style={{
+        display: "flex",
+        flexDirection: "row",
+        flexWrap: wrap ? "wrap" : "nowrap",
+        gap,
+        alignItems: align,
+        justifyContent: resolvedJustify,
+        width: "100%",
+        minWidth: 0,
+        minHeight: 0,
+        boxSizing: "border-box",
+        ...style,
+      }}
+    >
+      {children}
+    </div>
+  );
+};
 
 // ============================================================================
 // SmartCaptions — Official Zero-Desync, Zero-Vibration Subtitle Engine for Reels & Video

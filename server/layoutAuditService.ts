@@ -15,7 +15,8 @@ export type LayoutDefectType =
   | "floating_subject"
   | "strike_overshoot"
   | "cramped_word_gap"
-  | "empty_stage";
+  | "empty_stage"
+  | "row_misalignment";
 
 export interface CanvasRect {
   x: number;
@@ -534,6 +535,46 @@ function analyzeFrameDomGeometry(params: {
           fixHint: "Usa <SafeCanvas preset=\"reels_tiktok\" align=\"center\"> con <SafeStack>/<SafeRow> para alinear al centro óptico de la Safe Zone (no al centro bruto de 1080px).",
           box: clampRect({ x: minX, y: minY, w: envW, h: envH }, width, height),
         });
+      }
+
+      // Per-row horizontal centering check inside centered vertical scenes:
+      // Catches a row of pills/cards left-aligned inside a 100%-wide flex row while the rest of the scene is centered.
+      if (Math.abs(horizDriftPx) <= Math.round(width * 0.08)) {
+        const cardsByParent = new Map<number, RawDomNodeInfo[]>();
+        for (const n of stageNodes) {
+          if (n.parentIdx < 0 || n.isCaptionCandidate) continue;
+          if (!(n.isCardOrBox || (n.isMedia && n.w < safeW * 0.55))) continue;
+          if (n.w < 55 || n.h < 28 || n.w > safeW * 0.52) continue;
+          const arr = cardsByParent.get(n.parentIdx) || [];
+          arr.push(n);
+          cardsByParent.set(n.parentIdx, arr);
+        }
+        for (const [, rowItems] of cardsByParent) {
+          if (rowItems.length < 2) continue;
+          const rowMinY = Math.min(...rowItems.map((r) => r.y));
+          const rowMaxY = Math.max(...rowItems.map((r) => r.y));
+          if (rowMaxY - rowMinY > 42) continue; // not a single horizontal row
+          const rowMinX = Math.min(...rowItems.map((r) => r.x));
+          const rowMaxX = Math.max(...rowItems.map((r) => r.x + r.w));
+          const rowW = rowMaxX - rowMinX;
+          if (rowW >= safeW * 0.90) continue; // already fills the row evenly
+          const rowCenterX = (rowMinX + rowMaxX) / 2;
+          const rowDriftPx = Math.round(rowCenterX - safeCenterX);
+          if (Math.abs(rowDriftPx) > 55) {
+            const rowDir = rowDriftPx < 0 ? "la izquierda" : "la derecha";
+            const rowMaxBottom = Math.max(...rowItems.map((r) => r.y + r.h));
+            const box = clampRect({ x: rowMinX, y: rowMinY, w: rowW, h: rowMaxBottom - rowMinY }, width, height);
+            defects.push({
+              type: "row_misalignment",
+              severity: "error",
+              message: `Fila de ${rowItems.length} tarjetas/píldoras descentrada ${Math.abs(rowDriftPx)}px hacia ${rowDir} respecto al eje seguro (x=${Math.round(rowMinX)}..${Math.round(rowMaxX)}).`,
+              fixHint: "Usa <SafeRow justify=\"center\"> (o justifyContent: 'center' en el contenedor flex) para centrar la fila sobre el eje óptico.",
+              box,
+            });
+            highlightBoxes.push({ ...box, severity: "error" });
+            break;
+          }
+        }
       }
     }
   }
