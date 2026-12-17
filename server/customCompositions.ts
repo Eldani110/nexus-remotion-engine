@@ -282,8 +282,25 @@ export function validateAndNormalizeComponentCode(
     }
   }
 
-  // STATIC INTEGRITY GUARDS (0.01s before Chromium): catch blank scenes & undefined asset refs at compile time!
+  // STATIC INTEGRITY GUARDS (0.01s before Chromium): catch blank scenes, undefined asset refs & non-sequential timelines!
   if (!/@nexus-youtube-modular\b/.test(code) && !/@nexus-design-composer\b/.test(code)) {
+    // 0. NON_SEQUENTIAL_TIMELINE: reject switching scenes/video clips via `BEATS.find(t >= b.s && t < b.e)` without
+    //    mounting scenes in <Sequence> / <Series.Sequence> / <TransitionSeries.Sequence> (breaks Studio timeline & premountFor!)
+    if ((meta?.durationInFrames ?? 0) > 20) {
+      const usesTimeFindForScenes =
+        /\b(?:BEATS|SCENES|SHOTS|CLIPS|ACTS|SLIDES)\s*\.find\s*\(/.test(code) ||
+        /\.find\s*\(\s*\([^)]*\)\s*=>\s*[^)]*(?:t|sec|time|frame)\s*>=/.test(code);
+      const mountsScenesInSeries = /<(?:TransitionSeries|Series)\.Sequence\b/.test(code);
+      const hasVisualSequence = /<Sequence\b[^>]*>(?:\s*(?:<(?!Audio\b)|\{))/.test(code);
+      if (usesTimeFindForScenes && !mountsScenesInSeries && !hasVisualSequence) {
+        return {
+          ok: false,
+          error:
+            "⛔ LÍNEA DE TIEMPO NO SECUENCIAL RECHAZADA: Estás cambiando escenas/clips con '.find(...)' en un solo componente global en vez de montar cada escena en su propio '<Sequence name={...} from={startF} durationInFrames={endF - startF} premountFor={30}>' (o '<Series.Sequence>'). Eso rompe la línea de tiempo secuencial en Remotion Studio y causa flashes negros al cambiar de video porque anula 'premountFor'. Mapea tus escenas con 'BEATS.map((b, i) => <Sequence key={i} name={`Escena ${i + 1}`} from={Math.round(b.s * FPS)} durationInFrames={Math.max(1, Math.round(b.e * FPS) - Math.round(b.s * FPS))} premountFor={30}>...</Sequence>)' (o '<Series>').",
+        };
+      }
+    }
+
     // 1. UNDEFINED_ASSET_KEY: detect `const A = { ... "/media/..." }` referenced via a nonexistent key (e.g. `A.camera` -> undefined)
     const assetDictRe = /\bconst\s+(A|ASSETS|MEDIA|SFX|V|VIDEOS|IMG|IMAGES)\s*(?::[^=]+)?=\s*\{([\s\S]*?)\};/g;
     let dm: RegExpExecArray | null;
