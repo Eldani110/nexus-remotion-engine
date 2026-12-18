@@ -216,6 +216,22 @@ export const SafeCanvas: React.FC<{
   const left = customInsets?.left ?? safe.insets.left;
   const right = customInsets?.right ?? safe.insets.right;
 
+  // Automatically reserve bottom caption clearance in vertical Reels/Shorts (210px at 1080x1920)
+  // even when captions are mounted at root (e.g. <SmartCaptions audioUrl={...} />), so `justify="center"`
+  // centers on the TRUE optical midpoint between header and captions instead of sinking ~128px down.
+  // Pass `reserveCaptionHeight={0}` explicitly on full-bleed EndCards or captionless scenes.
+  const effectiveCaptionHeight =
+    reserveCaptionHeight !== undefined
+      ? Math.max(0, reserveCaptionHeight)
+      : caption
+        ? safe.isPortrait
+          ? Math.round(190 * (safe.width / 1080))
+          : Math.round(120 * (safe.width / 1920))
+        : safe.isPortrait && (safe.resolvedPreset === "reels_tiktok" || safe.resolvedPreset === "shorts")
+          ? Math.round(210 * (safe.width / 1080))
+          : 0;
+  const shouldRenderCaptionSlot = Boolean(caption) || effectiveCaptionHeight > 0;
+
   return (
     <AbsoluteFill
       data-layout-role="safe-canvas"
@@ -288,20 +304,22 @@ export const SafeCanvas: React.FC<{
           </SafeCanvasAlignContext.Provider>
         </div>
 
-        {caption || (reserveCaptionHeight && reserveCaptionHeight > 0) ? (
+        {shouldRenderCaptionSlot ? (
           <div
             data-layout-role="caption-slot"
+            data-layout-ignore={caption ? undefined : "true"}
             style={{
               flexShrink: 0,
               width: "100%",
-              height: reserveCaptionHeight && reserveCaptionHeight > 0 ? reserveCaptionHeight : safe.isPortrait ? 190 : 120,
-              minHeight: reserveCaptionHeight && reserveCaptionHeight > 0 ? reserveCaptionHeight : safe.isPortrait ? 190 : 120,
+              height: effectiveCaptionHeight,
+              minHeight: effectiveCaptionHeight,
               overflow: "visible",
               display: "flex",
               alignItems: "center",
               justifyContent: "center",
               boxSizing: "border-box",
               minWidth: 0,
+              pointerEvents: caption ? undefined : "none",
             }}
           >
             {caption}

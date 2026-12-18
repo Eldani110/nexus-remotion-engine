@@ -169,6 +169,7 @@ interface RawDomNodeInfo {
   isMedia: boolean;
   isThinBar?: boolean;
   isRotated?: boolean;
+  isHeaderSlot?: boolean;
   isCaptionCandidate: boolean;
   x: number;
   y: number;
@@ -489,8 +490,21 @@ function analyzeFrameDomGeometry(params: {
     }
   }
 
-  // 3. Visual Balance & Dead-Space Envelope Check (only for non-caption stage elements)
-  const stageNodes = foreground.filter((n) => !n.isCaptionCandidate && n.w * n.h < canvasArea * 0.65);
+  // 3. Visual Balance & Dead-Space Envelope Check (strictly for central stage elements: EXCLUDES header-slot & captions!)
+  const headerTopLimitY = safeTop + (isVertical ? 175 : 120);
+  const headerNodes = foreground.filter(
+    (n) =>
+      n.isHeaderSlot ||
+      (!n.isCaptionCandidate && n.y + n.h <= headerTopLimitY && n.h <= 145 && n.w <= width * 0.72),
+  );
+  const captionNodes = foreground.filter((n) => n.isCaptionCandidate);
+  const stageNodes = foreground.filter(
+    (n) =>
+      !n.isCaptionCandidate &&
+      !n.isHeaderSlot &&
+      !headerNodes.includes(n) &&
+      n.w * n.h < canvasArea * 0.65,
+  );
   let contentBounds: FrameLayoutAuditResult["contentBounds"];
   if (stageNodes.length > 0) {
     const minX = Math.max(0, Math.min(...stageNodes.map((n) => n.x)));
@@ -499,10 +513,23 @@ function analyzeFrameDomGeometry(params: {
     const maxY = Math.min(height, Math.max(...stageNodes.map((n) => n.y + n.h)));
     const envW = Math.max(0, maxX - minX);
     const envH = Math.max(0, maxY - minY);
-    const safeH = Math.max(100, safeBottom - safeTop);
-    const topGapPct = Number((Math.max(0, minY - safeTop) / safeH * 100).toFixed(1));
-    const bottomGapPct = Number((Math.max(0, safeBottom - maxY) / safeH * 100).toFixed(1));
-    const fillHeightPct = Number((Math.min(safeH, envH) / safeH * 100).toFixed(1));
+    const safeW = Math.max(120, safeRight - safeLeft);
+
+    // Measure balance inside the REAL available band between header bottom and caption top!
+    const stageCeilingY =
+      headerNodes.length > 0
+        ? Math.min(safeTop + 260, Math.max(safeTop, Math.max(...headerNodes.map((h) => h.y + h.h)) + 16))
+        : safeTop;
+    const stageFloorY =
+      captionNodes.length > 0
+        ? Math.max(stageCeilingY + 260, Math.min(safeBottom, Math.min(...captionNodes.map((c) => c.y)) - 20))
+        : safeBottom;
+    const stageAvailH = Math.max(200, stageFloorY - stageCeilingY);
+
+    const topGapPct = Number((Math.max(0, minY - stageCeilingY) / stageAvailH * 100).toFixed(1));
+    const bottomGapPct = Number((Math.max(0, stageFloorY - maxY) / stageAvailH * 100).toFixed(1));
+    const fillHeightPct = Number((Math.min(stageAvailH, envH) / stageAvailH * 100).toFixed(1));
+    const fillWidthPct = Number((Math.min(safeW, envW) / safeW * 100).toFixed(1));
 
     contentBounds = {
       x: Math.round(minX),
@@ -514,37 +541,39 @@ function analyzeFrameDomGeometry(params: {
       bottomGapPct,
     };
 
-    // Flag severe vertical imbalance ONLY when content is genuinely lopsided toward one extreme
+    // Flag severe vertical imbalance when central stage is pushed off-center between header & captions
     // (centered minimalist scenes where |topGapPct - bottomGapPct| <= 16 are clean design, NOT imbalance!)
     const asymmetryPct = Math.abs(topGapPct - bottomGapPct);
-    const isTopCrammed = stageNodes.length >= 2 && asymmetryPct > (isVertical ? 24 : 28) && bottomGapPct > (isVertical ? 38 : 42) && topGapPct < 14;
-    const isBottomCrammed = stageNodes.length >= 2 && asymmetryPct > (isVertical ? 24 : 28) && topGapPct > (isVertical ? 38 : 42) && bottomGapPct < 14;
-    const isGeneralCornerCram = stageNodes.length >= 2 && asymmetryPct > 30 && fillHeightPct < 32 && (topGapPct > 55 || bottomGapPct > 55);
+    const isTopCrammed = stageNodes.length >= 2 && asymmetryPct > (isVertical ? 22 : 28) && bottomGapPct > (isVertical ? 34 : 42) && topGapPct < 14;
+    const isBottomCrammed = stageNodes.length >= 2 && asymmetryPct > (isVertical ? 22 : 28) && topGapPct > (isVertical ? 34 : 42) && bottomGapPct < 14;
+    const isGeneralCornerCram = stageNodes.length >= 2 && asymmetryPct > 30 && fillHeightPct < 36 && (topGapPct > 48 || bottomGapPct > 48);
     if (isTopCrammed || isBottomCrammed || isGeneralCornerCram) {
       const pushedWhere = topGapPct > bottomGapPct ? "abajo" : "arriba";
       const emptyPct = Math.round(Math.max(topGapPct, bottomGapPct));
-      const shiftPx = Math.round(((Math.abs(topGapPct - bottomGapPct) / 2) / 100) * safeH);
-      const severity: "error" | "warning" = emptyPct >= 42 ? "error" : "warning";
+      const shiftPx = Math.round(((Math.abs(topGapPct - bottomGapPct) / 2) / 100) * stageAvailH);
+      const severity: "error" | "warning" = emptyPct >= 36 ? "error" : "warning";
       const box = clampRect({ x: minX, y: minY, w: envW, h: envH }, width, height);
       defects.push({
         type: "vertical_imbalance",
         severity,
-        message: `Desbalance vertical: el contenido queda cargado ${pushedWhere} (topGap=${topGapPct}%, bottomGap=${bottomGapPct}%) dejando ~${emptyPct}% de vacío en el lado opuesto.`,
-        fixHint: `Desplaza el bloque ~${shiftPx}px hacia el centro vertical (o usa <SafeCanvas justify="center" align="center"> sin top fijo).`,
+        message: `Desbalance vertical entre header y subtítulos: el bloque central queda caído hacia ${pushedWhere} (topGap=${topGapPct}%, bottomGap=${bottomGapPct}%) dejando ~${emptyPct}% de vacío en el lado opuesto.`,
+        fixHint: `Desplaza el bloque ~${shiftPx}px hacia el centro óptico entre el header y los subtítulos (usa <SafeCanvas preset="reels_tiktok" justify="center" align="center"> sin alturas fijas desbordadas y deja que reserve automáticamente la zona de subtítulos).`,
         box,
       });
       highlightBoxes.push({ ...box, severity });
-    } else if (isVertical && stageNodes.length >= 2 && fillHeightPct < 25 && topGapPct > 34 && bottomGapPct > 34) {
+    } else if (isVertical && stageNodes.length >= 2 && fillHeightPct < 42 && fillWidthPct < 66) {
       const maxStageFont = Math.max(0, ...stageNodes.map((n) => n.fontSize || 0));
-      if (maxStageFont < 105) {
+      if (maxStageFont < 155) {
+        const severity: "error" | "warning" = fillHeightPct < 32 && fillWidthPct < 58 ? "error" : "warning";
         const box = clampRect({ x: minX, y: minY, w: envW, h: envH }, width, height);
         defects.push({
           type: "vertical_imbalance",
-          severity: "warning",
-          message: `Bloque central demasiado pequeño (solo ocupa ${fillHeightPct}% del alto útil, dejando ~${Math.round(topGapPct + bottomGapPct)}% vacío).`,
-          fixHint: "Aumenta la escala de tarjetas, tipografía o visual principal para llenar mejor el tercio central con presencia editorial.",
+          severity,
+          message: `Bloque central demasiado pequeño para el lienzo (ocupa solo ${fillWidthPct}% de ancho × ${fillHeightPct}% del alto entre header y subtítulos).`,
+          fixHint: "Aprovecha el espacio disponible: escala tus gráficos/tarjetas al 70%–92% del ancho útil (650–860 px), sube titulares condensados (Bebas Neue) a 110–170 px (o usa <FitText>) y sube subtítulos/etiquetas a 26–32 px.",
           box,
         });
+        if (severity === "error") highlightBoxes.push({ ...box, severity });
       }
     }
 
@@ -724,7 +753,7 @@ function analyzeFrameDomGeometry(params: {
   if (frame >= 15) {
     const topHeaderLimitY = safeTop + (isVertical ? 165 : 120);
     const centerStageNodes = foreground.filter((n) => {
-      if (n.isCaptionCandidate) return false;
+      if (n.isCaptionCandidate || n.isHeaderSlot) return false;
       if (n.h <= 14) return false; // ignore progress bars / thin rules
       // Ignore small top header logo/badge pinned near safeTop
       const isSmallTopHeader = n.y + n.h <= topHeaderLimitY && n.h <= 140 && n.w <= 360;
@@ -867,6 +896,14 @@ const DOM_SNAPSHOT_IIFE = `(function(canvasW, canvasH) {
     }
     return false;
   }
+  function isInsideHeaderSlot(el) {
+    var cur = el;
+    while (cur && cur !== root) {
+      if (cur.getAttribute("data-layout-role") === "header-slot") return true;
+      cur = cur.parentElement;
+    }
+    return false;
+  }
   function getEffectiveOpacity(el) {
     var cur = el;
     var acc = 1;
@@ -980,6 +1017,7 @@ const DOM_SNAPSHOT_IIFE = `(function(canvasW, canvasH) {
       isMedia: isMedia,
       isThinBar: isThinStrikeOrRule,
       isRotated: isRotated,
+      isHeaderSlot: isInsideHeaderSlot(el),
       isCaptionCandidate: isCaptionCandidate,
       x: rect.left,
       y: rect.top,

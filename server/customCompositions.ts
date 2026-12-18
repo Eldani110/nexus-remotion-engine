@@ -288,6 +288,14 @@ export function validateAndNormalizeComponentCode(
         error: `⛔ <SafeCanvas> MAL ANIDADO: Metiste \`<SafeCanvas>\` dentro de \`<AbsoluteFill style={{ top, height }}>\`, lo que aplica doble margen y provoca falsos errores de desbalance. Usa \`<SafeCanvas preset="${recommendedSafePreset}" background={...} overlay={...} caption={...}>\` directamente a pantalla completa sin recortarlo con \`top\`/\`height\`.`,
       };
     }
+    // Reject oversized fixed-height children (height: 1200..1600 + flexShrink: 0) inside <SafeCanvas> which break Flexbox centering
+    if (/<SafeCanvas\b[\s\S]{0,300}\bheight\s*:\s*(?:1[2-9]\d{2})\b[\s\S]{0,120}\bflexShrink\s*:\s*0\b/.test(code)) {
+      return {
+        ok: false,
+        error:
+          "⛔ ALTURA FIJA DESBORDADA DENTRO DE <SafeCanvas>: Pusiste un hijo con `height: 1200+` y `flexShrink: 0` dentro de `<SafeCanvas>`, lo que desborda el stage y rompe el centrado vertical. Quita esa altura fija (usa `width: '100%'` o deja que `<SafeCanvas justify=\"center\" align=\"center\">` centre el contenido automáticamente; ya reserva 210px abajo para subtítulos en Reels 9:16).",
+      };
+    }
     // Reject importing SmartCaptions and then replacing it with a manual hand-sliced CAPS.find() caption component!
     const importedSmartCaptions = /\bimport\s*\{[^}]*\bSmartCaptions\b[^}]*\}\s*from\s*['"][^'"]*(?:LayoutKit|MotionGraphicsKit)['"]/.test(code);
     const renderedSmartCaptions = /<SmartCaptions\b/.test(code);
