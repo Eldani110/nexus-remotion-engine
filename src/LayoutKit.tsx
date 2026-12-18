@@ -1395,13 +1395,17 @@ export const MotionScene: React.FC<MotionSceneProps> = ({
       <div
         data-layout-role="motion-scene"
         style={{
+          position: "relative",
           display: "flex",
           flexDirection: "column",
           alignItems: align,
           justifyContent: justify,
           gap,
           width: "100%",
+          height: "100%",
+          flex: 1,
           minWidth: 0,
+          minHeight: 0,
           boxSizing: "border-box",
           ...style,
         }}

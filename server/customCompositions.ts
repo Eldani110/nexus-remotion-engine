@@ -253,31 +253,58 @@ export function validateAndNormalizeComponentCode(
     }
   }
 
-  // VERTICAL REELS / SHORTS STRUCTURAL ALIGNMENT GUARDRAIL:
-  // Prevents freeform vertical Reels from stacking cards/text with raw `position: "absolute"` coordinates
-  // calculated by eye (which causes off-center misalignment, top-crammed dead space, and safe-zone bleed).
-  const isVerticalMotionVideo =
-    (meta?.height ?? 0) > (meta?.width ?? 0) &&
+  // MOTION GRAPHICS & REELS STRUCTURAL ALIGNMENT GUARDRAIL (9:16, 16:9 & 1:1):
+  // Prevents freeform videos from stacking cards/text with raw `position: "absolute"` coordinates
+  // calculated by eye (which causes off-center misalignment, dead space, and safe-zone bleed).
+  const isMotionGraphicsVideo =
     (meta?.durationInFrames ?? 0) > 20 &&
     !/@nexus-youtube-modular\b/.test(code) &&
     !/@nexus-design-composer\b/.test(code);
+  const isVerticalCanvas = (meta?.height ?? 0) > (meta?.width ?? 0);
+  const isSquareCanvas =
+    meta?.width && meta?.height ? Math.abs(meta.width - meta.height) <= 120 : false;
+  const recommendedSafePreset = isVerticalCanvas
+    ? "reels_tiktok"
+    : isSquareCanvas
+      ? "square"
+      : "youtube";
 
-  if (isVerticalMotionVideo) {
-    const usesSafeCanvas = /<SafeCanvas\b/.test(code) || /\buseSafeArea\s*\(/.test(code);
+  if (isMotionGraphicsVideo) {
+    const usesSafeCanvas =
+      /<SafeCanvas\b/.test(code) ||
+      /\buseSafeArea\s*\(/.test(code) ||
+      /<(?:SplitCompareStage|CalloutStage|HeroMetricCard|EditorialHighlightCard|DocumentStampCard|ProcessFlowStrip)\b/.test(code);
     const absPosCount = (code.match(/\bposition\s*:\s*['"]absolute['"]/g) || []).length;
     if (!usesSafeCanvas && absPosCount >= 4) {
       return {
         ok: false,
-        error:
-          "⛔ MAQUETACIÓN VERTICAL RECHAZADA (SIN <SafeCanvas>): Detectamos múltiples elementos con `position: 'absolute'` calculados a ojo en un Reel 9:16 sin usar `<SafeCanvas>` (esto produce desalineación, invasión de la botonera derecha de Reels/TikTok y grandes vacíos verticales). Importa `{ SafeCanvas, SafeStack, SafeRow, FitText }` desde `'../LayoutKit'` y envuelve cada escena en `<SafeCanvas preset=\"reels_tiktok\" justify=\"center\" align=\"center\" gap={28} background={...}>` (pon fondos/papel/B-roll en `background={...}` y subtítulos en `caption={...}` para que todo cuadre automáticamente dentro del eje seguro).",
+        error: `⛔ MAQUETACIÓN RECHAZADA (SIN <SafeCanvas>): Detectamos múltiples elementos con \`position: 'absolute'\` calculados a ojo en un video de Motion Graphics sin usar \`<SafeCanvas>\` (esto produce desalineación, invasión de Safe Zones y grandes vacíos). Importa \`{ SafeCanvas, SafeStack, SafeRow, FitText, MotionScene, MotionItem }\` desde \`'../MotionGraphicsKit'\` (o \`'../LayoutKit'\`) y envuelve cada escena en \`<SafeCanvas preset="${recommendedSafePreset}" justify="center" align="center" gap={28} background={...}>\`.`,
       };
     }
     // Reject wrapping <SafeCanvas> inside a cropped <AbsoluteFill style={{ top: ..., height: ... }}>
     if (/<AbsoluteFill\s+style=\{\{[^}]*\btop\s*:\s*\d+[^}]*\bheight\s*:\s*\d+[^}]*\}\}>\s*<SafeCanvas\b/.test(code)) {
       return {
         ok: false,
+        error: `⛔ <SafeCanvas> MAL ANIDADO: Metiste \`<SafeCanvas>\` dentro de \`<AbsoluteFill style={{ top, height }}>\`, lo que aplica doble margen y provoca falsos errores de desbalance. Usa \`<SafeCanvas preset="${recommendedSafePreset}" background={...} overlay={...} caption={...}>\` directamente a pantalla completa sin recortarlo con \`top\`/\`height\`.`,
+      };
+    }
+    // Reject importing SmartCaptions and then replacing it with a manual hand-sliced CAPS.find() caption component!
+    const importedSmartCaptions = /\bimport\s*\{[^}]*\bSmartCaptions\b[^}]*\}\s*from\s*['"][^'"]*(?:LayoutKit|MotionGraphicsKit)['"]/.test(code);
+    const renderedSmartCaptions = /<SmartCaptions\b/.test(code);
+    const hasManualCapsFind = /\bCAPS\s*\.find\s*\(/.test(code);
+    if (importedSmartCaptions && !renderedSmartCaptions && hasManualCapsFind) {
+      return {
+        ok: false,
         error:
-          "⛔ <SafeCanvas> MAL ANIDADO: Metiste `<SafeCanvas>` dentro de `<AbsoluteFill style={{ top, height }}>`, lo que aplica doble margen y provoca falsos errores de desbalance. Usa `<SafeCanvas preset=\"reels_tiktok\" background={...} overlay={...} caption={...}>` directamente a pantalla completa (1080×1920) sin recortarlo con `top`/`height`.",
+          "⛔ SUBTÍTULOS MANUALES RECHAZADOS (IMPORTASTE <SmartCaptions> PERO NO LO USASTE): Importaste `SmartCaptions` pero escribiste un `<Caps />` casero con `CAPS.find(...)` que corta palabras sueltas y desincroniza del audio real. Reemplaza tu `<Caps />` manual por `<SmartCaptions audioUrl={AUDIO} wordsPerLine={4} animation=\"pop\" position=\"bottom\" />` montado UNA SOLA VEZ en la raíz FUERA de `<Sequence>`.",
+      };
+    }
+    // Reject using <MotionScene> with ZERO <MotionItem> (MotionScene only coordinates child MotionItems!)
+    if (/<MotionScene\b/.test(code) && !/<MotionItem\b/.test(code)) {
+      return {
+        ok: false,
+        error:
+          "⛔ <MotionScene> SIN <MotionItem>: Colocaste `<MotionScene>` pero NO envolviste tus titulares/tarjetas con `<MotionItem enter=\"slide-up\" delay={...}>` (por sí solo `<MotionScene>` es el proveedor de contexto y no anima los elementos hijos). Pon `<Bg />` en `background={<Bg />}` de `<SafeCanvas>` (o en la raíz) y dentro de `<SafeCanvas>` envuelve cada bloque con `<MotionScene durationInFrames={...} feel=\"snappy\" exit=\"fade\"><MotionItem enter=\"slide-up\" delay={0}>...</MotionItem></MotionScene>` para lograr física real a 30fps con entradas y salidas coordinadas.",
       };
     }
   }

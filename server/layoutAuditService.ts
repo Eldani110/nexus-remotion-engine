@@ -168,6 +168,7 @@ interface RawDomNodeInfo {
   isCardOrBox: boolean;
   isMedia: boolean;
   isThinBar?: boolean;
+  isRotated?: boolean;
   isCaptionCandidate: boolean;
   x: number;
   y: number;
@@ -438,6 +439,21 @@ function analyzeFrameDomGeometry(params: {
         continue;
       }
 
+      // Allow intentional rotated editorial stamps / badges (e.g. "SIN AVISO", "APROBADO") resting over a card or small header label
+      const oneIsRotatedStamp = Boolean(a.isRotated || b.isRotated);
+      const otherEl = a.isRotated ? b : a;
+      const rotEl = a.isRotated ? a : b;
+      const rotArea = Math.max(1, rotEl.w * rotEl.h);
+      const otherArea = Math.max(1, otherEl.w * otherEl.h);
+      if (
+        oneIsRotatedStamp &&
+        !(a.isRotated && b.isRotated) &&
+        rotArea <= otherArea * 0.55 &&
+        (!otherEl.hasDirectText || otherEl.fontSize <= 28)
+      ) {
+        continue;
+      }
+
       // Avoid duplicate reports in the exact same screen region
       const regionKey = `${Math.round(ox1 / 50)}_${Math.round(oy1 / 50)}`;
       if (reportedOverlapPairs.has(regionKey)) continue;
@@ -501,14 +517,14 @@ function analyzeFrameDomGeometry(params: {
     // Flag severe vertical imbalance ONLY when content is genuinely lopsided toward one extreme
     // (centered minimalist scenes where |topGapPct - bottomGapPct| <= 16 are clean design, NOT imbalance!)
     const asymmetryPct = Math.abs(topGapPct - bottomGapPct);
-    const isTopCrammedReel = isVertical && stageNodes.length >= 2 && asymmetryPct > 24 && bottomGapPct > 38 && topGapPct < 14;
-    const isBottomCrammedReel = isVertical && stageNodes.length >= 2 && asymmetryPct > 24 && topGapPct > 38 && bottomGapPct < 14;
+    const isTopCrammed = stageNodes.length >= 2 && asymmetryPct > (isVertical ? 24 : 28) && bottomGapPct > (isVertical ? 38 : 42) && topGapPct < 14;
+    const isBottomCrammed = stageNodes.length >= 2 && asymmetryPct > (isVertical ? 24 : 28) && topGapPct > (isVertical ? 38 : 42) && bottomGapPct < 14;
     const isGeneralCornerCram = stageNodes.length >= 2 && asymmetryPct > 30 && fillHeightPct < 32 && (topGapPct > 55 || bottomGapPct > 55);
-    if (isTopCrammedReel || isBottomCrammedReel || isGeneralCornerCram) {
+    if (isTopCrammed || isBottomCrammed || isGeneralCornerCram) {
       const pushedWhere = topGapPct > bottomGapPct ? "abajo" : "arriba";
       const emptyPct = Math.round(Math.max(topGapPct, bottomGapPct));
       const shiftPx = Math.round(((Math.abs(topGapPct - bottomGapPct) / 2) / 100) * safeH);
-      const severity: "error" | "warning" = isVertical && emptyPct >= 42 ? "error" : "warning";
+      const severity: "error" | "warning" = emptyPct >= 42 ? "error" : "warning";
       const box = clampRect({ x: minX, y: minY, w: envW, h: envH }, width, height);
       defects.push({
         type: "vertical_imbalance",
@@ -518,26 +534,39 @@ function analyzeFrameDomGeometry(params: {
         box,
       });
       highlightBoxes.push({ ...box, severity });
+    } else if (isVertical && stageNodes.length >= 2 && fillHeightPct < 25 && topGapPct > 34 && bottomGapPct > 34) {
+      const maxStageFont = Math.max(0, ...stageNodes.map((n) => n.fontSize || 0));
+      if (maxStageFont < 105) {
+        const box = clampRect({ x: minX, y: minY, w: envW, h: envH }, width, height);
+        defects.push({
+          type: "vertical_imbalance",
+          severity: "warning",
+          message: `Bloque central demasiado pequeño (solo ocupa ${fillHeightPct}% del alto útil, dejando ~${Math.round(topGapPct + bottomGapPct)}% vacío).`,
+          fixHint: "Aumenta la escala de tarjetas, tipografía o visual principal para llenar mejor el tercio central con presencia editorial.",
+          box,
+        });
+      }
     }
 
-    // Horizontal alignment drift check in vertical Reels (detects content shifted off the safe-zone optical axis)
-    if (isVertical && stageNodes.length >= 2) {
+    // Horizontal alignment drift & per-row centering check (Reels 9:16, Square 1:1 & centered Motion Graphics 16:9)
+    if (stageNodes.length >= 2) {
       const safeW = Math.max(120, safeRight - safeLeft);
       const safeCenterX = safeLeft + safeW / 2;
       const stageCenterX = (minX + maxX) / 2;
       const horizDriftPx = Math.round(stageCenterX - safeCenterX);
-      if (Math.abs(horizDriftPx) > Math.round(width * 0.11) && envW < safeW * 0.85) {
+      const isPortraitOrSquare = isVertical || Math.abs(width - height) <= 120;
+      if (isPortraitOrSquare && Math.abs(horizDriftPx) > Math.round(width * 0.11) && envW < safeW * 0.85) {
         const dir = horizDriftPx > 0 ? "la derecha" : "la izquierda";
         defects.push({
           type: "cramped_edge",
           severity: "warning",
           message: `Desalineación horizontal: el bloque principal está corrido ${Math.abs(horizDriftPx)}px hacia ${dir} respecto al eje seguro.`,
-          fixHint: "Usa <SafeCanvas preset=\"reels_tiktok\" align=\"center\"> con <SafeStack>/<SafeRow> para alinear al centro óptico de la Safe Zone (no al centro bruto de 1080px).",
+          fixHint: "Usa <SafeCanvas preset=\"auto\" align=\"center\"> con <SafeStack>/<SafeRow> para alinear al centro óptico de la Safe Zone.",
           box: clampRect({ x: minX, y: minY, w: envW, h: envH }, width, height),
         });
       }
 
-      // Per-row horizontal centering check inside centered vertical scenes:
+      // Per-row horizontal centering check inside centered scenes (9:16, 1:1 & 16:9):
       // Catches a row of pills/cards left-aligned inside a 100%-wide flex row while the rest of the scene is centered.
       if (Math.abs(horizDriftPx) <= Math.round(width * 0.08)) {
         const cardsByParent = new Map<number, RawDomNodeInfo[]>();
@@ -560,7 +589,7 @@ function analyzeFrameDomGeometry(params: {
           if (rowW >= safeW * 0.90) continue; // already fills the row evenly
           const rowCenterX = (rowMinX + rowMaxX) / 2;
           const rowDriftPx = Math.round(rowCenterX - safeCenterX);
-          if (Math.abs(rowDriftPx) > 55) {
+          if (Math.abs(rowDriftPx) > (isVertical ? 55 : 75)) {
             const rowDir = rowDriftPx < 0 ? "la izquierda" : "la derecha";
             const rowMaxBottom = Math.max(...rowItems.map((r) => r.y + r.h));
             const box = clampRect({ x: rowMinX, y: rowMinY, w: rowW, h: rowMaxBottom - rowMinY }, width, height);
@@ -689,15 +718,16 @@ function analyzeFrameDomGeometry(params: {
     }
   }
 
-  // 7. Empty Center Stage Detector (`empty_stage`):
+  // 7. Empty Center Stage Detector (`empty_stage`) — works on Reels 9:16, Square 1:1 & Motion Graphics 16:9:
   // Catches scenes that render ONLY background + tiny header logo + bottom caption with ZERO central content
   // (e.g. an unhandled `beat.kind === "solid"` or stuck opacity: 0), leaving the main screen dark/empty.
-  if (frame >= 15 && isVertical) {
+  if (frame >= 15) {
+    const topHeaderLimitY = safeTop + (isVertical ? 165 : 120);
     const centerStageNodes = foreground.filter((n) => {
       if (n.isCaptionCandidate) return false;
       if (n.h <= 14) return false; // ignore progress bars / thin rules
       // Ignore small top header logo/badge pinned near safeTop
-      const isSmallTopHeader = n.y + n.h <= safeTop + 165 && n.h <= 140 && n.w <= 360;
+      const isSmallTopHeader = n.y + n.h <= topHeaderLimitY && n.h <= 140 && n.w <= 360;
       if (isSmallTopHeader) return false;
       // Ignore full-bleed background media
       if (!n.hasDirectText && n.isMedia && (n.w >= width * 0.85 || n.h >= height * 0.85)) return false;
@@ -707,9 +737,9 @@ function analyzeFrameDomGeometry(params: {
       const box = clampRect(
         {
           x: safeLeft + 40,
-          y: safeTop + 220,
+          y: safeTop + (isVertical ? 220 : 120),
           w: Math.max(200, safeRight - safeLeft - 80),
-          h: Math.max(260, safeBottom - safeTop - 480),
+          h: Math.max(220, safeBottom - safeTop - (isVertical ? 480 : 240)),
         },
         width,
         height,
@@ -818,8 +848,12 @@ const DOM_SNAPSHOT_IIFE = `(function(canvasW, canvasH) {
       if (
         cur.getAttribute("data-layout-ignore") === "true" ||
         cur.getAttribute("data-layout-overlay") === "true" ||
+        cur.getAttribute("data-decorative") === "true" ||
+        cur.getAttribute("data-stamp") === "true" ||
+        cur.getAttribute("aria-hidden") === "true" ||
         role === "background" ||
-        role === "overlay"
+        role === "overlay" ||
+        role === "decorative"
       ) return true;
       cur = cur.parentElement;
     }
@@ -881,6 +915,28 @@ const DOM_SNAPSHOT_IIFE = `(function(canvasW, canvasH) {
     }
     var hasDirectText = directText.length > 0;
     var isMedia = tag === "img" || tag === "video" || tag === "canvas" || tag === "svg";
+    // Ignore purely decorative empty pointer-events:none absolute layers (textures, light sweeps, hairline side rules, glow backdrops)
+    var isEmptyPointerNoneOverlay =
+      !hasDirectText &&
+      !isMedia &&
+      (el.innerText || "").trim().length === 0 &&
+      style.pointerEvents === "none" &&
+      (style.position === "absolute" || style.position === "fixed");
+    if (isEmptyPointerNoneOverlay) continue;
+    // Ignore thin decorative vertical hairlines / side framing rules (width <= 6px, no text/media)
+    if (!hasDirectText && !isMedia && rect.width <= 6 && rect.height >= 80) continue;
+    // Detect intentional rotation (>= ~2.3 deg) for editorial stamps & stickers
+    var isRotated = false;
+    var tr = style.transform || "";
+    if (tr && tr !== "none") {
+      var m2d = tr.match(/matrix\(([^)]+)\)/);
+      if (m2d) {
+        var parts = m2d[1].split(",").map(function(v) { return parseFloat(v.trim()); });
+        if (parts.length >= 4 && (Math.abs(parts[1]) > 0.04 || Math.abs(parts[2]) > 0.04)) {
+          isRotated = true;
+        }
+      }
+    }
     var bg = style.backgroundColor || "";
     var hasVisibleBg =
       (bg !== "" && bg !== "transparent" && bg !== "rgba(0, 0, 0, 0)") ||
@@ -923,6 +979,7 @@ const DOM_SNAPSHOT_IIFE = `(function(canvasW, canvasH) {
       isCardOrBox: isCardOrBox,
       isMedia: isMedia,
       isThinBar: isThinStrikeOrRule,
+      isRotated: isRotated,
       isCaptionCandidate: isCaptionCandidate,
       x: rect.left,
       y: rect.top,

@@ -1860,7 +1860,7 @@ export const MotionLottie: React.FC<{
   );
 };
 
-// Re-export invisible layout guardrails & style-agnostic FitText for convenience
+// Re-export full LayoutKit suite (invisible guardrails, FitText, SmartCaptions, MotionScene/MotionItem, SmartSfx & single-clock sync)
 export {
   SafeCanvas,
   FitText,
@@ -1868,8 +1868,29 @@ export {
   SafeRow,
   useSafeArea,
   getSafeAreaInsets,
+  SmartCaptions,
+  useAudioTranscript,
+  syncBeatsToWords,
+  MotionScene,
+  MotionItem,
+  SmartSfx,
   type SafeZonePreset,
   type SafeAreaInsets,
   type SafeAreaMetrics,
+  type SmartCaptionWord,
+  type SmartCaptionSegment,
+  type SmartCaptionAnimation,
+  type SmartCaptionPosition,
+  type SmartCaptionBoxStyle,
+  type SmartCaptionsProps,
+  type LoadedAudioTranscript,
+  type SyncedBeatResult,
+  type MotionEnterPreset,
+  type MotionExitPreset,
+  type MotionFeel,
+  type MotionIdlePreset,
+  type MotionSceneProps,
+  type MotionItemProps,
+  type SmartSfxProps,
 } from "./LayoutKit";
 
