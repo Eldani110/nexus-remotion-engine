@@ -169,6 +169,8 @@ interface RawDomNodeInfo {
   isMedia: boolean;
   isThinBar?: boolean;
   isRotated?: boolean;
+  isAbsolute?: boolean;
+  isExplicitStamp?: boolean;
   isHeaderSlot?: boolean;
   isCaptionCandidate: boolean;
   x: number;
@@ -440,7 +442,9 @@ function analyzeFrameDomGeometry(params: {
         continue;
       }
 
-      // Allow intentional rotated editorial stamps / badges (e.g. "SIN AVISO", "APROBADO") resting over a card or small header label
+      // Allow intentional rotated editorial stamps / badges ONLY when explicitly overlaid with `position: absolute`
+      // over a larger card/document (e.g. a stamp placed across the corner of a bill).
+      // NEVER forgive a rotated block in normal Flexbox flow (`!isAbsolute`) stabbing into its sibling card above/below!
       const oneIsRotatedStamp = Boolean(a.isRotated || b.isRotated);
       const otherEl = a.isRotated ? b : a;
       const rotEl = a.isRotated ? a : b;
@@ -449,8 +453,9 @@ function analyzeFrameDomGeometry(params: {
       if (
         oneIsRotatedStamp &&
         !(a.isRotated && b.isRotated) &&
-        rotArea <= otherArea * 0.55 &&
-        (!otherEl.hasDirectText || otherEl.fontSize <= 28)
+        rotEl.isAbsolute &&
+        rotArea <= otherArea * 0.48 &&
+        (!otherEl.hasDirectText || otherEl.fontSize <= 26)
       ) {
         continue;
       }
@@ -474,14 +479,17 @@ function analyzeFrameDomGeometry(params: {
       const boxB = clampRect({ x: b.x, y: b.y, w: b.w, h: b.h }, width, height);
 
       const pushPx = Math.round(oh + 24);
+      const involvesFlowRotation = (a.isRotated && !a.isAbsolute) || (b.isRotated && !b.isAbsolute);
       defects.push({
         type: "element_overlap",
         severity,
         message: `Colisión real (${Math.round(ow)}×${Math.round(oh)}px, ${Math.round(overlapRatio * 100)}%): ${describeNode(a)} [y=${Math.round(a.y)}..${Math.round(a.y + a.h)}] se solapa con ${describeNode(b)} [y=${Math.round(b.y)}..${Math.round(b.y + b.h)}].`,
         fixHint:
           a.isCaptionCandidate || b.isCaptionCandidate
-            ? `Sube el bloque superior al menos ${pushPx}px o coloca el subtítulo en <SafeCanvas caption={...} reserveCaptionHeight={190}>.`
-            : `Separa ambos bloques al menos +${pushPx}px en Y (o reduce la altura del bloque superior en ${pushPx}px) usando <SafeStack gap={24}>.`,
+            ? `Sube el bloque superior al menos ${pushPx}px o coloca el subtítulo en <SafeCanvas caption={...} reserveCaptionHeight={210}>.`
+            : involvesFlowRotation
+              ? `Un bloque rotado en Flexbox no expande su caja CSS y sus esquinas pisan al vecino (${Math.round(oh)}px). Añade marginBlock: ${Math.max(28, pushPx)} al bloque rotado (o envuélvelo en <MotionItem rotateDeg={...}>) y sube el gap.`
+              : `Separa ambos bloques al menos +${pushPx}px en Y (o reduce la altura del bloque superior en ${pushPx}px) usando <SafeStack gap={24}>.`,
         box: interRect,
         secondBox: boxB,
       });
@@ -878,7 +886,6 @@ const DOM_SNAPSHOT_IIFE = `(function(canvasW, canvasH) {
         cur.getAttribute("data-layout-ignore") === "true" ||
         cur.getAttribute("data-layout-overlay") === "true" ||
         cur.getAttribute("data-decorative") === "true" ||
-        cur.getAttribute("data-stamp") === "true" ||
         cur.getAttribute("aria-hidden") === "true" ||
         role === "background" ||
         role === "overlay" ||
@@ -1017,6 +1024,8 @@ const DOM_SNAPSHOT_IIFE = `(function(canvasW, canvasH) {
       isMedia: isMedia,
       isThinBar: isThinStrikeOrRule,
       isRotated: isRotated,
+      isAbsolute: style.position === "absolute" || style.position === "fixed",
+      isExplicitStamp: el.getAttribute("data-stamp") === "true",
       isHeaderSlot: isInsideHeaderSlot(el),
       isCaptionCandidate: isCaptionCandidate,
       x: rect.left,
@@ -1094,7 +1103,7 @@ export async function auditCompositionLayoutGeometry(params: {
   const startedAt = Date.now();
   const { composition, serveUrl } = params;
   const requestedPreset: SafeZonePreset = params.safeZonePreset || "auto";
-  const maxFrames = Math.max(1, Math.min(36, params.maxFrames ?? 20));
+  const maxFrames = Math.max(1, Math.min(84, params.maxFrames ?? 20));
 
   const uniqueFrames = Array.from(
     new Set(
@@ -1454,4 +1463,356 @@ export function buildFfmpegXRayFilterParts(params: {
   }
 
   return parts;
+}
+
+export interface DetectedDomScanScene {
+  sceneIndex: number;
+  name: string;
+  startSec: number;
+  endSec: number;
+  startFrame: number;
+  endFrame: number;
+}
+
+export interface SceneDomScanReport {
+  sceneIndex: number;
+  name: string;
+  startSec: number;
+  endSec: number;
+  status: "ok" | "error" | "warning";
+  sampledTimestampsSec: number[];
+  errorCount: number;
+  warningCount: number;
+  defects: Array<{
+    timecode: string;
+    timeSec: number;
+    frame: number;
+    type: LayoutDefectType;
+    severity: "error" | "warning";
+    message: string;
+    fixHint: string;
+  }>;
+  spatialMap?: string;
+}
+
+export interface CompositionDomScanSummary {
+  kind: "dom_layout_scan";
+  compositionId: string;
+  passedLayoutCheck: boolean;
+  totalScenes: number;
+  scenesOk: number;
+  scenesWithErrors: number;
+  scenesWithWarnings: number;
+  totalFramesScanned: number;
+  totalErrors: number;
+  totalWarnings: number;
+  resolvedPreset: Exclude<SafeZonePreset, "auto">;
+  safeInsets: SafeAreaInsets;
+  elapsedMs: number;
+  issues: string[];
+  warnings: string[];
+  failedTimestampsSec: number[];
+  sceneReports: SceneDomScanReport[];
+  hint: string;
+}
+
+/**
+ * Parses scene intervals from a composition's TSX source (supporting <Sequence>, <Series.Sequence>,
+ * BEATS/SCENES arrays, and numeric frame/time maps) with automatic uniform fallback.
+ */
+export function extractScenesForDomScan(params: {
+  tsxCode?: string;
+  fps: number;
+  durationInFrames: number;
+}): DetectedDomScanScene[] {
+  const fps = Math.max(1, params.fps || 30);
+  const totalFrames = Math.max(1, params.durationInFrames || 30);
+  const totalSec = totalFrames / fps;
+  const src = params.tsxCode || "";
+
+  // Collect simple numeric constant maps like `const F = { s1: 0, s2: 93, ... }` for evaluating expressions
+  const constNums = new Map<string, number>();
+  const numMapRe = /\bconst\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*\{([\s\S]{0,1600}?)\};/g;
+  let mm: RegExpExecArray | null;
+  while ((mm = numMapRe.exec(src)) !== null) {
+    const mapName = mm[1];
+    const body = mm[2];
+    const kvRe = /([A-Za-z_$][A-Za-z0-9_$]*)\s*:\s*(\d+(?:\.\d+)?)/g;
+    let km: RegExpExecArray | null;
+    while ((km = kvRe.exec(body)) !== null) {
+      constNums.set(`${mapName}.${km[1]}`, Number(km[2]));
+    }
+  }
+  const scalarConstRe = /\bconst\s+(FPS|[A-Z_][A-Z0-9_]{1,24})\s*=\s*(\d+(?:\.\d+)?)\s*;/g;
+  while ((mm = scalarConstRe.exec(src)) !== null) {
+    constNums.set(mm[1], Number(mm[2]));
+  }
+  if (!constNums.has("FPS")) constNums.set("FPS", fps);
+
+  const evalSimpleFrameExpr = (expr: string): number | null => {
+    const cleaned = expr.trim();
+    if (/^\d+(?:\.\d+)?$/.test(cleaned)) return Math.round(Number(cleaned));
+    if (constNums.has(cleaned)) return Math.round(constNums.get(cleaned)!);
+    const subMatch = cleaned.match(/^([A-Za-z0-9_$.]+)\s*-\s*([A-Za-z0-9_$.]+)$/);
+    if (subMatch) {
+      const a = evalSimpleFrameExpr(subMatch[1]);
+      const b = evalSimpleFrameExpr(subMatch[2]);
+      if (a !== null && b !== null) return a - b;
+    }
+    const roundMul = cleaned.match(/^Math\.round\(\s*(\d+(?:\.\d+)?)\s*\*\s*([A-Za-z0-9_$]+)\s*\)$/);
+    if (roundMul) {
+      const mult = /^\d+$/.test(roundMul[2]) ? Number(roundMul[2]) : constNums.get(roundMul[2]) ?? fps;
+      return Math.round(Number(roundMul[1]) * mult);
+    }
+    return null;
+  };
+
+  const raw: Array<{ name: string; startF: number; endF: number }> = [];
+  let m: RegExpExecArray | null;
+
+  // 1. Visual <Sequence name="..." from={...} durationInFrames={...}> (skip Audio/Sfx-only sequences)
+  const seqTagRe = /<Sequence\b([^>]*)>([\s\S]{0,180})/g;
+  while ((m = seqTagRe.exec(src)) !== null) {
+    const attrs = m[1] || "";
+    const peek = m[2] || "";
+    if (/^\s*<(?:Audio|Html5Audio)\b/.test(peek)) continue;
+    const nameMatch = attrs.match(/\bname\s*=\s*(?:["']([^"']+)["']|\{\s*["'`]([^"'`]+)["'`]\s*\})/);
+    const name = (nameMatch?.[1] || nameMatch?.[2] || "").trim();
+    if (/^sfx\b|\bsfx\b/i.test(name)) continue;
+    const fromMatch = attrs.match(/\bfrom\s*=\s*\{([^}]+)\}/);
+    const durMatch = attrs.match(/\bdurationInFrames\s*=\s*\{([^}]+)\}/);
+    if (!fromMatch || !durMatch) continue;
+    const startF = evalSimpleFrameExpr(fromMatch[1]);
+    const durF = evalSimpleFrameExpr(durMatch[1]);
+    if (startF !== null && durF !== null && durF >= 12 && startF >= 0 && startF < totalFrames) {
+      raw.push({ name: name || `Escena ${raw.length + 1}`, startF, endF: Math.min(totalFrames, startF + durF) });
+    }
+  }
+
+  // 2. Frame beat objects `{ k/name, f/from: N, d/dur: M }`
+  if (raw.length < 2) {
+    const beatFrameRe = /\{\s*[^}]*\b(?:f|from)\s*:\s*(\d+)\s*,\s*(?:d|dur|durationInFrames)\s*:\s*(\d+)\b/g;
+    while ((m = beatFrameRe.exec(src)) !== null) {
+      const startF = Number(m[1]);
+      const durF = Number(m[2]);
+      if (Number.isFinite(startF) && Number.isFinite(durF) && durF >= 15 && startF < totalFrames) {
+        raw.push({ name: `Escena ${raw.length + 1}`, startF, endF: Math.min(totalFrames, startF + durF) });
+      }
+    }
+  }
+
+  // 3. Time-based `{ s, e }` beat arrays (skipping caption arrays if we already have >=2 scenes)
+  if (raw.length < 2) {
+    const timeObjRe = /\{\s*(?:[^}]*\b(?:id|label|kind|title)\s*:\s*["']([^"']+)["'][^}]*)?(?:s|startSec|start)\s*:\s*(\d+(?:\.\d+)?)\s*,\s*(?:e|endSec|end)\s*:\s*(\d+(?:\.\d+)?)\b/g;
+    while ((m = timeObjRe.exec(src)) !== null) {
+      const startSec = Number(m[2]);
+      const endSec = Number(m[3]);
+      if (Number.isFinite(startSec) && Number.isFinite(endSec) && endSec - startSec >= 1.2 && startSec < totalSec) {
+        raw.push({
+          name: m[1] || `Escena ${raw.length + 1}`,
+          startF: Math.round(startSec * fps),
+          endF: Math.min(totalFrames, Math.round(endSec * fps)),
+        });
+      }
+    }
+  }
+
+  // 4. <Series.Sequence durationInFrames={N}> / <TransitionSeries.Sequence durationInFrames={N}>
+  if (raw.length < 2) {
+    const seriesRe = /<(?:TransitionSeries|Series)\.Sequence\b[^>]*\bdurationInFrames\s*=\s*\{([^}]+)\}/g;
+    let cursor = 0;
+    while ((m = seriesRe.exec(src)) !== null) {
+      const durF = evalSimpleFrameExpr(m[1]);
+      if (durF !== null && durF >= 12 && cursor < totalFrames) {
+        raw.push({ name: `Escena ${raw.length + 1}`, startF: cursor, endF: Math.min(totalFrames, cursor + durF) });
+        cursor += durF;
+      }
+    }
+  }
+
+  // Deduplicate overlapping identical starts
+  raw.sort((a, b) => a.startF - b.startF || b.endF - a.endF);
+  const deduped: Array<{ name: string; startF: number; endF: number }> = [];
+  for (const sc of raw) {
+    if (deduped.length === 0 || sc.startF - deduped[deduped.length - 1].startF >= Math.round(fps * 0.4)) {
+      deduped.push(sc);
+    }
+  }
+
+  // Fallback: uniform 3.5s scene slices across the entire composition
+  if (deduped.length === 0) {
+    const sliceCount = Math.max(1, Math.min(18, Math.ceil(totalSec / 3.8)));
+    const sliceFrames = Math.max(1, Math.floor(totalFrames / sliceCount));
+    for (let i = 0; i < sliceCount; i++) {
+      const startF = i * sliceFrames;
+      const endF = i === sliceCount - 1 ? totalFrames : Math.min(totalFrames, (i + 1) * sliceFrames);
+      deduped.push({ name: `Tramo ${i + 1}`, startF, endF });
+    }
+  }
+
+  return deduped.map((sc, idx) => ({
+    sceneIndex: idx + 1,
+    name: sc.name,
+    startFrame: sc.startF,
+    endFrame: sc.endF,
+    startSec: Number((sc.startF / fps).toFixed(2)),
+    endSec: Number((sc.endF / fps).toFixed(2)),
+  }));
+}
+
+/**
+ * Zero-Screenshot Full-Scene DOM Scanner (`scan_layout`):
+ * Loads the composition in a single hidden Chromium tab (ZERO screenshots, ZERO disk images, ZERO vision tokens)
+ * and sweeps 3 phases (`[30%, 65%, 86%]`) of EVERY detected scene (~40-50ms/frame, ~1.5-2.5s total)
+ * to catch late-entrance collisions, rotated Flexbox overlaps, safe-zone bleeds, empty stages, and tiny blocks.
+ */
+export async function scanCompositionScenesDom(params: {
+  serveUrl: string;
+  composition: VideoConfig;
+  inputProps?: Record<string, unknown>;
+  tsxCode?: string;
+  safeZonePreset?: SafeZonePreset;
+  phases?: number[];
+  maxFrames?: number;
+  puppeteerInstance?: Awaited<ReturnType<typeof openBrowser>>;
+}): Promise<CompositionDomScanSummary> {
+  const startedAt = Date.now();
+  const { composition } = params;
+  const fps = Math.max(1, composition.fps || 30);
+  const totalFrames = Math.max(1, composition.durationInFrames || 30);
+  const phases =
+    Array.isArray(params.phases) && params.phases.length > 0
+      ? params.phases.map((p) => Math.max(0.05, Math.min(0.95, Number(p) || 0.5)))
+      : [0.30, 0.65, 0.86];
+
+  const scenes = extractScenesForDomScan({
+    tsxCode: params.tsxCode,
+    fps,
+    durationInFrames: totalFrames,
+  });
+
+  // Cap total frames cleanly (default 60 frames = up to 20 scenes x 3 phases in ~2.5s)
+  const maxFrames = Math.max(6, Math.min(84, Math.round(params.maxFrames ?? 60)));
+  const effectivePhases =
+    scenes.length * phases.length <= maxFrames
+      ? phases
+      : scenes.length * 2 <= maxFrames
+        ? [0.40, 0.84]
+        : [0.78];
+
+  const frameToSceneIdx = new Map<number, number>();
+  const sampledFrames: number[] = [];
+
+  for (const sc of scenes) {
+    const span = Math.max(1, sc.endFrame - sc.startFrame);
+    for (const ph of effectivePhases) {
+      const f = Math.max(0, Math.min(totalFrames - 1, Math.round(sc.startFrame + span * ph)));
+      if (!frameToSceneIdx.has(f)) {
+        frameToSceneIdx.set(f, sc.sceneIndex);
+        sampledFrames.push(f);
+      }
+    }
+  }
+
+  const rawAudit = await auditCompositionLayoutGeometry({
+    serveUrl: params.serveUrl,
+    composition,
+    inputProps: params.inputProps,
+    frames: sampledFrames,
+    safeZonePreset: params.safeZonePreset || "auto",
+    maxFrames,
+    puppeteerInstance: params.puppeteerInstance,
+  });
+
+  const sceneReports: SceneDomScanReport[] = [];
+  const allIssues: string[] = [];
+  const allWarnings: string[] = [];
+  const failedTimestampsSet = new Set<number>();
+
+  for (const sc of scenes) {
+    const scFrames = sampledFrames.filter((f) => frameToSceneIdx.get(f) === sc.sceneIndex);
+    const seenDefectKeys = new Set<string>();
+    const defects: SceneDomScanReport["defects"] = [];
+    let bestSpatialMap: string | undefined;
+
+    for (const f of scFrames) {
+      const fr = rawAudit.byFrame[f];
+      if (!fr) continue;
+      if (fr.spatialSummary && (!bestSpatialMap || fr.errorCount > 0)) {
+        bestSpatialMap = fr.spatialSummary;
+      }
+      for (const d of fr.defects) {
+        // Deduplicate identical defect across phases of the SAME scene (keeping earliest occurrence)
+        const key = `${d.type}::${d.message.slice(0, 48)}`;
+        if (seenDefectKeys.has(key)) continue;
+        seenDefectKeys.add(key);
+        defects.push({
+          timecode: fr.timecode,
+          timeSec: fr.timeSec,
+          frame: fr.frame,
+          type: d.type,
+          severity: d.severity,
+          message: d.message,
+          fixHint: d.fixHint,
+        });
+        const formatted = `[Escena ${sc.sceneIndex} "${sc.name}" @ ${fr.timecode} / f${fr.frame}] ${d.message} → ${d.fixHint}`;
+        if (d.severity === "error") {
+          allIssues.push(formatted);
+          failedTimestampsSet.add(fr.timeSec);
+        } else {
+          allWarnings.push(formatted);
+        }
+      }
+    }
+
+    const errorCount = defects.filter((d) => d.severity === "error").length;
+    const warningCount = defects.filter((d) => d.severity === "warning").length;
+    sceneReports.push({
+      sceneIndex: sc.sceneIndex,
+      name: sc.name,
+      startSec: sc.startSec,
+      endSec: sc.endSec,
+      status: errorCount > 0 ? "error" : warningCount > 0 ? "warning" : "ok",
+      sampledTimestampsSec: scFrames.map((f) => Number((f / fps).toFixed(2))),
+      errorCount,
+      warningCount,
+      defects,
+      ...(errorCount > 0 && bestSpatialMap ? { spatialMap: bestSpatialMap } : {}),
+    });
+  }
+
+  const scenesWithErrors = sceneReports.filter((s) => s.status === "error").length;
+  const scenesWithWarnings = sceneReports.filter((s) => s.status === "warning").length;
+  const scenesOk = sceneReports.length - scenesWithErrors - scenesWithWarnings;
+  const totalErrors = allIssues.length;
+  const totalWarnings = allWarnings.length;
+  const failedTimestampsSec = Array.from(failedTimestampsSet).sort((a, b) => a - b);
+
+  return {
+    kind: "dom_layout_scan",
+    compositionId: composition.id,
+    passedLayoutCheck: totalErrors === 0,
+    totalScenes: scenes.length,
+    scenesOk,
+    scenesWithErrors,
+    scenesWithWarnings,
+    totalFramesScanned: rawAudit.auditedFrames,
+    totalErrors,
+    totalWarnings,
+    resolvedPreset: rawAudit.resolvedPreset,
+    safeInsets: rawAudit.safeInsets,
+    elapsedMs: Date.now() - startedAt,
+    issues: allIssues.slice(0, 28),
+    warnings: allWarnings.slice(0, 18),
+    failedTimestampsSec,
+    // Keep only non-OK scene reports in detail when there are many scenes so response stays compact
+    sceneReports:
+      sceneReports.length > 8
+        ? sceneReports.filter((s) => s.status !== "ok")
+        : sceneReports,
+    hint:
+      totalErrors === 0
+        ? `✅ Escáner DOM sin capturas aprobado: ${scenes.length}/${scenes.length} escenas (${rawAudit.auditedFrames} frames en fases ${effectivePhases.map((p) => `${Math.round(p * 100)}%`).join("/")}) con 0 colisiones, 0 desbordes y 0 desalineaciones.`
+        : `⛔ Escáner DOM sin capturas detectó ${totalErrors} error(es) en ${scenesWithErrors}/${scenes.length} escenas (fases ${effectivePhases.map((p) => `${Math.round(p * 100)}%`).join("/")}). Corrige todos en UN SOLO patch_composition usando las coordenadas exactas de sceneReports[] y vuelve a pasar scan_layout.`,
+  };
 }

@@ -1615,6 +1615,12 @@ export const MotionItem: React.FC<MotionItemProps> = ({
     transforms.push(`scale(${sc.toFixed(4)})`);
   }
 
+  // Auto-reserve vertical clearance in Flexbox when `rotateDeg` tilts a wide block
+  // so rotated corners never stab into sibling cards/lines above or below!
+  const absRot = Math.abs(rotateDeg || 0);
+  const autoRotateMarginY =
+    absRot >= 2 ? Math.min(72, Math.max(18, Math.ceil(Math.sin((absRot * Math.PI) / 180) * 320))) : 0;
+
   return (
     <div
       style={{
@@ -1623,6 +1629,9 @@ export const MotionItem: React.FC<MotionItemProps> = ({
         alignItems: "center",
         maxWidth: "100%",
         boxSizing: "border-box",
+        ...(autoRotateMarginY > 0
+          ? { marginTop: autoRotateMarginY, marginBottom: autoRotateMarginY }
+          : {}),
         opacity: Math.max(0, Math.min(1, opacity)),
         transform: transforms.length > 0 ? transforms.join(" ") : undefined,
         filter: blurPx > 0.15 ? `blur(${blurPx.toFixed(1)}px)` : undefined,

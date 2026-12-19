@@ -58,6 +58,7 @@ import {
   type ClipEditorialAudit,
 } from "./editorialAudit";
 import { executeTimelineVisualAudit, pickSmartTsxPreviewTimestamps } from "./timelineAuditService";
+import { scanCompositionScenesDom } from "./layoutAuditService";
 import { buildAssetVisualContactSheet, type VisualAssetPreviewInput } from "./assetPreviewSheet";
 import {
   getMusicDir,
@@ -758,6 +759,7 @@ function buildCapabilitiesPayload() {
         livePlayerPreview: "GET /player/:compositionId (vista previa interactiva en vivo con @remotion/player sin renderizar)",
         auditTimeline: "POST /audit-timeline (o POST /compositions/:id/audit-timeline — auditoría visual + geométrica DOM completa sin puntos ciegos: renderiza hojas de contactos con guía CIAN de Safe Zone y recuadros ROJOS Rayos X sobre colisiones/desbordes + detecta pantallas negras, vacías, congeladas, colisiones reales entre bloques, texto recortado e invasión de Safe Zones)",
         inspectScenes: "POST /inspect-scenes (o POST /audit-layout — QA rápido de Dirección de Arte por escenas en ~3s: mide geometría DOM real en Chromium 1:1 para detectar colisiones, desbordes, texto cortado, invasión de Safe Zones y desbalance vertical + devuelve Hoja de Contactos HD 3x3 con guías CIAN y recuadros ROJOS directamente a tu visión multimodal)",
+        scanLayout: "POST /scan-layout (o POST /compositions/:id/scan-layout — ESCÁNER DOM AUTOMÁTICO SIN CAPTURAS en ~2s: 0 imágenes, 0 tokens de visión; barre 3 fases [30%, 65%, 86%] de TODAS las escenas en 1 pestaña Chromium para detectar colisiones tardías, bloques rotados en Flexbox pisando vecinos, desbordes, Safe Zones, filas descentradas, escenas vacías y bloques pequeños)",
         draftRender: "POST /renders/draft (o POST /renders con draft: true — borrador rápido 360p ~6-8x más veloz)",
         mixAudio: "POST /audio/mix (mezcla estudio FFmpeg: voz a -14 LUFS + música de fondo a volumen estable constante sin bajadas/subidas al hablar + fade-in/out)",
         editAudio: "POST /audio/edit (edita y limpia pistas de audio MP3/WAV con Smart-Snap PCM 20ms: comprime silencios largos 'removeLongSilences: true', elimina tomas duplicadas/errores 'removeRanges' o ensambla 'segments' en un solo MP3 CBR 48kHz -14 LUFS sin usar <Audio startFrom> en TSX)",
@@ -2055,10 +2057,28 @@ async function buildLiveCompositionFeedback(params: {
       };
     }
 
-    // Case B: Motion Graphics / Animated Video (> 5 frames) -> instant multi-scene HD storyboard (up to 4x4 = 16 scenes)
-    // + Chromium 1:1 DOM collision/alignment/anti-vibration audit + spoken Whisper audio footer on every tile!
+    // Case B: Motion Graphics / Animated Video (> 5 frames) ->
+    // 1) Zero-screenshot full-scene DOM scan across ALL scenes ([30%, 65%, 86%]) in ~1.5-2.5s to catch ANY late-entrance
+    //    or rotated Flexbox collision anywhere in the timeline without needing screenshots!
+    // 2) Instant multi-scene HD storyboard prioritizing every timestamp where the DOM scan found a defect!
+    let fullDomScan: Awaited<ReturnType<typeof scanCompositionScenesDom>> | null = null;
+    try {
+      fullDomScan = await scanCompositionScenesDom({
+        serveUrl,
+        composition: verified,
+        inputProps: defaultProps || undefined,
+        tsxCode,
+        safeZonePreset: "auto",
+        phases: [0.30, 0.65, 0.86],
+        maxFrames: 60,
+      });
+    } catch (scanErr) {
+      console.warn(`[remotion-api] Full DOM scene scan skipped for "${verified.id}":`, scanErr);
+    }
+
     const isFocusedPatch = Array.isArray(patchedCharOffsets) && patchedCharOffsets.length > 0;
     const prevFailedTs = isFocusedPatch ? (lastFailedTimestampsByComp.get(verified.id) || []) : [];
+    const domFailedTs = fullDomScan?.failedTimestampsSec || [];
     const autoPickedTs =
       Array.isArray(explicitTimestampsSec) && explicitTimestampsSec.length > 0
         ? explicitTimestampsSec
@@ -2069,9 +2089,9 @@ async function buildLiveCompositionFeedback(params: {
             patchedCharOffsets,
             maxTiles: isFocusedPatch ? 6 : 16,
           });
-    // Merge all previously failed timestamps into the patch re-audit (deduplicated within 0.3s, up to 9 tiles = 3x3)
+    // Merge DOM-detected failing timestamps FIRST, then previously failed timestamps, then panoramic picks!
     const mergedTs: number[] = [];
-    for (const t of [...prevFailedTs.slice(0, 6), ...autoPickedTs]) {
+    for (const t of [...domFailedTs.slice(0, 8), ...prevFailedTs.slice(0, 4), ...autoPickedTs]) {
       if (!Number.isFinite(t)) continue;
       if (!mergedTs.some((x) => Math.abs(x - t) < 0.3)) mergedTs.push(Number(t.toFixed(2)));
     }
@@ -2107,21 +2127,32 @@ async function buildLiveCompositionFeedback(params: {
       highResTiles: false,
     });
 
-    // Remember ALL frames that failed (layout, render !ERROR, black/blank) for the next patch_composition re-audit
-    const failedFramesNow = (auditRes.sheets || [])
-      .flatMap((s) => s.frames || [])
-      .filter(
-        (f) =>
-          (f.layoutErrorCount || 0) > 0 ||
-          f.status === "layout_issue" ||
-          f.status === "render_error" ||
-          f.status === "black_frame" ||
-          f.status === "blank_solid_frame",
-      )
-      .map((f) => f.timeSec);
+    // Remember ALL frames that failed (full DOM scan + visual sheet) for the next patch_composition re-audit
+    const failedFramesNow = [
+      ...domFailedTs,
+      ...(auditRes.sheets || [])
+        .flatMap((s) => s.frames || [])
+        .filter(
+          (f) =>
+            (f.layoutErrorCount || 0) > 0 ||
+            f.status === "layout_issue" ||
+            f.status === "render_error" ||
+            f.status === "black_frame" ||
+            f.status === "blank_solid_frame",
+        )
+        .map((f) => f.timeSec),
+    ];
+    const combinedIssues = Array.from(
+      new Set([...(fullDomScan?.issues || []), ...(auditRes.issues || [])]),
+    ).slice(0, 32);
+    const passedAllChecks =
+      Boolean(auditRes.passedVisualCheck) &&
+      (fullDomScan ? fullDomScan.passedLayoutCheck : true) &&
+      combinedIssues.length === 0;
+
     if (failedFramesNow.length > 0) {
       lastFailedTimestampsByComp.set(verified.id, Array.from(new Set(failedFramesNow)).slice(0, 8));
-    } else if (auditRes.passedVisualCheck && (auditRes.issueCount ?? 0) === 0) {
+    } else if (passedAllChecks) {
       lastFailedTimestampsByComp.delete(verified.id);
     }
 
@@ -2142,15 +2173,31 @@ async function buildLiveCompositionFeedback(params: {
       compositionId: verified.id,
       ...(firstSheetUrl ? { sheetUrl: firstSheetUrl, downloadUrl: firstSheetUrl } : {}),
       stills: auditRes.stills,
-      passedVisualCheck: auditRes.passedVisualCheck,
-      issueCount: auditRes.issueCount,
+      passedVisualCheck: passedAllChecks,
+      issueCount: combinedIssues.length,
       layoutAudit: auditRes.layoutAudit,
-      issues: auditRes.issues,
+      ...(fullDomScan
+        ? {
+            domScan: {
+              passedLayoutCheck: fullDomScan.passedLayoutCheck,
+              totalScenes: fullDomScan.totalScenes,
+              scenesOk: fullDomScan.scenesOk,
+              scenesWithErrors: fullDomScan.scenesWithErrors,
+              totalFramesScanned: fullDomScan.totalFramesScanned,
+              totalErrors: fullDomScan.totalErrors,
+              totalWarnings: fullDomScan.totalWarnings,
+              elapsedMs: fullDomScan.elapsedMs,
+              failedTimestampsSec: fullDomScan.failedTimestampsSec,
+              sceneReports: fullDomScan.sceneReports.filter((s) => s.status !== "ok"),
+              hint: fullDomScan.hint,
+            },
+          }
+        : {}),
+      issues: combinedIssues,
       timelineAuditHint: auditRes.timelineAuditHint,
-      visualCheckHint:
-        auditRes.passedVisualCheck && (auditRes.issueCount ?? 0) === 0
-          ? `Ya recibiste la hoja visual ${dynamicCols}×${dynamicRows} (${tileCount} cuadros con frase hablada al pie) + auditoría Chromium 1:1 en esta misma respuesta (0 errores de layout/alineación). NO gastes turnos extra llamando a /stills ni a /audit-timeline para re-verificar los mismos frames; solo parchea si ves un defecto real o entrega ahora.`
-          : `Ya recibiste la hoja visual ${dynamicCols}×${dynamicRows} (${tileCount} cuadros) + la lista exacta de issues[] (colisiones, Safe Zone o desbalance vertical). Corrige todos los defectos en UN SOLO patch_composition en lote sin llamar a /stills primero.`,
+      visualCheckHint: passedAllChecks
+        ? `Escáner DOM completo (${fullDomScan ? `${fullDomScan.totalScenes} escenas / ${fullDomScan.totalFramesScanned} frames en fases 30/65/86%` : `${tileCount} cuadros`}) + hoja visual ${dynamicCols}×${dynamicRows} aprobados con 0 errores de colisión/alineación. NO gastes turnos extra llamando a /stills ni /audit-timeline; entrega o parchea solo si ves algo estético.`
+        : `El Escáner DOM completo (${fullDomScan ? `${fullDomScan.totalScenes} escenas / ${fullDomScan.totalFramesScanned} frames` : `${tileCount} cuadros`}) detectó ${combinedIssues.length} error(es) exactos en issues[] y domScan.sceneReports[]. Corrige TODOS en UN SOLO patch_composition en lote y puedes re-verificar en ~2s sin capturas usando rpcMethod: 'scan_layout'.`,
       renderElapsedMs: Date.now() - tPrev,
       ...(assetReminders.length > 0 ? { assetReminders } : {}),
     };
@@ -3472,12 +3519,68 @@ async function handleInspectScenesLayout(req: Request, res: Response) {
   }
 }
 
+async function handleScanCompositionDom(req: Request, res: Response) {
+  try {
+    const body = req.body || {};
+    const compositionId = String(
+      req.params.id || body.compositionId || body.composition || body.id || "",
+    ).trim();
+    if (!compositionId) {
+      res.status(400).json({
+        error: "Debes indicar 'composition' (o 'compositionId') para ejecutar el escáner DOM automático sin capturas.",
+      });
+      return;
+    }
+
+    const serveUrl = await ensureBundle();
+    const inputProps = body.inputProps && typeof body.inputProps === "object" ? body.inputProps : undefined;
+    const composition = await selectComposition({
+      serveUrl,
+      id: compositionId,
+      inputProps,
+    });
+
+    const customEntry = readCustomRegistry(PROJECT_ROOT).find((c) => c.id === compositionId);
+    const tsxSourcePath = customEntry
+      ? path.join(getCustomDir(PROJECT_ROOT), customEntry.fileName)
+      : undefined;
+    const tsxCode =
+      tsxSourcePath && fs.existsSync(tsxSourcePath)
+        ? fs.readFileSync(tsxSourcePath, "utf-8")
+        : undefined;
+
+    const phases = Array.isArray(body.phases)
+      ? body.phases.map(Number).filter((n: number) => Number.isFinite(n) && n > 0 && n < 1)
+      : [0.30, 0.65, 0.86];
+
+    const result = await scanCompositionScenesDom({
+      serveUrl,
+      composition,
+      inputProps,
+      tsxCode,
+      safeZonePreset: typeof body.safeZonePreset === "string" ? (body.safeZonePreset as any) : "auto",
+      phases,
+      maxFrames: body.maxFrames !== undefined ? Number(body.maxFrames) : 60,
+    });
+
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+}
+
 apiRouter.post("/audit-timeline", handleTimelineVisualAudit);
 apiRouter.post("/compositions/:id/audit-timeline", handleTimelineVisualAudit);
 apiRouter.post("/inspect-scenes", handleInspectScenesLayout);
 apiRouter.post("/audit-layout", handleInspectScenesLayout);
 apiRouter.post("/compositions/:id/inspect-scenes", handleInspectScenesLayout);
 apiRouter.post("/compositions/:id/audit-layout", handleInspectScenesLayout);
+apiRouter.post("/scan-layout", handleScanCompositionDom);
+apiRouter.post("/scan-scenes", handleScanCompositionDom);
+apiRouter.post("/compositions/:id/scan-layout", handleScanCompositionDom);
+apiRouter.post("/compositions/:id/scan-scenes", handleScanCompositionDom);
 
 // Graphic Design Studio Endpoints: full-res PNG/JPG/WebP still, multi-slide carousel & local background removal
 async function handleRenderGraphicDesign(req: Request, res: Response) {
