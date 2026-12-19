@@ -423,7 +423,9 @@ function analyzeFrameDomGeometry(params: {
       const oy2 = Math.min(a.y + a.h, b.y + b.h);
       const ow = ox2 - ox1;
       const oh = oy2 - oy1;
-      if (ow < 18 || oh < 14) continue;
+      const involvesFlowRotationEarly = (a.isRotated && !a.isAbsolute) || (b.isRotated && !b.isAbsolute);
+      const minOh = involvesFlowRotationEarly && ow >= 36 ? 6 : 14;
+      if (ow < 18 || oh < minOh) continue;
 
       const overlapArea = ow * oh;
       const areaA = Math.max(1, a.w * a.h);
@@ -431,8 +433,10 @@ function analyzeFrameDomGeometry(params: {
       const minArea = Math.min(areaA, areaB);
       const overlapRatio = overlapArea / minArea;
 
-      // Require meaningful visual collision (>= 14% of the smaller element)
-      if (overlapRatio < 0.14) continue;
+      // Require meaningful visual collision (>= 14% normally, or >= 5% when a rotated block in normal Flexbox flow
+      // stabs its corner across a wide sibling card/headline!)
+      const minOverlapRatio = involvesFlowRotationEarly && ow >= 36 && oh >= 6 ? 0.05 : 0.14;
+      if (overlapRatio < minOverlapRatio) continue;
 
       // Avoid flagging subtle intentional badge or decorative tape/accent pinned on corner of a photo/card
       const oneIsPureMedia = (a.isMedia && !a.hasDirectText) || (b.isMedia && !b.hasDirectText);
@@ -470,9 +474,11 @@ function analyzeFrameDomGeometry(params: {
           ? "error"
           : a.isCaptionCandidate || b.isCaptionCandidate
             ? "error"
-            : overlapRatio >= 0.28
+            : involvesFlowRotationEarly
               ? "error"
-              : "warning";
+              : overlapRatio >= 0.28
+                ? "error"
+                : "warning";
 
       const interRect = clampRect({ x: ox1, y: oy1, w: ow, h: oh }, width, height);
       const boxA = clampRect({ x: a.x, y: a.y, w: a.w, h: a.h }, width, height);
@@ -1570,12 +1576,12 @@ export function extractScenesForDomScan(params: {
   const raw: Array<{ name: string; startF: number; endF: number }> = [];
   let m: RegExpExecArray | null;
 
-  // 1. Visual <Sequence name="..." from={...} durationInFrames={...}> (skip Audio/Sfx-only sequences)
-  const seqTagRe = /<Sequence\b([^>]*)>([\s\S]{0,180})/g;
+  // 1. Visual <Sequence name="..." from={...} durationInFrames={...}> (skip Audio/Sfx-only sequences via non-consuming lookahead!)
+  const seqTagRe = /<Sequence\b([^>]*)>(?=(\s*<(?:Audio|Html5Audio)\b)?)/g;
   while ((m = seqTagRe.exec(src)) !== null) {
     const attrs = m[1] || "";
-    const peek = m[2] || "";
-    if (/^\s*<(?:Audio|Html5Audio)\b/.test(peek)) continue;
+    const isDirectAudio = Boolean(m[2]);
+    if (isDirectAudio) continue;
     const nameMatch = attrs.match(/\bname\s*=\s*(?:["']([^"']+)["']|\{\s*["'`]([^"'`]+)["'`]\s*\})/);
     const name = (nameMatch?.[1] || nameMatch?.[2] || "").trim();
     if (/^sfx\b|\bsfx\b/i.test(name)) continue;
